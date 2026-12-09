@@ -3021,6 +3021,7 @@ Clock-driven follow remains a separate step.
 - **Small multiples helper**: `createGrid(el, plots, { shared: ['t'] })` for many
   synchronised panels with one shared pointer/tooltip.
 - **Diagnostics**: dev-mode overlay showing redraw counts per layer and frame time.
+- **Agent-native contract** (describe / snapshot / query / act / subscribe): see [docs/agent-contract.md](docs/agent-contract.md) (#290).
 
 ## 9. Remaining open decisions
 

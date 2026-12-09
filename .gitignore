@@ -8,7 +8,8 @@ coverage
 compiled
 .awcache
 .rpt2_cache
-docs
+docs/*
+!docs/agent-contract.md
 dist
 lib
 .vitest/
