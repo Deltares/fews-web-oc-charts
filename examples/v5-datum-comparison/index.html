@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>v5: comparing vertical datums</title>
+  </head>
+  <body>
+    <nav aria-label="Examples">
+      <a href="/">All examples</a>
+      <a href="../v5-basic-line/">Secondary axis</a>
+      <a href="../v5-rule/">Rules</a>
+      <a href="../v5-subplots/">Stacked subplots</a>
+    </nav>
+    <h1>v5: comparing vertical datums</h1>
+    <p>
+      Synthetic tide at Vlissingen over three days, every 10 minutes. Stored values stay in their
+      source unit and source datum. Datum shifts and unit conversions are applied for presentation
+      only, and every axis shows exactly one unit in one datum (issue #292). The datum levels are
+      approximate and for illustration only.
+    </p>
+    <ol>
+      <li>
+        <strong>One series, two datums.</strong> The water level is drawn once, on the m NAP scale
+        (left axis). The right axis reads the same line in LAT (Lowest Astronomical Tide), in m or
+        ft. It is a presentation of the left scale, not a second data scale: no series is drawn
+        against it.
+      </li>
+      <li>
+        <strong>Datum reference lines.</strong> MHW, MSL, MLW and LAT are drawn as labelled rules in
+        the plot's datum, e.g. "LAT = −2.70 m NAP".
+      </li>
+      <li>
+        <strong>The gap as data.</strong> The lower panel shows Terneuzen minus Vlissingen as a
+        derived series. Terneuzen is stored against a local gauge zero, so it is shifted to NAP
+        first. A difference has no datum: its secondary axis converts by the unit factor only.
+      </li>
+    </ol>
+    <fieldset class="controls">
+      <legend>Right axis</legend>
+      <label for="right-axis">
+        Reading
+        <select id="right-axis">
+          <option value="m" selected>m LAT, linked scale (nice LAT ticks)</option>
+          <option value="ft">ft LAT, linked scale (nice ft ticks)</option>
+          <option value="relabel">m LAT, NAP ticks relabelled (format only)</option>
+        </select>
+      </label>
+    </fieldset>
+    <p class="note">
+      Drag in either panel to zoom, double-click to reset. Both panels share the time scale. The
+      right axes follow the left scales through a domain subscription; see the comments in
+      <code>v5-datum-comparison.ts</code> for the library features this works around.
+    </p>
+    <figure aria-labelledby="datum-caption">
+      <section aria-labelledby="level-heading">
+        <h2 id="level-heading">Water level, Vlissingen</h2>
+        <div id="level" class="plot-host"></div>
+      </section>
+      <section aria-labelledby="difference-heading">
+        <h2 id="difference-heading">Difference, Terneuzen − Vlissingen</h2>
+        <div id="difference" class="plot-host difference"></div>
+      </section>
+      <figcaption id="datum-caption">
+        Synthetic 10-minute water levels, 9–11 March 2026 (UTC). <output id="status"></output>
+      </figcaption>
+    </figure>
+    <script type="module" src="./v5-datum-comparison.ts"></script>
+  </body>
+</html>
