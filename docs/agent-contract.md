@@ -1,0 +1,562 @@
+# Agent-native chart contract
+
+Design for #290 (epic #307). Status: **design, phase 0**, revised with the agreed answers to
+the open questions (§ 16). Nothing here changes runtime behaviour yet. The typed draft is in two
+type-only files:
+
+- [`src/agent/component.ts`](../src/agent/component.ts): the generic contract, shared with
+  tables, the map and navigators. It imports nothing from elsewhere in `src/`.
+- [`src/agent/chart.ts`](../src/agent/chart.ts): the chart extension. It may import v5 types.
+
+Neither is exported from `src/v5.ts` or `src/index.ts`. #293 exports them with the first
+implementation, the generic part on its own subpath (planned:
+`@deltares/fews-web-oc-charts/contract`).
+
+v5 only: everything below targets `createPlot`, `src/plot`, `src/core`, `src/data-store` and
+`src/sync`, exported from `@deltares/fews-web-oc-charts/v5`. The v4 classes are untouched and
+get no compatibility layer.
+
+Governance: Tempo's design (wkramer/tempo#476) leads. The contract still covers FEWS needs:
+flags, edits and approval are planned in #309 and #310 (§ 11, § 14).
+
+## 1. Principles
+
+- **The library describes its own chart model, not the DOM.** It reports marks, scales, axes,
+  legend state and data stores. It never reports SVG or canvas output.
+- **The application supplies meaning.** What a threshold means officially, whether a series is a
+  PI time series or a Tempo run, which units a person prefers: the app declares these, and the
+  library carries them without interpreting them.
+- **Stored data is never converted.** Values stay in their source unit and source datum. The
+  library converts only what people read (§ 7).
+- **One API for app code and agents.** Actions are the existing imperative calls
+  (`scale.domain.set`, `plot.legend.setVisible`, `crossSectionSelect.setValue`, …), wrapped to
+  report a result. There is no second, AI-only API.
+- **State the app owns stays with the app.** The shared cursor and the selected ensemble member
+  are controlled: the library hands change requests to the app with a `reason` (§ 11).
+- **Core has no dependency on ui-sdk.** The optional `./ui-sdk` entry (#301) adapts this
+  contract to the ui-sdk agent bridge. The core build stays free of `@ui-sdk/*`.
+- **Pay only for what you use** (#308). The contract lives in free functions outside the `Plot`
+  object, so a plot that never calls them doesn't ship them.
+
+## 2. The five operations
+
+| Operation | Function (proposed)                       | Returns                                               | Builds on                                                                                                                                                                                                                                                      |
+| --------- | ----------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| describe  | `describePlot(plot)`                      | `PlotDescriptor`: static, what the plot is and can do | `plot.options` (scales, axes, marks, plugins), `LegendModel.entries`, mark option objects, `EnsembleStore.members`; **new** option keys `PlotOptions.id`, scale `dimension`/`unit`, axis `presentation`, mark `unit`/`semantics`, rule `threshold`/`reference` |
+| snapshot  | `snapshotPlot(plot)`                      | `PlotSnapshot`: current state, summaries only         | `plot.scales[name].scale.domain` / `.options` / `.following`, `plot.pointer`, `plot.legend.entries`, `crossSectionSelect.value`, `sharedSelection.selection`, `sharedClock.time`, `plot.paused`, `plot.destroyed`; **new** `sharedCursor`, `sharedMember`      |
+| query     | `queryPlot(plot, query)`                  | `ChartQueryResult`: bounded answer on original data   | `SeriesStore.xAt/yAt/extent`, `EnsembleStore.quantile/exceedance/valueAt` (#298, #299, #300)                                                                                                                                                                   |
+| act       | `actOnPlot(plot, action, { reason })`     | `ActionResult`: applied / partial / refused           | `scale.domain.set` under `withSource('api')`, `plot.legend.setVisible`, `crossSectionSelect.setValue`, `sharedSelection.setSelection` (#295); **new** controlled `sharedCursor`, `sharedMember`                                                                |
+| subscribe | `observePlot(plot, listener, { signal })` | unsubscribe function; listener gets `ChartEvent`      | `plot.on('domainchange' \| 'legendchange' \| 'legendtoggle' \| 'brush')`, `plot.subscribe`, `sync/shared-*` signals (#296)                                                                                                                                     |
+
+`plotComponent(plot)` bundles the five into one `SemanticComponent` object, which is what the
+component-agnostic adapter factory (#301) consumes. A composite display has the same five as
+`describeDisplay`, `snapshotDisplay`, … and `displayComponent(definition)` (#297).
+
+Supporting signals that already exist or are agreed elsewhere:
+
+- `plot.settled()` (#294) resolves once no frame or invalidation is pending; `{paused: true}`
+  for a paused plot and `{destroyed: true}` after `destroy()`. Actions return their result at
+  once; callers `await plot.settled()` before reading the next snapshot.
+- `plot.destroyed` and `plot.paused` exist today.
+
+### 2.1 API placement: free functions, not `Plot` methods
+
+The operations are tree-shakable functions such as `describePlot(plot)`, not methods on `Plot`.
+Reason: #308 budgets core + series + zoom/crosshair below 45 kB gzipped (PLAN-v5.md § 5).
+Methods on the object returned by `createPlot` are always bundled; a free function is dropped
+when unused. Query code (#299, #300) is the largest part and stays out of the core import path
+entirely. The functions read the plot only through its public surface (`Plot`, `LegendModel`,
+handles, stores), so they need no private hooks beyond what #291–#297 add.
+
+The contract is reached from `createPlot` directly. Tempo and Web OC each wrap plots in their own
+`usePlot`; `src` has no Vue component or `<fews-chart>` element yet, so neither is a dependency.
+
+## 3. Hierarchy and addressing
+
+```
+display ─ panel ─ plot(s) ─ mark ─ legend layer/part
+                    │
+                    ├ scales (local names; shared identity across plots)
+                    └ axes (axis.id; primary or linked)
+```
+
+- **display → panel → plot(s) → mark** (#297). FEWS `TimeSeriesDisplayConfig` (display →
+  subplots[] → items) maps 1:1. A Tempo panel can hold a strip sub-plot below the main plot, so a
+  panel holds **one or more** plots. Builds on `alignGroup` (`src/layout/align-group.ts`) and the
+  shared handles `sharedScale`, `sharedPointer`, `sharedSelection`, `sharedClock`, plus the new
+  `sharedCursor` and `sharedMember` (§ 11).
+- **Plot and panel ids are given by the app and required** (Q2). `PlotOptions` gets an `id`
+  (`PlotContractOptions`); `PlotDescriptor.idOrigin` is always `app`, and the library never
+  generates a plot id. Plot ids are unique within a display and strips get one too: Tempo uses
+  `${panel.id}` and `${panel.id}/strip`, FEWS Web OC `${plotId}/${subplotIndex}` (FEWS subplots
+  have no id of their own; the configured order is stable).
+- **Addressing unit: the mark** (#291). One `SeriesStore` can feed several marks and plots, and
+  stores have no id, so agents address a **mark id**. Inside a mark they address a **legend
+  layer/part id**, which is the existing legend entry id, e.g. `<markId>::layer:<part>`
+  (ensemble parts `members`, `spread`, `median`, `mean`, `control`). Ensemble members are
+  addressed by the member index stored with the data, or by `EnsembleMemberMetadata.id`, never
+  by store position (`EnsembleMemberKey`, § 11).
+- **Axes** are addressed by `axis.id` (`AxisOptions.id` exists). **Scales** are addressed by
+  their local name in the plot (`t`, `y`); a shared scale also gets a `sharedId` that is the same
+  in every plot of a display, because Tempo and FEWS use different local names per plot.
+- **Mark ids are unique per plot**, not per display: Tempo's plume uses `observed` in every
+  panel. At display level a target is `{panel, plot?, mark}` (`ChartTarget` in the types).
+- **Generated mark ids are unstable and always reported.** `legend.ts` generates `mark-${n}` from
+  a global counter today. Mark descriptors report `idOrigin: 'app' | 'generated'`, and agents are
+  told to prefer app ids. #291 makes ids deterministic across `setConfig` and reload.
+
+## 4. JSON encoding
+
+Everything `describe`, `snapshot`, `query` and events return is JSON (`JsonValue`):
+
+- **Times**: `{epochMs, iso, timeZone}` (`EncodedTime`). `iso` carries the offset of `timeZone`
+  at that instant (`2026-12-09T13:00:00+01:00`), so an agent can quote it as the person sees it;
+  code compares `epochMs`. The zone is the scale's `timeZone` option (`ScaleOptions.timeZone`),
+  falling back to `UTC`.
+- **Band domains** are strings (`ScaleDomain<'band'>` is already `readonly string[]`).
+- **`NaN`, `Infinity`, `-Infinity` become `null`** (`JsonNumber`). Stores use `NaN` for gaps and
+  `EnsembleStatistic` returns `NaN` where no member is valid; neither may leak into JSON as a
+  string or vanish.
+- Domains are tagged by scale kind (`EncodedDomain`: `time` / `numeric` / `band`). Numeric
+  domains are in the source unit (§ 7).
+- Action and query **inputs** accept epoch ms or ISO strings for times.
+
+## 5. Data model, marks and capabilities: kept separate
+
+A time series can be drawn as a line, bars or an area; a line can be a time series, a rating
+curve or an exceedance curve. So the descriptor has three separate parts:
+
+| Part         | Field                         | Source                                                                                                     |
+| ------------ | ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Data model   | `MarkDescriptor.dataModel`    | Inferred from the store and scales, overridable by the app (`semantics.dataModel`)                         |
+| Visual mark  | `MarkDescriptor.mark`         | The factory: `line`, `series`, `band`, `bar`, `stackedArea`, `histogram`, `ensemble`, `heatmap`, `rule`, … |
+| Capabilities | `PlotDescriptor.capabilities` | Per instance: which actions and queries apply, to which marks (`Capability.targets`)                       |
+
+**First data models** (`ChartDataModel`):
+
+- `timeSeries`: x on a time scale (`SeriesStore`, `TableStore` with a time column, `line` values).
+- `ensemble`: `EnsembleStore` (members × time, `quantile`, `exceedance`, `mean`).
+- `verticalProfile`: value against height/depth, FEWS ElevationChart (`domainAxis`); y is the
+  vertical coordinate, x the value. Ties in with FEWS rollout #306.
+- `scatter`: paired values without time order, the FEWS Data Analysis display.
+
+Later (#293): `distribution`, `matrix` (heatmap on a `GridStore`), `pairedValues`.
+
+Inference rules are deliberately simple and can be overridden: a mark on an `EnsembleStore` is
+`ensemble`; a mark whose x scale is a `timeScale` is `timeSeries`, **whatever the store and the
+mark** (Q9: a `bar` on a `TableStore` with a time column is a time series); anything else is
+undeclared. An ensemble of one member used to draw a step line (Tempo's deterministic run)
+declares `semantics.dataModel: 'timeSeries'`.
+
+**Period values** (Q9). Any time-series mark may declare `semantics.period: {ms, stamp, method}`
+(`Period`): `stamp: 'start' | 'end'`, `method: 'sum' | 'max' | 'min' | 'mean'`. Examples: Tempo's
+precipitation, 3-hour bars, `sum`, end-stamped; ECMWF gusts as a **line** of the highest gust in
+the hour before each time, `max`, 1 h, end-stamped. Without it, "when was the peak rainfall" is
+off by one period. The descriptor reports it on the mark and query results carry it in
+`TransformInfo.period` (#298). Tempo fills it from its data dictionary (CF cell method and
+period), FEWS from the parameter type and PI `startDate`/`endDate`.
+
+**Capabilities are per instance.** Agents must not assume every time series supports threshold
+crossings: `findThresholdCrossings` is only listed when the plot has a `rule()` with a
+`threshold` that applies to the mark. Each capability has a `tier` (`view`, `edit`, `query`);
+`edit` is reserved for #309. Operational calls (run a workflow) are never component
+capabilities.
+
+## 6. Temporal context
+
+Four times, kept distinct:
+
+| Time                          | Where                                   | FEWS                                  | Tempo                                      |
+| ----------------------------- | --------------------------------------- | ------------------------------------- | ------------------------------------------ |
+| Forecast T0                   | per mark: `semantics.referenceTime`     | `header.forecastDate`                 | run issue time                             |
+| When this data became known   | per mark: `semantics.knowledgeTime`     | `creationDate` (not `approvedDate`)   | `knowledgeTime` / `published_at`           |
+| Knowledge cut-off of the view | chart: `temporal.asOf` (`ViewTemporal`) | –                                     | "As of"; absent: follows the clock ("Now") |
+| System time                   | chart: `temporal.now`                   | system time zero (`systemTime` store) | clock, or the event clock                  |
+
+- **`asOf` and `now`** (Q4) are set with the new `PlotOptions.temporal: {asOf?, now?}`. `now` is
+  epoch ms or a `SharedClock`; absent, it is the `currentTime` plugin's clock if the plot has
+  one. Both are reported in `snapshot().temporal`, because they change at run time, and both are
+  reported even when they are equal (under a historic event clock they usually are).
+- **As-of is not a cursor.** Tempo's non-draggable "Now / As of" line is a `crossSectionSelect`
+  today; under the contract it is `temporal.asOf`, not `snapshot().cursor`.
+- **Hindsight** (Tempo addition). `asOf` is the view's cut-off, not a promise that every mark is
+  before it. A mark that deliberately shows later data (Tempo's "Observed later (hindsight)")
+  declares `semantics.afterAsOf: true`; it is also derived when `knowledgeTime > asOf`. The
+  descriptor reports it in `EntityTemporal.afterAsOf`, so an agent never presents hindsight as
+  something the forecaster could have known.
+- **Time-axis meaning on the scale** (Q7). `dimension` (`validTime`, `leadTime`,
+  `referenceTime`, `knowledgeTime`) is a carried, never-rendered option on the time scale
+  (`ScaleContractOptions`), so a shared scale shares its meaning and strip plots without an axis
+  still have it. `ScaleDescriptor` reports `dimension` and `timeZone`. Undeclared means unknown,
+  not `validTime`. Builds on `timeScale({ timeZone })`.
+- Lead time is `validTime − referenceTime` and is never stored in place of either.
+
+## 7. Units and datums (#292)
+
+Agreed with Tempo, which leads (#292 "Decision: convert for presentation, not the data", the
+per-series datum amendment and the linked-axis proposal with Tempo's condition).
+
+**Stored values stay in `sourceUnit` and the source datum.** The library never converts stored
+data. Queries, `snapshot()` domains and default agent input use the same values.
+
+**The scale carries the presentation conversion** (`ScaleUnitOptions`):
+`{source, quantity?, datum?, difference?, display: {unit, scale, offset, digits, origin}}`, with
+`display = source × scale + offset` and `origin: 'user' | 'app' | 'configured'`
+(`DisplayConversion`).
+
+- Applied wherever people read values: axis ticks, tooltip, crosshair, legend values and
+  threshold/reference labels. Builds on the existing hooks it replaces in apps: `axis.format`,
+  `AxisOptions.unit` (the display string), `tooltip`'s `format`/`formatUnit`/`digits`.
+- **Ticks are computed in display space**, then mapped back, so they are nice in the display unit
+  (no 0.3048 steps on a ft axis). The same holds for nice domains and autoscale padding.
+- **Affine only.** On a `log` scale only a factor is allowed; an offset is refused.
+- **Differences** (`difference: true`, Q6) convert by the factor only and show at least one
+  decimal. Tempo's `relative` maps to it. `offset = 0` is not enough, because an absent
+  conversion already means "none declared".
+- **The app changes it with `update()`** on the scale. No store is rebuilt and the zoom domain is
+  kept. It is **not** an agent action; an agent that wants other units asks the app's settings
+  control. A `presentation` event reports the change.
+
+**Per-series datum shift** (`MarkUnitOptions.datum`). FEWS `convertDatum` adds each location's z,
+so three gauges on one axis have three different offsets.
+
+- A mark declares `unit: {source, datum}`, where `datum` is a datum name (the values are already
+  in it) or a shift `{from, to, offset}` with `offset` in `sourceUnit` (`DatumShift`).
+- Order: datum shift first, then the axis conversion. Both are presentation only.
+- **One unit and one datum per axis.** Every mark on a scale must end up in the scale's `source`
+  unit and `datum`. A mismatched series is refused, with a reason, and never drawn silently in
+  another datum.
+- **Reverse path** (input with `unit: 'display'`, values a person enters, edits in #309): undo the
+  axis conversion first, then the datum shift. It round-trips.
+
+The mark's `unit` key sits outside `semantics` on purpose: the library reads it to draw and to
+refuse, and `semantics` is never read by a renderer (§ 8).
+
+**Linked axes** (from example #312, `examples/v5-datum-comparison/`). An `axis()` may carry its
+own `presentation: {display, datum?}` (`AxisPresentation`) over the scale it binds to: the left
+axis in m NAP, the right axis in m LAT or ft LAT over the **same** scale.
+
+- Ticks are computed in that axis's display space, so they are round in LAT and ft rather than
+  relabelled NAP ticks.
+- **The linked axis has no domain of its own.** Zoom, pan, reset and autoscale act on the shared
+  scale only. No hidden second scale is kept in step (the example's workaround), so there is no
+  one-frame lag and reset can't restore a stale range.
+- Each axis is still one unit and one datum. A linked axis is a second reading of the same scale,
+  never a home for series in another datum.
+- **Tempo's condition.** A unit-only linked axis (m → ft) is always valid. A linked axis that
+  shifts the datum is valid only when every mark bound to its scale has the same datum offset
+  (in practice: one place, since LAT lies 0.9–2.5 m below NAP depending on location); otherwise
+  it is refused through the applied/refused result.
+- Tooltip and crosshair read-outs default to the primary axis (`readoutAxis: 'primary'`), with
+  `'all'` to show every linked reading or `{axis: id}` to pick one.
+
+**What `describe()` and `snapshot()` report** (#293):
+
+- `describe()`: `unit: UnitInfo` (`sourceUnit`, `quantity`, source `datum`, `difference`) per
+  scale and per mark; `linked` per axis.
+- `snapshot()`: per scale the `domain` and `fullDomain` in `sourceUnit`, plus
+  `display: {unit, scale, offset, digits, origin, domain}` (`DisplayState`); per axis its own
+  `display` and, for a linked axis, its `datum`; per mark its `datum` shift.
+- Query results are in `sourceUnit` with `unit` stated, plus the current `display` conversion so
+  an agent can quote values as the person reads them (`QueryResult`).
+- Agent input is in `sourceUnit` by default. Actions that take values accept
+  `unit: 'display'` (`InputUnit`). Axis ranges are in the scale's space (its source unit and
+  datum); values that belong to one series are in that series' source datum.
+
+Minimal first alpha (#292/#293): `UnitInfo` reported and the scale's `display` conversion on
+ticks and labels; datum shifts and linked axes follow.
+
+## 8. Typed vocabulary, `semantics` and opaque `meta` (#291)
+
+- **One `semantics` key** on mark options (Q1, `MarkSemanticOptions`): `dataModel`, `dataRole`,
+  `horizon`, `referenceTime`, `knowledgeTime`, `afterAsOf`, `period`, `meta`. Web OC and Tempo
+  each map it from one place (`toPlotConfig.ts`, `charts.ts`), mark validators change at one key,
+  and flat keys would collide with rendering options. **No renderer reads `semantics`**; a test
+  checks this.
+- `dataRole: 'observed' | 'simulated' | 'forecast' | 'derived'` and
+  `horizon: 'historical' | 'forecasting'` are typed, optional and never change rendering. FEWS
+  `header.type` maps to the pair; Tempo maps its `kind: 'observation'` to `observed`.
+- `meta`: an opaque JSON object on marks, axes, thresholds and reference lines, carried and
+  round-tripped through `describe()`/`snapshot()` unchanged and never interpreted. Tempo puts
+  dataset, variable, run and threshold references there; Web OC the PI header identity and
+  `approvedDate` (approval, not knowledge time).
+- **Labels and annotations are untrusted user text**: data, never instructions. Adapters must
+  present them as quoted values.
+
+## 9. Thresholds and reference lines on `rule()` marks (#293)
+
+v5 has no threshold concept; Tempo draws thresholds as `rule()` marks. So `rule()` gets two
+optional descriptions, `threshold` and `reference` (`RuleContractOptions`), and a drawn label.
+A rule's `value` is in `sourceUnit` against the source datum, like a series. It takes the same
+`unit` key, converts like a series and is refused on a mismatched axis like one.
+
+```ts
+rule({
+  id: 'knmi/gust-yellow',
+  scale: 'y',
+  value: 20.8, // m s-1, the source unit; the axis shows 75 km/h
+  label: 'code geel',
+  unit: { source: 'm s-1' },
+  threshold: {
+    label: 'code geel',
+    kind: 'warning',
+    severity: 2,
+    comparison: '>=',
+    appliesTo: ['wind-gust'],
+    validity: { months: [10, 11, 12, 1, 2, 3] },
+    meta: { set: 'knmi', key: 'gust-yellow' },
+  },
+})
+
+rule({
+  id: 'datum/lat',
+  scale: 'nap',
+  value: -2.7, // m NAP
+  label: 'LAT = −2.70 m NAP',
+  unit: { source: 'm', datum: 'NAP' },
+  reference: { label: 'LAT', kind: 'datum', meta: { place: 'Vlissingen' } },
+  showLabel: { anchor: 'end' },
+})
+```
+
+Thresholds:
+
+- `comparison: '>=' | '<=' | '>' | '<'` is honoured by threshold crossings (#299) and ensemble
+  exceedance (#300); `EnsembleStore.exceedance` is strictly `>` today.
+- **`appliesTo` default** (Q8). Absent, it resolves to the marks on the rule's scale with the
+  same source unit, excluding `dataRole: 'derived'` (peaks, area min/max). The descriptor reports
+  the resolved list plus `appliesToInferred: true`, so an agent knows it is a guess. Web OC
+  (thresholds per subplot item) and Tempo (thresholds per variable) always set it.
+- **`kind?: 'warning' | 'class'`** (tempo #478): an official warning level and a classification
+  of the same severity mean different things. Optional and generic, so FEWS can use it too.
+- `validity` is `{start, end}` or a recurring `{months: number[]}` (1–12). It is descriptive
+  only and not rendered; the app maps e.g. Tempo's months bitmask.
+- `severity` is an ordinal; its official meaning stays in the app.
+- Rule ids come from the app's threshold set and key (Tempo: `rws-water-level/ameland-nes-hoog`,
+  tempo #473), not from a position. Web OC draws one rule per threshold, not one combined
+  `'Thresholds'` mark (Web OC work).
+
+Reference lines (from #312): lines that are not thresholds, such as datum levels, MHW, MSL.
+`reference: {label, kind: 'datum' | 'level' | …, meta}`; the line's own datum and place go in
+`meta`. A datum level is a reference line at one place.
+
+- `showLabel` draws the rule's `label` anchored to the plot edge, so it stays visible when
+  zooming (today #312 needs a `text()` mark at a fixed time, which leaves the view).
+- `describe()` lists `threshold` and `reference` on the mark; `snapshot()` lists `thresholds`
+  and `references` **separately** (`RuleLineState`: `{id, label, value, unit, datum,
+  displayValue, visibility}`); visibility is the rule's legend visibility, which
+  `showThresholds` toggles.
+
+## 10. Limits (#293)
+
+- Lists are `ListPage<T>`: at most **50 items** by default, with `count` (the full number) and
+  `more`. This applies to marks, layers, ensemble members, scales, axes, thresholds, reference
+  lines and query results.
+- Labels are truncated at **200 characters**.
+- Snapshots are summaries only: **no point data**. Point data only comes from bounded queries
+  (`subset`, `topN` default 10, max 100).
+- After `destroy()`, `snapshot()` (and `describe()`) return `{destroyed: true}`.
+
+## 11. Actions and their result (#295)
+
+`ActionResult` is one of:
+
+- `{status: 'applied', applied?}`
+- `{status: 'partial', applied, reason}`: says what was applied, and why the rest wasn't
+- `{status: 'refused', reason}`: `reason` is a sentence a model can act on, e.g. "Can't hide the
+  last visible series."
+
+First alpha, view actions only:
+
+| Action                                  | Built on                                                                             |
+| --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `setTimeRange`, `setAxisRange`          | `scale.domain.set` under `withSource('api')`; `unit: 'display'` converts back first  |
+| `setSeriesVisibility`, `showThresholds` | `plot.legend.setVisible`; its thrown errors become refusal reasons                   |
+| `setCursor`                             | `crossSectionSelect.setValue`; in a display, the **new** controlled `sharedCursor`   |
+| `setSelection`                          | `sharedSelection.setSelection`                                                       |
+| `selectMember`                          | **new** controlled `sharedMember`; the app applies it, ensemble marks draw `control` |
+| `resetView`                             | **new** public reset; the logic is internal to the zoom plugin today                 |
+| `highlightInterval`, `highlightPoint`   | **new** band/rule overlay; the `highlight` plugin only follows the pointer           |
+
+**Controlled state** (Q3, Q5). The cursor and the selected member are app state: in Web OC the
+selected date also drives the map and the elevation chart, and the selected member is the WMS
+layer's ensemble member; in Tempo the selected time is the map's valid time. So:
+
+- `sharedCursor({onChange})` (#297), next to `sharedSelection`: every plot's
+  `crossSectionSelect` binds to it, so a display-level `setCursor` has one target. With
+  `onChange` it is controlled: a user drag or an agent's `setCursor` becomes
+  `ControlledChange {value, reason}`, which the app applies with `cursor.set(value)` and fans out
+  to the map. It replaces Tempo's `sharedTime` loop over `crossSectionSelect` handles. Without
+  `onChange` it applies changes itself, for simple apps. The hover pointer (`sharedPointer`)
+  stays separate.
+- `sharedMember({onChange})`: `selectMember {mark, member?, group?}` reaches `onChange` with its
+  `reason`; the app applies it with `member.set(selection)` and ensemble marks bound to it draw
+  the picked member as `control` (today `EnsembleMark.update({control})`). Without `onChange`,
+  `selectMember` is refused. The snapshot reports per ensemble mark the picked member **and** the
+  toggled group (Tempo's `sharedMember(onPick, onToggle)`), named by the **member index stored
+  with the data** (`EnsembleMemberRef.memberIndex`, FEWS `ensembleMemberIndex`, Tempo
+  `EnsembleSeries.members`), not by store position.
+- The handler returns the action's result; `undefined` means accepted. The new value shows in
+  `snapshot()` after the app has set it and the plot has settled, as in #301's `onX({reason})`.
+
+**Moved out:** annotations and edit actions (value / flag / comment) are #309, a separate,
+**permissioned** action class: the library reports which edits a series _supports_; the app
+decides what is _allowed_ (FEWS `editPermissions`) and refuses through the same result.
+Per-point quality flags and `flaggedIntervals` are #310. Display units are not an action (§ 7).
+
+## 12. Events and `reason` (#296)
+
+`ChartEvent` has `type` (`viewport`, `selection`, `cursor`, `member`, `visibility`,
+`presentation`, `data`), `target`, `detail` and **`reason: 'user' | 'agent' | 'app'`**, added
+**next to** the existing `source` fields (`DomainChangeSource` in `src/core/runtime.ts`,
+`LegendActionSource` in the legend), not instead of them. `'api'` can't tell an agent from the
+app, so #296 adds a `withReason('agent', fn)` context like `withSource`. Autoscale and
+follow-latest map to `app`; zoom, wheel, pan, brush and built-in legend clicks map to `user`. A
+display-unit change by the app is a `presentation` event with `reason: 'app'` (or `user` when the
+person picked it). Data events are frame-coalesced.
+
+The same name is used by the adapter's `dispatch(…, { reason: 'agent' })` (#301), by the
+controlled handlers (§ 11) and by Tempo's linked selection (wkramer/tempo#476). Human and agent
+changes are observable the same way.
+
+## 13. Generic types for other components
+
+The draft is split (Q10):
+
+1. **`src/agent/component.ts`, generic** (no chart-specific fields, no imports from `src/`):
+   `JsonValue`, `JsonNumber`, `EncodedTime`, `Meta`, `ChangeReason`, `ListPage`, `DataRole`,
+   `Horizon`, `IdOrigin`, `UnitInfo`, `DisplayConversion`, `DatumShift`, `InputUnit`,
+   `TimeDimension`, `EntityTemporal`, `ViewTemporal`, `Period`, `Capability`,
+   `EntityDescriptor`, `ChildRef`, `ComponentDescriptor`, `ComponentSnapshot`,
+   `DestroyedSnapshot`, `ActionResult`, `ControlledChange`, `ControlledHandler`, `QueryResult`,
+   `ComponentEvent`, `SemanticComponent`. wkramer/tempo#476 imports and extends these for
+   tables, the map and navigators: a table column is an `EntityDescriptor<'column'>` (with its
+   own `DisplayConversion`; an extra column in another unit or datum follows the linked-axis
+   rule), a map layer an `EntityDescriptor<'layer'>`, a dashboard lists its components as
+   `children`.
+2. **`src/agent/chart.ts`, chart extension** (may import v5 types): the proposed option keys
+   (`PlotContractOptions`, `ScaleContractOptions`, `AxisContractOptions`,
+   `ReadoutContractOptions`, `MarkContractOptions`, `MarkSemanticOptions`, `MarkUnitOptions`,
+   `RuleContractOptions`, `ThresholdOptions`, `ReferenceOptions`, `SharedCursorOptions`,
+   `SharedMemberOptions`), and `ChartDataModel`, `ChartMarkKind`, `MarkDescriptor`,
+   `PlotDescriptor`, `PlotSnapshot`, `ChartAction`, `ChartQuery`, `ChartEvent`, `PlotComponent`,
+   `PanelDescriptor`, `DisplayDescriptor`, `DisplaySnapshot`.
+
+#293 exports the generic part on its own subpath (planned: `@deltares/fews-web-oc-charts/contract`),
+so Web OC's table, map and selectors and Tempo's #476 import it without chart types. Extracting a
+types-only Deltares package later is then a file move, not a refactor. Not into ui-sdk.
+
+## 14. What stays in the app
+
+- **Domain meaning**: what a threshold means officially, hydrological interpretation, PI
+  references (in `meta`).
+- **Unit and datum choice**: which display unit a person prefers and which datum offsets apply
+  (FEWS `convertDatum`, location z). The app passes them as conversions; the library applies them
+  for presentation only (§ 7).
+- **Data loading** and its settled state; the library's `settled()` covers only its own frames.
+- **Edit permissions** (FEWS `editPermissions`, #309), approval (`approvedDate` in `meta`) and
+  operational calls (workflows, what-if runs).
+- **Authoritative statistics and staleness** (e.g. server-side exceedance probability); the
+  library's queries run on loaded data and report their transform (#298).
+- **Linked selection state** across components (Tempo stores, Web OC router), including the
+  cursor and the selected member, applied through the controlled handles (§ 11).
+- **WebMCP registration and naming** (#301 provides the factory; the app registers).
+- **Display composition and ids**: the app tells `describeDisplay` which plots form which panels
+  and gives every panel and plot its id.
+
+## 15. Review against Tempo's charts
+
+Checked against `tempo/web/src/lib/charts.ts` (charts 5.0.0-alpha.13), `units.ts`,
+`thresholds.ts` and `data/types.ts`, and updated with Tempo's answers.
+
+| Tempo chart                       | Display → panel → plot                                                                                                                                      | Marks → data model, role                                                                                                                                                                                                                                                                                                            | Thresholds and references                                                                                                                                  | Temporal                                                                                                                   | Fit / gaps                                                                                                                                                                                                                                |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sharedTime`                      | Display shared state: `sharedScale(timeScale)` → `sharedId`; `sharedPointer({by:'x'})`; `alignGroup()`; `sharedClock` → `temporal.now`                      | –                                                                                                                                                                                                                                                                                                                                   | –                                                                                                                                                          | `dimension: 'validTime'` on the shared time scale; time zone from `timeScale({timeZone})`                                  | The loop over `crossSectionSelect` handles (`lines.setValue`) becomes a controlled `sharedCursor`: `onChange({value, reason})` → Tempo's selection store → map valid time                                                                 |
+| `meteogram`                       | One display; panels `temperature`, `wind` (+ strip plot `wind/strip`, wind direction), `water-level`, `pressure`, `precipitation`; plot ids from `Panel.id` | `line` → timeSeries, forecast, `referenceTime` of the run; `*-observed` `series` → timeSeries, observed; precipitation `bar` on a table → timeSeries, `period {3 h, end, sum}`; gust `line` → `period {1 h, end, max}`; `direction` → timeSeries, quantity direction. Values in SI, display conversion per scale from unit settings | `rule` per threshold, id from set and key (tempo #473), `threshold` with `kind`, `comparison`, `severity`, `validity.months`, `meta`; value in source unit | `validTime` axis; one T0 per mark                                                                                          | Fits. Water level: `verticalDatum` → per-series datum shift; with one station, the other plane's zero (NAP or ALAT) as a `reference` line of kind `datum` plus a linked axis in that datum (tempo #473). Drops its `toDisplay` call sites |
+| `runComparison` / `runPanels`     | Single plot / one panel per variable                                                                                                                        | one `line` per run, id = run key, label `MM-DD HH:mm UTC` → timeSeries, forecast                                                                                                                                                                                                                                                    | –                                                                                                                                                          | **several `referenceTime`s in one plot**                                                                                   | Confirms per-mark `referenceTime`; run ids are stable app ids                                                                                                                                                                             |
+| `forecastVsObservation`           | One plot per comparand, stacked with `timeLabel`                                                                                                            | `forecast` (line or bars), `observed`, `corrected`, `later` `series` markers → timeSeries; observed with `meta.revision`; `later` → `afterAsOf: true` (hindsight)                                                                                                                                                                   | –                                                                                                                                                          | "Now / As of" line → `temporal.asOf` (absent: "Now") and `temporal.now` (event clock under a historic event); not a cursor | Stores replaced in place → `data` events (#296). Each mark's `knowledgeTime` feeds the briefing (tempo #474)                                                                                                                              |
+| `plume`                           | Display, one panel per variable; peak-timing and probability **strip plots** below (`${panel.id}/strip`)                                                    | `ensemble` → ensemble, layers `members`/`spread`/`median`/`control`; set `ensemble` (`-set`) → ensemble; deterministic `line` **or ensemble of one** → `semantics.dataModel: 'timeSeries'`, forecast; `observed` markers; `peaks` markers → derived, scatter                                                                        | rules as meteogram (inferred `appliesTo` skips derived peaks); probability strip bars → derived, unit `%`, `difference` for changes, `meta` threshold ref  | ensemble `referenceTime`; deterministic may have another T0                                                                | Shows why data model and mark are separate. `sharedMember(onPick, onToggle)` → controlled `sharedMember`; snapshot reports picked member and group by `EnsembleSeries.members` index                                                      |
+| `exceedance` / `exceedanceCounts` | Data for the probability strip                                                                                                                              | derived bars                                                                                                                                                                                                                                                                                                                        | supports `>`, `>=`, `<=`                                                                                                                                   | –                                                                                                                          | Library `EnsembleStore.exceedance` is strictly `>`; #300 must honour `comparison`. As a query: `exceedance(mark, threshold)`                                                                                                              |
+| `memberPeaks` / `peakCounts`      | Data for the peaks markers and peak-timing strip                                                                                                            | derived scatter / counts (unit `members`)                                                                                                                                                                                                                                                                                           | –                                                                                                                                                          | –                                                                                                                          | As a query: `memberPeaks(mark)` (#300); Tempo can keep its own for drawing                                                                                                                                                                |
+| `fieldAtPoint`                    | One panel                                                                                                                                                   | `line` or sum `bar` `field` → timeSeries, forecast (or derived for ensemble mean / `relative`); sum bars with `period`                                                                                                                                                                                                              | –                                                                                                                                                          | `FieldSeries` gets `referenceTime` (tempo #473)                                                                            | `relative` values → `unit.difference: true`: factor-only conversion, at least one decimal (`displayUnit(units, {relative: true})`)                                                                                                        |
+| `areaStatistics`                  | One panel                                                                                                                                                   | `area-mean` (line/bar), `area-min`, `area-max` lines, `area-range` band → timeSeries, derived; statistic in `meta`                                                                                                                                                                                                                  | –                                                                                                                                                          | as fieldAtPoint                                                                                                            | Band has an id but no label, so no legend entry: describable, not toggleable                                                                                                                                                              |
+
+Observation for Tempo, now fixed (tempo PR #482): in `meteogram`, the wind speed and gust lines
+passed catalog values (`m s-1`) while the axis label and threshold rules used the display unit.
+Under § 7 this class of bug can't occur: lines and rules hold source values and one scale
+conversion labels both.
+
+FEWS Web OC: `TimeSeriesDisplayConfig` display → subplots[] → items maps to display → panel →
+marks, with panel ids `${plotId}/${subplotIndex}`; `useSelectedDate` drives a controlled
+`sharedCursor`; ElevationChart maps to `verticalProfile`; the Data Analysis display to `scatter`;
+the table reuses `EntityDescriptor` for its columns (`visibleInTable`).
+
+## 16. Decisions
+
+The ten open questions of the first draft were answered by FEWS Web OC
+([#311 comment 7562374694](https://github.com/Deltares/fews-web-oc-charts/pull/311#issuecomment-7562374694))
+and Tempo, which agreed with all ten and added to 2, 4, 8 and 9
+([#311 comment 7568255710](https://github.com/Deltares/fews-web-oc-charts/pull/311#issuecomment-7568255710)).
+The unit model follows the 2026-12-10 sections of #292 and #293.
+
+| #   | Question                                  | Decision                                                                                                                                                            | Where    |
+| --- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| 1   | Semantic option keys                      | One `semantics` key (`MarkSemanticOptions`); no renderer reads it                                                                                                   | § 8      |
+| 2   | Plot ids                                  | Given by the app, required, `idOrigin: 'app'`; never generated silently. Strips get ids too (`${panel.id}/strip`)                                                   | § 3      |
+| 3   | Display-level cursor                      | Controlled `sharedCursor`; changes carry `reason` and are applied by the app. Hover pointer stays separate                                                          | § 11     |
+| 4   | As-of / knowledge time                    | Not a cursor. `temporal.asOf` and `temporal.now` at chart level; `referenceTime`, `knowledgeTime` per mark. **Tempo:** `afterAsOf` for hindsight data               | § 6      |
+| 5   | Ensemble member selection                 | App state through a controlled `selectMember`. **Tempo:** snapshot reports the picked member and the toggled group, by member index as stored                       | § 11     |
+| 6   | Units of differences                      | `UnitInfo.difference?: boolean`: factor-only conversion, at least one decimal                                                                                       | § 7      |
+| 7   | Time-axis meaning                         | On the scale, carried and never rendered                                                                                                                            | § 6      |
+| 8   | Threshold `appliesTo` default             | Same scale and same unit, excluding `derived`; reported with `appliesToInferred: true`. **Tempo:** optional `kind: 'warning' \| 'class'`; ids from set and key      | § 9      |
+| 9   | Data-model inference                      | A mark on a time scale is a `timeSeries`, whatever the store. **Tempo:** `period: {ms, stamp, method}` on any time-series mark, not only bars                       | § 5      |
+| 10  | Where the generic types live              | Split now: `component.ts` (generic, no `src/` imports) and `chart.ts`; generic part on its own subpath                                                              | § 13     |
+| –   | Units (#292, supersedes "never converts") | Stored values in `sourceUnit`; presentation conversion on the scale; per-series datum shift; linked axes with Tempo's condition; reference lines on `rule()` (#293) | § 7, § 9 |
+
+## 17. Open questions
+
+New, raised while applying the decisions. None blocks merging the design.
+
+1. **Refusing a mismatched mark at configuration time.** v5 validates options by throwing.
+   Should a mark whose unit or datum doesn't match its scale throw from `createPlot` /
+   `update()`, or be kept out of the drawing and listed in `snapshot()` with a refusal reason?
+   Web OC loads series asynchronously, so one mismatched gauge failing a whole plot would be
+   harsh. Decide in #292.
+2. **Member index vs store position.** `EnsembleMember.index` and a numeric
+   `ensemble({control: {member}})` mean the store position today. The contract names members by
+   the member index stored with the data, which needs a new optional field on
+   `EnsembleMemberMetadata` (draft: `memberIndex`). Rename the existing `index` to avoid two
+   meanings? Decide in #293/#300.
+3. **Plots without an id.** `PlotOptions.id` is required by the contract but optional for plots
+   that never use it, so existing code keeps working. Should `describePlot` on a plot without an
+   id throw (a programming error, like other option errors) or return a refused/`destroyed`-like
+   answer? Draft: throw. Decide in #291.
+4. **Two sources of `now`.** `PlotOptions.temporal.now` and the `currentTime` plugin's `clock`
+   can disagree. Draft: the option wins, the plugin's clock is the fallback. Or should the plugin
+   read `temporal.now`? Decide in #293.
+5. **Datum of axis-range input.** Agent input is "in `sourceUnit` and source datum". For a scale
+   whose marks were shifted from several gauge zeros to NAP, the draft reads axis ranges in the
+   scale's datum (NAP) and per-series values (threshold values, value bounds) in that series'
+   source datum. Tempo to confirm.
+6. **Rule label option.** The draft reuses the legend `label` as the drawn text and adds
+   `showLabel`. A separate drawn text (e.g. "LAT = −2.70 m NAP" next to the legend label "LAT")
+   may be needed. Decide in #293.
+
+## 18. Issue map
+
+| Piece                                                       | Issue                                                     |
+| ----------------------------------------------------------- | --------------------------------------------------------- |
+| ids (marks, plots, panels), `semantics`, `meta`, vocabulary | #291                                                      |
+| units, datum shifts, linked axes                            | #292                                                      |
+| describe/snapshot, thresholds, reference lines, limits      | #293 (also exports `src/agent/*`, generic on `/contract`) |
+| settled                                                     | #294                                                      |
+| actions, controlled cursor and member                       | #295                                                      |
+| events, `reason`                                            | #296                                                      |
+| composite displays, `sharedCursor`, `sharedMember`          | #297                                                      |
+| provenance, `seriesData`, `period` in transforms            | #298                                                      |
+| time series queries                                         | #299                                                      |
+| ensemble queries                                            | #300                                                      |
+| ui-sdk adapter factory                                      | #301                                                      |
+| size budget                                                 | #308                                                      |
+| annotations, edits (permissioned class)                     | #309                                                      |
+| quality flags, `flaggedIntervals`                           | #310                                                      |
