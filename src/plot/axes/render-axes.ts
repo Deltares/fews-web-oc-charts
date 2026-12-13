@@ -5,6 +5,7 @@ import { applyFont, type FontTokens, type ThemeTokens } from '../../theme/theme.
 import { formatZonedTickLabels } from '../../time/zoned-time.js'
 import { renderClassicAxis } from './classic-axis.js'
 import { renderClassicPolarAxes } from './classic-polar-axis.js'
+import { renderCompactAxis } from './compact-axis.js'
 import { resolveDisplay, toDisplay } from '../../scales/units.js'
 import { scaleUnitCaption } from '../units.js'
 
@@ -67,11 +68,24 @@ export interface AxisTickLabel {
   secondary: string
 }
 
+/** Where tick lines are drawn: the axis's `tickValues` (#318), else the scale's computed ticks. */
+export function axisTickValues(binding: ScaleBinding, axis: AxisHandle): readonly ScaleValue[] {
+  const options = axis.options.get().resolved
+  if (options.tickValues) return options.tickValues
+  const timeZone = options.timeZone ?? binding.scale.options.get().resolved.timeZone
+  return binding.ticks(options.tickCount, timeZone)
+}
+
+/** The labelled values: the axis's `labelValues` (#318), else the tick values. */
+export function axisLabelValues(binding: ScaleBinding, axis: AxisHandle): readonly ScaleValue[] {
+  return axis.options.get().resolved.labelValues ?? axisTickValues(binding, axis)
+}
+
 export function axisTickLabels(binding: ScaleBinding, axis: AxisHandle): readonly AxisTickLabel[] {
   const options = axis.options.get().resolved
   const config = binding.scale.options.get().resolved
   const timeZone = options.timeZone ?? config.timeZone
-  const ticks = binding.ticks(options.tickCount, timeZone)
+  const ticks = axisLabelValues(binding, axis)
   const horizontal = options.position === 'top' || options.position === 'bottom'
   if (binding.scale.kind === 'time' && !options.format && horizontal) {
     const labels = formatZonedTickLabels(
@@ -107,8 +121,16 @@ export function renderAxes(
       'data-position': axis.options.get().resolved.position,
       fill: 'currentColor',
     })
-    if (axis.options.get().resolved.style === 'classic') {
+    const style = axis.options.get().resolved.style
+    if (style === 'classic') {
       renderClassicAxis(group, gridLayer, axis, bindings[axis.scale], regions, bindings, theme)
+    } else if (style === 'compact') {
+      const binding = bindings[axis.scale]
+      renderCompactAxis({ group, gridLayer }, axis, binding, regions.plot, theme, {
+        ticks: axisTickValues(binding, axis),
+        labels: axisLabelValues(binding, axis),
+        unit: axisUnitText(axis, binding),
+      })
     } else {
       renderCartesianAxis(
         { group: group, gridLayer: gridLayer },
@@ -161,13 +183,10 @@ function rotatedText(
   return element
 }
 
-function renderCartesianTick(
+function renderCartesianTickLine(
   group: SVGGElement,
-  { primary, secondary }: AxisTickLabel,
   pixel: number,
-  options: Readonly<AxisOptions>,
-  { horizontal, sign, baseline, textAnchor, dominantBaseline }: CartesianAxisGeometry,
-  font: FontTokens,
+  { horizontal, sign, baseline }: CartesianAxisGeometry,
 ) {
   const x = horizontal ? pixel : baseline
   const y = horizontal ? baseline : pixel
@@ -180,6 +199,18 @@ function renderCartesianTick(
       stroke: 'currentColor',
     }),
   )
+}
+
+function renderCartesianTickLabel(
+  group: SVGGElement,
+  { primary, secondary }: AxisTickLabel,
+  pixel: number,
+  options: Readonly<AxisOptions>,
+  { horizontal, sign, baseline, textAnchor, dominantBaseline }: CartesianAxisGeometry,
+  font: FontTokens,
+) {
+  const x = horizontal ? pixel : baseline
+  const y = horizontal ? baseline : pixel
   const labelX = x + (horizontal ? 0 : sign * 9)
   const labelY = y + (horizontal ? sign * 9 : 0)
   const textAttributes = { 'text-anchor': textAnchor, 'dominant-baseline': dominantBaseline }
@@ -270,11 +301,33 @@ function renderCartesianAxis(
       stroke: 'currentColor',
     }),
   )
-  for (const tick of axisTickLabels(binding, axis)) {
-    const pixel = binding.project(tick.value) + binding.bandwidth / 2
-    renderCartesianTick(group, tick, pixel, options, geometry, theme.fonts.tick)
-    if (options.grid) {
-      renderCartesianGridLine(gridLayer, pixel, plot, horizontal, options)
+  const pixelOf = (value: ScaleValue) => binding.project(value) + binding.bandwidth / 2
+  const labels = axisTickLabels(binding, axis)
+  if (options.tickValues || options.labelValues) {
+    // Explicit tick lines and labels (#318) are independent sets.
+    for (const value of axisTickValues(binding, axis)) {
+      const pixel = pixelOf(value)
+      renderCartesianTickLine(group, pixel, geometry)
+      if (options.grid) renderCartesianGridLine(gridLayer, pixel, plot, horizontal, options)
+    }
+    for (const tick of labels) {
+      renderCartesianTickLabel(
+        group,
+        tick,
+        pixelOf(tick.value),
+        options,
+        geometry,
+        theme.fonts.tick,
+      )
+    }
+  } else {
+    for (const tick of labels) {
+      const pixel = pixelOf(tick.value)
+      renderCartesianTickLine(group, pixel, geometry)
+      renderCartesianTickLabel(group, tick, pixel, options, geometry, theme.fonts.tick)
+      if (options.grid) {
+        renderCartesianGridLine(gridLayer, pixel, plot, horizontal, options)
+      }
     }
   }
   renderCartesianCaption(

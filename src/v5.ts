@@ -22,7 +22,13 @@ export type { PlotMark } from './plot/marks/marks.js'
 export type { HoverHit, HoverMark } from './plot/plugins/hover-hits.js'
 export type { PlotPlugin } from './plot/plugins/plugins.js'
 export { axis } from './plot/axes/axis.js'
-export type { AxisHandle, AxisOptions, AxisSemanticsInput, AxisSide } from './plot/axes/axis.js'
+export type {
+  AxisHandle,
+  AxisOptions,
+  AxisSemanticsInput,
+  AxisSide,
+  AxisStyle,
+} from './plot/axes/axis.js'
 export type {
   AxisSemanticOptions,
   ChartDataModel,

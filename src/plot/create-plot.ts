@@ -74,6 +74,7 @@ import {
   type SoundingPoint,
 } from './coordinates/skew-t-geometry.js'
 import { renderSkewTAxes } from './axes/render-skew-t-axes.js'
+import { COMPACT_AXIS_BAND } from './axes/compact-axis.js'
 import { createScaleBindings } from './scales/scale-bindings.js'
 import { createMarkLayer } from './marks/mark-layer.js'
 import { createPointerHub, type PlotPointer } from './interaction/pointer-hub.js'
@@ -647,6 +648,10 @@ function createPlotInternal(
 
   function measureAxis(axis: AxisHandle, tokens: ThemeTokens) {
     const axisOptions = axis.options.get().resolved
+    if (axisOptions.style === 'compact') {
+      // A compact axis (#318) has a fixed band: 8 px labels and no caption.
+      return { position: axisOptions.position as CartesianSide, thickness: COMPACT_AXIS_BAND }
+    }
     const binding = scaleBindings.scales[axis.scale]
     const labels = axisTickLabels(binding, axis)
     const tick = tokens.fonts.tick
