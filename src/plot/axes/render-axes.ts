@@ -112,6 +112,8 @@ export function renderAxes(
   bindings: Readonly<Record<string, ScaleBinding>>,
   regions: PlotLayout,
   theme: ThemeTokens,
+  /** The measured thickness of an axis; used where the layout reserves no band (inset). */
+  thickness: (axis: AxisHandle) => number = () => 0,
 ) {
   axesLayer.replaceChildren()
   gridLayer.replaceChildren()
@@ -137,7 +139,7 @@ export function renderAxes(
         axis,
         bindings[axis.scale],
         regions,
-        index,
+        regions.axes[index] ?? insetBand(regions.plot, axis, thickness(axis)),
         theme,
         bindings,
       )
@@ -171,24 +173,17 @@ function cartesianGeometry(position: string, band: PlotLayout['plot']): Cartesia
 }
 
 /**
- * The axis band. Inset layouts reserve no bands, so the axis draws in the margin beside
- * the plot edge, like a classic inset axis.
+ * Inset layouts reserve no bands: the axis draws in the margin, in a band of its measured
+ * thickness beside the plot edge, so the caption sits just outside the tick labels.
  */
-function axisBand(regions: PlotLayout, index: number, position: string): PlotLayout['plot'] {
-  const band = regions.axes[index]
-  if (band) return band
-  const { plot, margins, title } = regions
-  if (position === 'top') {
-    const height = Math.max(0, margins.top - title.height)
-    return { x: plot.x, y: plot.y - height, width: plot.width, height }
+function insetBand(plot: PlotLayout['plot'], axis: AxisHandle, thickness: number) {
+  const position = axis.options.get().resolved.position
+  if (position === 'top' || position === 'bottom') {
+    const y = position === 'top' ? plot.y - thickness : plot.y + plot.height
+    return { x: plot.x, y, width: plot.width, height: thickness }
   }
-  if (position === 'bottom') {
-    return { x: plot.x, y: plot.y + plot.height, width: plot.width, height: margins.bottom }
-  }
-  if (position === 'left') {
-    return { x: plot.x - margins.left, y: plot.y, width: margins.left, height: plot.height }
-  }
-  return { x: plot.x + plot.width, y: plot.y, width: margins.right, height: plot.height }
+  const x = position === 'left' ? plot.x - thickness : plot.x + plot.width
+  return { x, y: plot.y, width: thickness, height: plot.height }
 }
 
 function rotatedText(
@@ -301,13 +296,12 @@ function renderCartesianAxis(
   axis: AxisHandle,
   binding: ScaleBinding,
   regions: PlotLayout,
-  index: number,
+  band: PlotLayout['plot'],
   theme: ThemeTokens,
   bindings: Readonly<Record<string, ScaleBinding>>,
 ) {
   const options = axis.options.get().resolved
   const plot = regions.plot
-  const band = axisBand(regions, index, options.position)
   const geometry = cartesianGeometry(options.position, band)
   if (options.crossAt) {
     geometry.baseline = bindings[options.crossAt.scale].project(options.crossAt.value)
