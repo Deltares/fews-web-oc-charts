@@ -16,6 +16,7 @@ import { markDefinition } from '../marks/marks.js'
 import type { MarkHit } from '../marks/mark-definition.js'
 import type { ThemeTokens } from '../../theme/theme.js'
 import { resolveMarkColor } from '../../theme/color-contrast.js'
+import { markScaleBindings } from '../units.js'
 
 /** Marks that can be inspected by pointer plugins such as tooltip() and highlight(). */
 export type HoverMark =
@@ -110,9 +111,12 @@ export function markHitsAt(
     readonly pathContext: () => CanvasRenderingContext2D | undefined
   },
 ): readonly MarkHit[] {
+  // A refused mark (#292) is not drawn, so it has no hits; steps apply to its own scales.
+  const scales = markScaleBindings(mark, state.scales)
+  if (!scales) return []
   return (
     markDefinition(mark).hits?.(mark, {
-      scales: state.scales,
+      scales,
       point: state.point,
       axis: state.axis,
       plot: state.region,

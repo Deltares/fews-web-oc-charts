@@ -1,7 +1,6 @@
-import type { MarkSemanticsInput } from '../../semantics.js'
+import { markValueInScale, plainBinding, type MarkPatch } from '../../units.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import type { SeriesStore } from '../../../data-store/series.js'
-import type { OptionPatch } from '../../../core/options.js'
 import { registerMark } from '../marks.js'
 import type { ThemeTokens } from '../../../theme/theme.js'
 import { projectSkewTPoint } from '../../coordinates/skew-t-geometry.js'
@@ -307,8 +306,16 @@ function createLineRenderer(): MarkRenderer<LineLikeMark> {
           mark.digits === undefined ? value : Number(value.toFixed(mark.digits))
         const angle = polar ? xScale.project(xValue) : 0
         const radius = polar ? yScale.project(yValue) : 0
+        // The skew offset is added in the scales' state, so the mark's steps are applied to the
+        // values first and the plot's own bindings project them (#292).
         const sounding = skewT
-          ? projectSkewTPoint(xScale, yScale, Number(xValue), Number(yValue), context.skew!)
+          ? projectSkewTPoint(
+              plainBinding(xScale),
+              plainBinding(yScale),
+              Number(markValueInScale(mark, mark.x, xValue)),
+              Number(markValueInScale(mark, mark.y, yValue)),
+              context.skew!,
+            )
           : undefined
         let unroundedX: number
         let unroundedY: number
@@ -504,9 +511,6 @@ export function line(options: LineOptions): LineMark {
   return registerMark(createLineMark(options), lineDefinition)
 }
 
-export function series(
-  data: SeriesStore<unknown>,
-  initial: OptionPatch<SeriesOptions> & MarkSemanticsInput,
-): SeriesMark {
+export function series(data: SeriesStore<unknown>, initial: MarkPatch<SeriesOptions>): SeriesMark {
   return registerMark(createSeriesMark(data, initial), seriesDefinition)
 }

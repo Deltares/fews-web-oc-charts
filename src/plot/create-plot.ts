@@ -46,7 +46,13 @@ import {
 import { validatePlotUpdates } from '../core/plot-checks.js'
 import { observeSize } from './resize.js'
 import { observeVisibility } from './visibility.js'
-import { svgElement, renderAxes, renderPolarAxes, axisTickLabels } from './axes/render-axes.js'
+import {
+  svgElement,
+  renderAxes,
+  renderPolarAxes,
+  axisTickLabels,
+  axisUnitText,
+} from './axes/render-axes.js'
 import { arc } from 'd3-shape'
 import { projectPolarPoint } from './coordinates/polar-geometry.js'
 import { watchCanvasPixelRatio } from './rendering/render-composite-canvas.js'
@@ -78,6 +84,10 @@ import {
   type LegendToggleEventDetail,
 } from './plugins/legend/legend.js'
 import type { BrushSelection } from './plugins/brush/brush.js'
+import { isRuleMark } from './marks/rule/rule.js'
+import { resolveMarkIds } from './marks/mark-ids.js'
+import { fillTemplate } from '../scales/units.js'
+import { markRefusal, registerPlotRefusals, ruleTemplateFields } from './units.js'
 
 export type { PlotPointer } from './interaction/pointer-hub.js'
 import {
@@ -426,6 +436,16 @@ function createPlotInternal(
     () => options.get().resolved.marks,
     element,
     () => theme.get(),
+    {
+      refusal: (mark) => markRefusal(mark, options.get().resolved.scales),
+      label: (mark, label) =>
+        isRuleMark(mark) && label.includes('{')
+          ? fillTemplate(
+              label,
+              ruleTemplateFields(mark, options.get().resolved.scales[mark.scale], label),
+            )
+          : label,
+    },
   )
   const pluginHost = createPluginHost(scope, {
     owner,
@@ -645,7 +665,8 @@ function createPlotInternal(
     const labelExtent = horizontal
       ? Math.abs(Math.sin(angle)) * maxWidth + Math.abs(Math.cos(angle)) * tick.size * labelRows
       : Math.abs(Math.cos(angle)) * maxWidth + Math.abs(Math.sin(angle)) * tick.size * labelRows
-    const caption = axisOptions.label || axisOptions.unit ? tokens.fonts.axisLabel.size * 2 : 0
+    const caption =
+      axisOptions.label || axisUnitText(axis, binding) ? tokens.fonts.axisLabel.size * 2 : 0
     const thickness = Math.ceil(12 + labelExtent + caption)
     const previous = axisWidths.get(axis)
     const version = axis.options.version
@@ -1079,7 +1100,7 @@ function createPlotInternal(
     )
   }
 
-  return {
+  const plot: Plot = {
     element,
     options,
     size,
@@ -1146,6 +1167,17 @@ function createPlotInternal(
       element.remove()
     },
   }
+  registerPlotRefusals(plot, () => {
+    const current = options.get().resolved
+    const ids = resolveMarkIds(current.marks)
+    return Object.freeze(
+      current.marks.flatMap((mark) => {
+        const refusal = markRefusal(mark, current.scales)
+        return refusal ? [Object.freeze({ markId: ids.get(mark)!.id, ...refusal })] : []
+      }),
+    )
+  })
+  return plot
 }
 
 export function createPlot(host: HTMLElement, config: PlotConfig = {}): Plot {

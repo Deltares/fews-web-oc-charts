@@ -11,6 +11,8 @@ import { svgElement } from '../rendering/svg.js'
 import { applyFont, type FontTokens, type ThemeTokens } from '../../theme/theme.js'
 import { textAnchorForAngle } from '../../Utils/textAnchorForAngle.js'
 import { AxisOrientation } from '../../Axis/axisOrientation.js'
+import { resolveDisplay, toDisplay } from '../../scales/units.js'
+import { scaleUnitCaption } from '../units.js'
 
 const numbers = formatLocale({
   decimal: '.',
@@ -110,6 +112,29 @@ function numericTicks(
   numeric: ReturnType<typeof scaleLinear<number>>,
 ) {
   const ticks = options.tickCount
+  const display = resolveDisplay(binding.scale.options.get().resolved.unit)
+  if (display) {
+    // Ticks nice in the display unit (#292), labelled with the display value.
+    const values = binding.ticks(ticks).map(Number)
+    const domain = binding.scale.domain.get().map((value) => toDisplay(Number(value), display))
+    // Log ticks span decades, so one fixed precision would repeat labels: use significant digits.
+    const formatNumber =
+      binding.scale.kind === 'log'
+        ? numbers.format('~g')
+        : numbers.format(
+            `,.${precisionFixed(tickStep(Math.min(...domain), Math.max(...domain), ticks))}f`,
+          )
+    const span = Math.abs(domain[1] - domain[0])
+    const shown = (value: number) => {
+      const converted = toDisplay(value, display)
+      return Math.abs(converted) <= span * 1e-12 ? 0 : converted
+    }
+    renderer.tickValues(values)
+    renderer.tickFormat(
+      (value) => options.format?.(shown(Number(value))) ?? formatNumber(shown(Number(value))),
+    )
+    return
+  }
   const degrees = binding.scale.kind === 'degrees'
   renderer.tickValues(degrees ? binding.ticks(ticks).map(Number) : numeric.ticks(ticks))
   renderer.tickFormat((value) => options.format?.(value) ?? numbers.format('~g')(Number(value)))
@@ -294,5 +319,6 @@ export function renderClassicAxis(
   if (options.grid) renderClassicGrid(gridLayer, renderer, options, horizontal, plot)
   const font = theme.fonts.axisLabel
   if (options.label) renderLabel(local, { text: options.label, font }, position, plot)
-  if (options.unit) renderUnit(local, { text: options.unit, font }, position, plot)
+  const unit = options.unit || scaleUnitCaption(binding.scale)
+  if (unit) renderUnit(local, { text: unit, font }, position, plot)
 }

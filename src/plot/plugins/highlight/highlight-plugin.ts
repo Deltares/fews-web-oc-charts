@@ -7,6 +7,7 @@ import { markDefinition } from '../../marks/marks.js'
 import type { HighlightShape } from '../../marks/mark-definition.js'
 import type { PluginDefinition, PlotContext } from '../plugin-definition.js'
 import { markColor, selectHoverHits } from '../hover-hits.js'
+import { markScaleBindings } from '../../units.js'
 import {
   isHighlightHandle,
   validateHighlightUpdates,
@@ -119,7 +120,7 @@ function installHighlight(handle: HighlightHandle, context: PlotContext) {
           const name = markDefinition(mark).name
           return (
             markDefinition(mark).highlight?.(mark, hit, {
-              scales: context.scales,
+              scales: markScaleBindings(mark, context.scales) ?? context.scales,
               color: markColor(mark, hit, tokens),
               tokens,
             }) ?? []

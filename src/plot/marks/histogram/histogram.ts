@@ -6,7 +6,8 @@ import {
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal, untracked } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
-import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
+import { setSemantics, splitSemantics } from '../../semantics.js'
+import { setMarkUnit, splitMarkUnit, type MarkPatch } from '../../units.js'
 import {
   createTable,
   isTableStore,
@@ -52,7 +53,7 @@ export interface HistogramMark {
   readonly data: TableStore
   readonly bins: readonly HistogramBin[]
   readonly options: ReadonlySignal<OptionStateSnapshot<HistogramOptions>>
-  update(patch: OptionPatch<HistogramOptions> & MarkSemanticsInput): void
+  update(patch: MarkPatch<HistogramOptions>): void
 }
 
 const handles = new WeakSet<object>()
@@ -183,10 +184,7 @@ function barOptions(options: Readonly<HistogramOptions>): OptionPatch<BarOptions
   }
 }
 
-export function histogram(
-  data: TableStore,
-  input: OptionPatch<HistogramOptions> & MarkSemanticsInput,
-): HistogramMark {
+export function histogram(data: TableStore, input: MarkPatch<HistogramOptions>): HistogramMark {
   if (!data || !isTableStore(data)) throw new TypeError('histogram requires a createTable store.')
   const keys = [
     'renderer',
@@ -219,7 +217,8 @@ export function histogram(
     }
     return cachedBins
   }
-  const { options: initial, semantics } = splitSemantics(input, 'histogram', 'mark')
+  const { options: semanticFree, semantics } = splitSemantics(input, 'histogram', 'mark')
+  const { options: initial, unit } = splitMarkUnit(semanticFree, 'histogram')
   validateKeys(initial, keys, 'histogram')
   const state = createOptionState<HistogramOptions>(initial, {
     defaults: () => ({
@@ -258,14 +257,16 @@ export function histogram(
     get bins() {
       return bins(signals.snapshot.get().resolved)
     },
-    update(request: OptionPatch<HistogramOptions> & MarkSemanticsInput) {
+    update(request: MarkPatch<HistogramOptions>) {
       const split = splitSemantics(request, 'histogram', 'mark')
-      const patch = split.options
+      const unitSplit = splitMarkUnit(split.options, 'histogram')
+      const patch = unitSplit.options
       validateKeys(patch, keys, 'histogram')
       if (Object.hasOwn(patch, 'id') && patch.id !== mark.id)
         throw new Error('histogram.id is immutable.')
       if (state.update(patch)) signals.publish()
       if (split.present) setSemantics(mark, split.semantics)
+      if (unitSplit.present) setMarkUnit(mark, unitSplit.unit)
     },
   })
   const check = (candidate: TableView) => {
@@ -273,6 +274,7 @@ export function histogram(
   }
   validateTableUpdates(data, check)
   setSemantics(mark, semantics)
+  setMarkUnit(mark, unit)
   handles.add(mark)
   validators.set(mark, consumers)
   return mark

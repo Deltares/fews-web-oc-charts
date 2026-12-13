@@ -1,13 +1,10 @@
 import { validateLegendGroup } from '../static-legend.js'
-import {
-  createOptionState,
-  type OptionPatch,
-  type OptionStateSnapshot,
-} from '../../../core/options.js'
+import { createOptionState, type OptionStateSnapshot } from '../../../core/options.js'
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
-import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
+import { setSemantics, splitSemantics } from '../../semantics.js'
+import { setMarkUnit, splitMarkUnit, type MarkPatch } from '../../units.js'
 import { isEnsembleStore, type EnsembleStore } from '../../../data-store/ensemble.js'
 import { ensembleCurves, type EnsembleCurve } from './ensemble-curve.js'
 
@@ -93,7 +90,7 @@ export interface EnsembleMark {
   readonly data: EnsembleStore
   readonly options: ReadonlySignal<OptionStateSnapshot<EnsembleOptions>>
   readonly visible: boolean
-  update(patch: OptionPatch<EnsembleOptions> & MarkSemanticsInput): void
+  update(patch: MarkPatch<EnsembleOptions>): void
 }
 
 export const defaultSpreadBands: readonly (readonly [number, number])[] = Object.freeze([
@@ -207,13 +204,11 @@ function validateOptions(options: Readonly<EnsembleOptions>, data: EnsembleStore
   }
 }
 
-export function ensemble(
-  data: EnsembleStore,
-  input: OptionPatch<EnsembleOptions> & MarkSemanticsInput,
-): EnsembleMark {
+export function ensemble(data: EnsembleStore, input: MarkPatch<EnsembleOptions>): EnsembleMark {
   if (!data || !isEnsembleStore(data))
     throw new TypeError('ensemble requires a createEnsemble store.')
-  const { options: initial, semantics } = splitSemantics(input, 'ensemble', 'mark')
+  const { options: semanticFree, semantics } = splitSemantics(input, 'ensemble', 'mark')
+  const { options: initial, unit } = splitMarkUnit(semanticFree, 'ensemble')
   validateKeys(initial, keys, 'ensemble')
   const consumers = new Set<(options: Readonly<EnsembleOptions>) => void>()
   const state = createOptionState<EnsembleOptions>(initial, {
@@ -252,17 +247,20 @@ export function ensemble(
     get visible() {
       return state.getSnapshot().resolved.visible
     },
-    update(request: OptionPatch<EnsembleOptions> & MarkSemanticsInput) {
+    update(request: MarkPatch<EnsembleOptions>) {
       const split = splitSemantics(request, 'ensemble', 'mark')
-      const patch = split.options
+      const unitSplit = splitMarkUnit(split.options, 'ensemble')
+      const patch = unitSplit.options
       validateKeys(patch, keys, 'ensemble')
       if (Object.hasOwn(patch, 'id') && patch.id !== state.getSnapshot().resolved.id)
         throw new Error('ensemble.id is immutable; replace the ensemble handle instead.')
       if (state.update(patch)) signals.publish()
       if (split.present) setSemantics(mark, split.semantics)
+      if (unitSplit.present) setMarkUnit(mark, unitSplit.unit)
     },
   })
   setSemantics(mark, semantics)
+  setMarkUnit(mark, unit)
   handles.add(mark)
   validators.set(mark, consumers)
   return mark

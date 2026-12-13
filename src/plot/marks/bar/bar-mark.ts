@@ -1,8 +1,7 @@
-import type { MarkSemanticsInput } from '../../semantics.js'
+import type { MarkPatch } from '../../units.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import { registerMark } from '../marks.js'
 import type { TableStore } from '../../../data-store/table.js'
-import type { OptionPatch } from '../../../core/options.js'
 import type { ThemeTokens } from '../../../theme/theme.js'
 import {
   barEndpoints,
@@ -133,9 +132,6 @@ export const barDefinition: MarkDefinition<BarMark> = {
     ),
 }
 
-export function bar(
-  data: TableStore,
-  initial: OptionPatch<BarOptions> & MarkSemanticsInput,
-): BarMark {
+export function bar(data: TableStore, initial: MarkPatch<BarOptions>): BarMark {
   return registerMark(createBarMark(data, initial), barDefinition)
 }

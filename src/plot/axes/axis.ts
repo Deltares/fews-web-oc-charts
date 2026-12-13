@@ -16,6 +16,7 @@ export interface AxisOptions {
   id?: string
   position: AxisSide
   label: string
+  /** Caption unit text. Empty: the scale's display unit and datum when it declares a `unit`. */
   unit: string
   grid: boolean
   /**
@@ -27,6 +28,10 @@ export interface AxisOptions {
   labelAngle: number
   locale?: string
   timeZone?: string
+  /**
+   * Formats a tick label. On a scale with a display conversion (`scale.unit.display`, #292) it
+   * receives the display value, not the scale value.
+   */
   format?: (value: ScaleValue) => string
 }
 

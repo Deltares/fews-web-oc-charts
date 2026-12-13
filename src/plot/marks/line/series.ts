@@ -1,13 +1,10 @@
 import { validateLegendGroup } from '../static-legend.js'
-import {
-  createOptionState,
-  type OptionPatch,
-  type OptionStateSnapshot,
-} from '../../../core/options.js'
+import { createOptionState, type OptionStateSnapshot } from '../../../core/options.js'
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
-import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
+import { setSemantics, splitSemantics } from '../../semantics.js'
+import { setMarkUnit, splitMarkUnit, type MarkPatch } from '../../units.js'
 import { isSeriesStore, type SeriesStore } from '../../../data-store/series.js'
 import {
   line,
@@ -44,7 +41,7 @@ export interface SeriesMark extends Omit<LineMark, 'xValues' | 'yValues'> {
   readonly data: SeriesStore<unknown>
   readonly options: ReadonlySignal<OptionStateSnapshot<SeriesOptions>>
   readonly visible: boolean
-  update(patch: OptionPatch<SeriesOptions> & MarkSemanticsInput): void
+  update(patch: MarkPatch<SeriesOptions>): void
 }
 
 const handles = new WeakSet<object>()
@@ -122,14 +119,12 @@ function visual(options: Readonly<SeriesOptions>): LineMark {
   })
 }
 
-export function series(
-  data: SeriesStore<unknown>,
-  input: OptionPatch<SeriesOptions> & MarkSemanticsInput,
-): SeriesMark {
+export function series(data: SeriesStore<unknown>, input: MarkPatch<SeriesOptions>): SeriesMark {
   if (!data || !isSeriesStore(data))
     throw new TypeError('series requires a createSeries/fromObjects store.')
   const keys = ['id', 'x', 'y', 'label', 'legendGroup', 'visible', 'line', 'markers', 'area']
-  const { options: initial, semantics } = splitSemantics(input, 'series', 'mark')
+  const { options: semanticFree, semantics } = splitSemantics(input, 'series', 'mark')
+  const { options: initial, unit } = splitMarkUnit(semanticFree, 'series')
   validateKeys(initial, keys, 'series')
   const consumers = new Set<(candidate: LineMark) => void>()
   const state = createOptionState<SeriesOptions>(initial, {
@@ -196,7 +191,8 @@ export function series(
     },
     update(request) {
       const split = splitSemantics(request, 'series', 'mark')
-      const patch = split.options
+      const unitSplit = splitMarkUnit(split.options, 'series')
+      const patch = unitSplit.options
       validateKeys(patch, keys, 'series')
       if (Object.hasOwn(patch, 'id') && patch.id !== rendered.id) {
         throw new Error('series.id is immutable; replace the series handle instead.')
@@ -206,10 +202,12 @@ export function series(
         optionState.publish()
       }
       if (split.present) setSemantics(mark, split.semantics)
+      if (unitSplit.present) setMarkUnit(mark, unitSplit.unit)
     },
   }
   handles.add(mark)
   validators.set(mark, consumers)
   setSemantics(mark, semantics)
+  setMarkUnit(mark, unit)
   return Object.freeze(mark)
 }

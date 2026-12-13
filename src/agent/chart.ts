@@ -13,6 +13,9 @@ import type { DomainChangeSource } from '../core/runtime.js'
 import type { BrushSelectionMode } from '../plot/plugins/brush/brush.js'
 import type { LegendActionSource, LegendVisibility } from '../plot/plugins/legend/legend.js'
 import type { ScaleKind } from '../scales/scale.js'
+import type { ScaleUnitOptions } from '../scales/units.js'
+export type { MarkUnitsByScale, MarkUnitSpec } from '../plot/units.js'
+import type { MarkUnitSpec } from '../plot/units.js'
 import type { SharedClock } from '../sync/shared-clock.js'
 import type {
   AxisSemanticOptions,
@@ -22,7 +25,6 @@ import type {
   ThresholdOptions,
 } from '../plot/semantics.js'
 import type {
-  Circular,
   ComponentDescriptor,
   ComponentEvent,
   ComponentSnapshot,
@@ -56,6 +58,12 @@ export type {
   ThresholdOptions,
   ThresholdValidity,
 } from '../plot/semantics.js'
+export type {
+  DisplayConversionOptions,
+  MarkUnitOptions,
+  ScaleUnitOptions,
+  SeriesConversionOptions,
+} from '../scales/units.js'
 
 // ---------------------------------------------------------------------------------------------
 // Option additions (#291–#297): `semantics` and `PlotOptions.id` are implemented (#291), the
@@ -103,32 +111,11 @@ export interface PlotContractOptions {
   }
 }
 
-/**
- * A scale's unit (#292): the state every mark on it ends in after its `seriesConversions`, plus
- * the display conversion that axes bound to it (unless they carry their own `presentation`), the
- * tooltip, the crosshair, the legend and threshold labels apply. Ticks, nice domains and
- * autoscale padding are computed in display space. The conversion is linear only; on a `log`
- * scale only a factor is allowed (an `offset` throws as a malformed option). The app changes
- * `display` with `update()`: no store is rebuilt and the zoom domain is kept.
- */
-export interface ScaleUnitOptions {
-  /**
-   * Unit of the scale's domain: the marks' source unit, or the unit their last conversion step
-   * ends in. A mark that ends in another unit is refused (`unitMismatch`).
-   */
-  source: string | null
-  quantity?: string
-  /** Datum of the scale's domain: every mark on it ends up in this datum, or is refused. */
-  datum?: string
-  difference?: boolean
-  /**
-   * A circular scale (direction): wrapped autoscale, circular tooltip interpolation. A line is
-   * split where consecutive values differ by more than half the period: drawn to the edge and
-   * continued from the opposite edge, without a gap (NaN still breaks it). Later alpha.
-   */
-  circular?: Circular
-  display?: DisplayConversion
-}
+// `ScaleUnitOptions` (the scale's `unit`, with its `display` conversion) and `MarkUnitOptions`
+// (a mark's `unit`, with its `seriesConversions`) are implemented by #292 in
+// `src/scales/units.ts` and re-exported here. Both are rendering options, not `semantics`.
+// `DisplayConversionOptions` is `DisplayConversion` with `offset` (default 0) and `origin`
+// (default `app`) optional; describe/snapshot (#293) report the resolved `DisplayConversion`.
 
 /** New scale option keys: carried for describe/snapshot except `unit.display` (#292, #293). */
 export interface ScaleContractOptions {
@@ -173,31 +160,6 @@ export interface ReadoutContractOptions {
   readoutAxis?: 'primary' | 'all' | { axis: string }
 }
 
-/**
- * A mark's unit (#292). Read by the library: the conversion steps change where the mark is drawn,
- * and the end state decides whether the mark may sit on its scale. Stored values are never
- * converted. After its `seriesConversions` the mark must end in the scale's `source` unit,
- * `datum` and `circular` state; a mismatched mark is not drawn and is listed in `snapshot()` with
- * a `Refusal`, never drawn in another unit or datum. Malformed steps (non-finite or zero `scale`)
- * throw.
- */
-export interface MarkUnitOptions {
-  /** Unit of the stored values. Without steps it must equal the scale's `unit.source`. */
-  source: string | null
-  quantity?: string
-  difference?: boolean
-  /** Source datum: the datum the stored values are in. */
-  datum?: string
-  /**
-   * Ordered per-series steps, applied before the axis conversion, e.g.
-   * `[{kind: 'datum', scale: 1, offset: 1.83, from: 'gauge', to: 'NAP'}]`. Replaces the former
-   * separate `datum: {from, to, offset}` shift.
-   */
-  seriesConversions?: readonly SeriesConversion[]
-  /** Direction series: `{period: 360}`. Must match the scale's `circular`. */
-  circular?: Circular
-}
-
 // `MarkSemanticOptions`, `RuleSemanticOptions`, `AxisSemanticOptions`, `ThresholdOptions`,
 // `ReferenceOptions`, `ThresholdValidity` and `ChartDataModel` are implemented by #291 in
 // `src/plot/semantics.ts` and re-exported here. Everything under `semantics` is validated,
@@ -206,11 +168,15 @@ export interface MarkUnitOptions {
 /**
  * The contract keys on every mark's options. `id` (exists, optional) is the mark's address; a
  * mark without one gets a generated `<kind>-<n>` id, reported as `idOrigin: 'generated'`.
- * `semantics` (#291) is implemented; `unit` (#292) is proposed.
+ * `semantics` (#291) and `unit` (#292) are implemented. A mark's `unit` is compared only with
+ * the scale its value is plotted on (y for line-like marks, the value axis of bars, a rule's
+ * scale), or per scale with `{x, y}`; its steps apply to that scale only. Direction, arrow and
+ * heatmap values are carried, not compared with a position scale. On a scale without `unit`, a
+ * plain mark is drawn and one with a datum or steps is refused (decided on #292).
  */
 export interface MarkContractOptions {
   id?: string
-  unit?: MarkUnitOptions
+  unit?: MarkUnitSpec
   semantics?: MarkSemanticOptions
 }
 
@@ -219,7 +185,8 @@ export interface MarkContractOptions {
  * `semantics` (#291, decided: `semantics.threshold` with `severity` and `kind`, or
  * `semantics.reference`), because neither changes what is drawn. The drawn text does, so it stays
  * top-level (#293): the rule's `label` is its legend label (`LAT`); the drawn text is the separate
- * `text` template.
+ * `text` template. `text` and `textAnchor` are implemented by #292 on `RuleOptions`; the legend
+ * `label` accepts the same placeholders, so a legend value follows unit changes too.
  */
 export interface RuleContractOptions {
   semantics?: RuleSemanticOptions
@@ -524,7 +491,7 @@ export interface RuleLineState {
   readonly seriesConversions?: readonly SeriesConversion[]
   /** The value as people read it on the primary axis. */
   readonly displayValue?: JsonNumber
-  /** The drawn text, with its `text` template filled, e.g. `LAT = −2.70 m`. */
+  /** The drawn text, with its `text` template filled, e.g. `LAT = -2.70 m`. */
   readonly text?: string
   readonly visibility: LegendVisibility
   readonly drawn: boolean

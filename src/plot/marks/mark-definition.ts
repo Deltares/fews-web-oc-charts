@@ -92,6 +92,14 @@ export interface MarkExtentContext {
   readonly scales: Readonly<Record<string, ScaleHandle>>
   readonly mode: 'data' | 'visible'
   add(this: void, value: ScaleValue): void
+  /**
+   * The mark's conversion steps on another scale (#292), so a visible window, which is in that
+   * scale's state, can be compared with the mark's stored values.
+   */
+  stepOn?(
+    this: void,
+    scale: string,
+  ): { readonly scale: number; readonly offset: number } | undefined
 }
 
 /**
@@ -181,7 +189,13 @@ export function scaleCoordinate(
 }
 
 export function extentWindow(context: MarkExtentContext, opposite: string) {
-  return context.mode === 'visible' ? autoscaleWindow(context.scales[opposite]) : undefined
+  if (context.mode !== 'visible') return undefined
+  const window = autoscaleWindow(context.scales[opposite])
+  const step = context.stepOn?.(opposite)
+  if (!step || typeof window[0] !== 'number' || typeof window[1] !== 'number') return window
+  // The window is in the scale's state; the mark tests stored values, so undo its steps.
+  const ends = [(window[0] - step.offset) / step.scale, (window[1] - step.offset) / step.scale]
+  return Object.freeze([Math.min(...ends), Math.max(...ends)])
 }
 
 export function withinWindow(value: ScaleValue, window: readonly ScaleValue[]) {

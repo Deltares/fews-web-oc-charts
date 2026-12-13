@@ -1,5 +1,6 @@
 import { validateKeys } from '../../../core/validation.js'
 import { registerSemantics, type MarkSemanticsInput } from '../../semantics.js'
+import { registerMarkUnit, type MarkUnitInput } from '../../units.js'
 import {
   registerStaticLegend,
   staticLegendKeys,
@@ -12,7 +13,7 @@ export type ProgressValues = ArrayLike<ProgressValue>
 export type ProgressAngleRange = readonly [number, number] | null | undefined
 export type ProgressAngleRanges = ArrayLike<ProgressAngleRange>
 
-export interface ProgressOptions extends StaticLegendOptions, MarkSemanticsInput {
+export interface ProgressOptions extends StaticLegendOptions, MarkSemanticsInput, MarkUnitInput {
   id?: string
   x: string
   y: string
@@ -75,6 +76,7 @@ export function progress(options: ProgressOptions): ProgressMark {
       'opacity',
       ...staticLegendKeys,
       'semantics',
+      'unit',
     ],
     'progress',
   )
@@ -117,5 +119,6 @@ export function progress(options: ProgressOptions): ProgressMark {
   progressMarks.add(mark)
   registerStaticLegend(mark, options, 'progress')
   registerSemantics(mark, options.semantics, 'progress', 'mark')
+  registerMarkUnit(mark, options.unit, 'progress')
   return mark
 }

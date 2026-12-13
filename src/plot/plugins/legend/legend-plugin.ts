@@ -430,9 +430,20 @@ function appendEntry(
   if (item.heading) label.setAttribute('font-weight', '600')
   label.textContent = text
   group.append(label)
-  if (text !== entry.label) {
+  if (entry.drawn === false) {
+    // A mark refused from its scale (#292) keeps its entry, shown as not drawn, with the reason
+    // on hover.
+    group.dataset.drawn = 'false'
+    group.setAttribute('opacity', String(0.45 * (visibilityOpacity[entry.visibility] ?? 1)))
+    label.setAttribute('text-decoration', 'line-through')
+    group.setAttribute('aria-description', `Not drawn: ${entry.refusal?.reason ?? ''}`.trim())
+  }
+  if (text !== entry.label || entry.drawn === false) {
     const title = svgElement('title')
-    title.textContent = entry.label
+    title.textContent =
+      entry.drawn === false
+        ? `${entry.label}: not drawn. ${entry.refusal?.reason ?? ''}`.trim()
+        : entry.label
     group.append(title)
   }
 

@@ -1,6 +1,7 @@
 import type { ScaleKind, ScaleValue } from '../../../scales/scale.js'
 import { validateKeys } from '../../../core/validation.js'
 import { registerSemantics, type MarkSemanticsInput } from '../../semantics.js'
+import { registerMarkUnit, type MarkUnitInput } from '../../units.js'
 import {
   registerStaticLegend,
   staticLegendKeys,
@@ -33,7 +34,7 @@ export interface LineAreaOptions {
   opacity?: number
 }
 
-export interface LineOptions extends StaticLegendOptions, MarkSemanticsInput {
+export interface LineOptions extends StaticLegendOptions, MarkSemanticsInput, MarkUnitInput {
   id?: string
   x: string
   y: string
@@ -121,6 +122,7 @@ function validateLineOptionsObject(options: LineOptions): void {
       'area',
       ...staticLegendKeys,
       'semantics',
+      'unit',
     ],
     'line',
   )
@@ -316,5 +318,6 @@ export function line(options: LineOptions): LineMark {
   lineMarks.add(mark)
   registerStaticLegend(mark, options, 'line')
   registerSemantics(mark, options.semantics, 'line', 'mark')
+  registerMarkUnit(mark, options.unit, 'line')
   return mark
 }

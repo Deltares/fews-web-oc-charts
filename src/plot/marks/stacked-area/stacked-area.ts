@@ -1,13 +1,10 @@
 import { validateLegendGroup } from '../static-legend.js'
-import {
-  createOptionState,
-  type OptionPatch,
-  type OptionStateSnapshot,
-} from '../../../core/options.js'
+import { createOptionState, type OptionStateSnapshot } from '../../../core/options.js'
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
-import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
+import { setSemantics, splitSemantics } from '../../semantics.js'
+import { setMarkUnit, splitMarkUnit, type MarkPatch } from '../../units.js'
 import {
   isTableStore,
   validateTableUpdates,
@@ -49,7 +46,7 @@ export interface StackedAreaMark {
   readonly y: string
   readonly data: TableStore
   readonly options: ReadonlySignal<OptionStateSnapshot<StackedAreaOptions>>
-  update(patch: OptionPatch<StackedAreaOptions> & MarkSemanticsInput): void
+  update(patch: MarkPatch<StackedAreaOptions>): void
 }
 
 const handles = new WeakSet<object>()
@@ -105,7 +102,7 @@ export function validateStackedAreaUpdates(
 
 export function stackedArea(
   data: TableStore,
-  input: OptionPatch<StackedAreaOptions> & MarkSemanticsInput,
+  input: MarkPatch<StackedAreaOptions>,
 ): StackedAreaMark {
   if (!data || !isTableStore(data)) throw new TypeError('stackedArea requires a createTable store.')
   const keys = [
@@ -124,7 +121,8 @@ export function stackedArea(
     'strokeWidth',
   ]
   const consumers = new Set<(options: Readonly<StackedAreaOptions>) => void>()
-  const { options: initial, semantics } = splitSemantics(input, 'stackedArea', 'mark')
+  const { options: semanticFree, semantics } = splitSemantics(input, 'stackedArea', 'mark')
+  const { options: initial, unit } = splitMarkUnit(semanticFree, 'stackedArea')
   validateKeys(initial, keys, 'stackedArea')
   if (initial.layers === undefined) throw new Error('stackedArea requires layers.')
   const state = createOptionState<StackedAreaOptions>(initial, {
@@ -180,9 +178,10 @@ export function stackedArea(
     get y() {
       return state.getSnapshot().resolved.scales.y
     },
-    update(request: OptionPatch<StackedAreaOptions> & MarkSemanticsInput) {
+    update(request: MarkPatch<StackedAreaOptions>) {
       const split = splitSemantics(request, 'stackedArea', 'mark')
-      let patch = split.options
+      const unitSplit = splitMarkUnit(split.options, 'stackedArea')
+      let patch = unitSplit.options
       validateKeys(patch, keys, 'stackedArea')
       const old = state.getSnapshot().resolved
       if (Object.hasOwn(patch, 'id') && patch.id !== old.id)
@@ -191,6 +190,7 @@ export function stackedArea(
         patch = { ...patch, layers: retainLayerVisibility(patch.layers, old.layers) }
       if (state.update(patch)) signals.publish()
       if (split.present) setSemantics(mark, split.semantics)
+      if (unitSplit.present) setMarkUnit(mark, unitSplit.unit)
     },
   })
   const check = (candidate: TableView, appendFrom?: number, splice?: TableSplice) => {
@@ -199,6 +199,7 @@ export function stackedArea(
   }
   validateTableUpdates(data, check)
   setSemantics(mark, semantics)
+  setMarkUnit(mark, unit)
   handles.add(mark)
   validators.set(mark, consumers)
   return mark

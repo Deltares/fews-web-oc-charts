@@ -1,4 +1,5 @@
 import type { MarkSemanticsInput } from '../../semantics.js'
+import type { MarkUnitInput } from '../../units.js'
 import { registerMark } from '../marks.js'
 import type { OptionPatch } from '../../../core/options.js'
 import { validateGridUpdates, type GridStore, type GridView } from '../../../data-store/grid.js'
@@ -210,7 +211,8 @@ export function heatmap(
   data: GridStore,
   initial: Pick<HeatmapOptions, 'scales' | 'color'> &
     OptionPatch<HeatmapOptions> &
-    MarkSemanticsInput,
+    MarkSemanticsInput &
+    MarkUnitInput,
 ): HeatmapMark {
   return registerMark(createHeatmapMark(data, initial), heatmapDefinition)
 }
