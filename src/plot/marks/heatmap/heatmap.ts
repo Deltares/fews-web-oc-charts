@@ -8,7 +8,7 @@ import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
 import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
-import { setMarkUnit, splitMarkUnit, type MarkUnitInput } from '../../units.js'
+import { setMarkUnit, splitMarkUnit, type MarkUnitInput, type MarkPatch } from '../../units.js'
 import { isGridStore, type GridStore } from '../../../data-store/grid.js'
 import { isColorScale, type ColorScale } from '../../../scales/color.js'
 
@@ -31,7 +31,7 @@ export interface HeatmapMark {
   readonly y: string
   readonly data: GridStore
   readonly options: ReadonlySignal<OptionStateSnapshot<HeatmapOptions>>
-  update(patch: OptionPatch<HeatmapOptions> & MarkSemanticsInput & MarkUnitInput): void
+  update(patch: MarkPatch<HeatmapOptions>): void
 }
 
 const handles = new WeakSet<object>()
@@ -92,7 +92,7 @@ export function heatmap(
     get y() {
       return signals.snapshot.get().resolved.scales.y
     },
-    update(request: OptionPatch<HeatmapOptions> & MarkSemanticsInput & MarkUnitInput) {
+    update(request: MarkPatch<HeatmapOptions>) {
       const split = splitSemantics(request, 'heatmap', 'mark')
       const unitSplit = splitMarkUnit(split.options, 'heatmap')
       const patch = unitSplit.options

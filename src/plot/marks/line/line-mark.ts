@@ -1,8 +1,6 @@
-import type { MarkSemanticsInput } from '../../semantics.js'
-import type { MarkUnitInput } from '../../units.js'
+import type { MarkPatch } from '../../units.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import type { SeriesStore } from '../../../data-store/series.js'
-import type { OptionPatch } from '../../../core/options.js'
 import { registerMark } from '../marks.js'
 import type { ThemeTokens } from '../../../theme/theme.js'
 import { projectSkewTPoint } from '../../coordinates/skew-t-geometry.js'
@@ -505,9 +503,6 @@ export function line(options: LineOptions): LineMark {
   return registerMark(createLineMark(options), lineDefinition)
 }
 
-export function series(
-  data: SeriesStore<unknown>,
-  initial: OptionPatch<SeriesOptions> & MarkSemanticsInput & MarkUnitInput,
-): SeriesMark {
+export function series(data: SeriesStore<unknown>, initial: MarkPatch<SeriesOptions>): SeriesMark {
   return registerMark(createSeriesMark(data, initial), seriesDefinition)
 }

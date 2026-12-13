@@ -1,14 +1,10 @@
 import { validateLegendGroup } from '../static-legend.js'
-import {
-  createOptionState,
-  type OptionPatch,
-  type OptionStateSnapshot,
-} from '../../../core/options.js'
+import { createOptionState, type OptionStateSnapshot } from '../../../core/options.js'
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
-import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
-import { setMarkUnit, splitMarkUnit, type MarkUnitInput } from '../../units.js'
+import { setSemantics, splitSemantics } from '../../semantics.js'
+import { setMarkUnit, splitMarkUnit, type MarkPatch } from '../../units.js'
 import { isEnsembleStore, type EnsembleStore } from '../../../data-store/ensemble.js'
 import { ensembleCurves, type EnsembleCurve } from './ensemble-curve.js'
 
@@ -94,7 +90,7 @@ export interface EnsembleMark {
   readonly data: EnsembleStore
   readonly options: ReadonlySignal<OptionStateSnapshot<EnsembleOptions>>
   readonly visible: boolean
-  update(patch: OptionPatch<EnsembleOptions> & MarkSemanticsInput & MarkUnitInput): void
+  update(patch: MarkPatch<EnsembleOptions>): void
 }
 
 export const defaultSpreadBands: readonly (readonly [number, number])[] = Object.freeze([
@@ -208,10 +204,7 @@ function validateOptions(options: Readonly<EnsembleOptions>, data: EnsembleStore
   }
 }
 
-export function ensemble(
-  data: EnsembleStore,
-  input: OptionPatch<EnsembleOptions> & MarkSemanticsInput & MarkUnitInput,
-): EnsembleMark {
+export function ensemble(data: EnsembleStore, input: MarkPatch<EnsembleOptions>): EnsembleMark {
   if (!data || !isEnsembleStore(data))
     throw new TypeError('ensemble requires a createEnsemble store.')
   const { options: semanticFree, semantics } = splitSemantics(input, 'ensemble', 'mark')
@@ -254,7 +247,7 @@ export function ensemble(
     get visible() {
       return state.getSnapshot().resolved.visible
     },
-    update(request: OptionPatch<EnsembleOptions> & MarkSemanticsInput & MarkUnitInput) {
+    update(request: MarkPatch<EnsembleOptions>) {
       const split = splitSemantics(request, 'ensemble', 'mark')
       const unitSplit = splitMarkUnit(split.options, 'ensemble')
       const patch = unitSplit.options

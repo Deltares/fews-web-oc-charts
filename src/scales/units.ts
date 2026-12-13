@@ -109,7 +109,7 @@ export interface UnitRefusal extends Refusal<UnitRefusalCode> {
   readonly actual: string
 }
 
-const origins: readonly DisplayOrigin[] = ['user', 'app', 'configured']
+const origins: ReadonlySet<string> = new Set<DisplayOrigin>(['user', 'app', 'configured'])
 const displayKeys = ['unit', 'scale', 'offset', 'digits', 'origin']
 const scaleUnitKeys = ['source', 'quantity', 'datum', 'difference', 'circular', 'display']
 const markUnitKeys = ['source', 'quantity', 'difference', 'datum', 'seriesConversions', 'circular']
@@ -195,7 +195,7 @@ export function validateDisplayConversion(
   if (typeof digits !== 'number' || !Number.isInteger(digits) || digits < 0 || digits > 15) {
     throw new RangeError(`${path}.digits must be an integer from 0 to 15.`)
   }
-  if (display.origin !== undefined && !origins.includes(display.origin as DisplayOrigin)) {
+  if (display.origin !== undefined && !origins.has(display.origin as string)) {
     throw new Error(`${path}.origin must be user, app or configured.`)
   }
   if (log && (display.offset ?? 0) !== 0) {
@@ -331,6 +331,24 @@ export function normalizeMarkUnit(
  * as before, but one that declares a datum or steps is refused (`conversionMismatch`). Checks, in
  * order: circular, unit (or conversion steps), datum, difference, then on a log scale the steps.
  */
+/**
+ * A plain mark on an undeclared scale is drawn as before, but a mark that asks for a datum or a
+ * conversion is refused: the conversion can't be checked, and must not silently not happen.
+ */
+function undeclaredScaleRefusal(
+  mark: Readonly<MarkUnitOptions>,
+  actual: string,
+): UnitRefusal | undefined {
+  if (mark.datum === undefined && !mark.seriesConversions?.length) return undefined
+  return Object.freeze({
+    code: 'conversionMismatch' as const,
+    reason:
+      'The series declares a datum or conversion steps, but its scale declares no unit, so the conversion cannot be checked.',
+    expected: '(no unit declared)',
+    actual,
+  })
+}
+
 export function unitRefusal(
   mark: Readonly<MarkUnitOptions> | undefined,
   scale: Readonly<ScaleUnitOptions> | undefined,
@@ -339,18 +357,7 @@ export function unitRefusal(
   if (!mark) return undefined
   const end = markEndState(mark)
   const actual = describeState(end.unit, end.datum, mark.difference)
-  if (!scale) {
-    // A plain mark on an undeclared scale is drawn as before, but a mark that asks for a datum or
-    // a conversion is refused: the conversion can't be checked, and must not silently not happen.
-    if (mark.datum === undefined && !mark.seriesConversions?.length) return undefined
-    return Object.freeze({
-      code: 'conversionMismatch' as const,
-      reason:
-        'The series declares a datum or conversion steps, but its scale declares no unit, so the conversion cannot be checked.',
-      expected: '(no unit declared)',
-      actual,
-    })
-  }
+  if (!scale) return undeclaredScaleRefusal(mark, actual)
   const expected = describeState(scale.source, scale.datum, scale.difference)
   const refuse = (code: UnitRefusalCode, reason: string): UnitRefusal =>
     Object.freeze({ code, reason, expected, actual })

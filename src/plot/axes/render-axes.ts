@@ -22,12 +22,8 @@ export function tickFormatter(
     // Ticks read in the display unit (#292); `format` then receives the display value.
     const formatter = new Intl.NumberFormat(config.locale, { maximumSignificantDigits: 6 })
     // Mapping a tick back and forth leaves float drift; a tick that is zero in display reads 0.
-    const span = Math.abs(
-      binding.scale.domain
-        .get()
-        .map((value) => toDisplay(Number(value), display))
-        .reduce((a, b) => b - a),
-    )
+    const ends = binding.scale.domain.get().map((value) => toDisplay(Number(value), display))
+    const span = Math.abs((ends.at(-1) ?? 0) - (ends[0] ?? 0))
     const shown = (value: ScaleValue) => {
       if (typeof value !== 'number') return value
       const converted = toDisplay(value, display)

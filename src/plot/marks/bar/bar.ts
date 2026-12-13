@@ -1,14 +1,10 @@
 import { validateLegendGroup } from '../static-legend.js'
-import {
-  createOptionState,
-  type OptionPatch,
-  type OptionStateSnapshot,
-} from '../../../core/options.js'
+import { createOptionState, type OptionStateSnapshot } from '../../../core/options.js'
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
-import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
-import { setMarkUnit, splitMarkUnit, type MarkUnitInput } from '../../units.js'
+import { setSemantics, splitSemantics } from '../../semantics.js'
+import { setMarkUnit, splitMarkUnit, type MarkPatch } from '../../units.js'
 import {
   isTableStore,
   validateTableUpdates,
@@ -61,7 +57,7 @@ export interface BarMark {
   readonly y: string
   readonly data: TableStore
   readonly options: ReadonlySignal<OptionStateSnapshot<BarOptions>>
-  update(patch: OptionPatch<BarOptions> & MarkSemanticsInput & MarkUnitInput): void
+  update(patch: MarkPatch<BarOptions>): void
 }
 const handles = new WeakSet<object>()
 const validators = new WeakMap<BarMark, Set<(options: Readonly<BarOptions>) => void>>()
@@ -153,10 +149,7 @@ export function validateBarScales(
     )
 }
 
-export function bar(
-  data: TableStore,
-  input: OptionPatch<BarOptions> & MarkSemanticsInput & MarkUnitInput,
-): BarMark {
+export function bar(data: TableStore, input: MarkPatch<BarOptions>): BarMark {
   if (!data || !isTableStore(data)) throw new TypeError('bar requires a createTable store.')
   const keys = [
     'text',
@@ -281,7 +274,7 @@ export function bar(
       const o = state.getSnapshot().resolved
       return o.orientation === 'vertical' ? o.scales.y : o.scales.x
     },
-    update(request: OptionPatch<BarOptions> & MarkSemanticsInput & MarkUnitInput) {
+    update(request: MarkPatch<BarOptions>) {
       const split = splitSemantics(request, 'bar', 'mark')
       const unitSplit = splitMarkUnit(split.options, 'bar')
       let patch = unitSplit.options

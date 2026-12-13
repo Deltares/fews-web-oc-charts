@@ -4,6 +4,7 @@
 // kind accepts it without its renderer knowing: the plot hands each mark scale bindings that
 // apply its steps, and leaves a refused mark out of the drawing.
 
+import type { OptionPatch } from '../core/options.js'
 import type { Signal } from '../core/reactive.js'
 import { reactive } from '../core/runtime.js'
 import type { ScaleBinding, ScaleHandle, ScaleValue } from '../scales/scale.js'
@@ -20,6 +21,7 @@ import {
   type MarkUnitOptions,
   type UnitRefusal,
 } from '../scales/units.js'
+import type { MarkSemanticsInput } from './semantics.js'
 
 /**
  * A mark's `unit` per positional role, for marks whose values sit on more than one scale with a
@@ -46,12 +48,16 @@ export interface MarkUnitInput {
   unit?: MarkUnitSpec
 }
 
+/** What a mark's `update()` takes: its options plus `semantics` (#291) and `unit` (#292). */
+export type MarkPatch<T> = OptionPatch<T> & MarkSemanticsInput & MarkUnitInput
+
 /** A mark left out of the drawing (#292), as #293's `snapshot()` reports it. */
 export interface RefusedMarkRecord extends UnitRefusal {
   readonly markId: string
 }
 
-type NormalizedSpec =
+/** A validated mark unit, as `splitMarkUnit` returns it. */
+export type MarkUnitToken =
   | { readonly kind: 'value'; readonly unit: Readonly<MarkUnitOptions> }
   | {
       readonly kind: 'byScale'
@@ -59,9 +65,9 @@ type NormalizedSpec =
       readonly y?: Readonly<MarkUnitOptions>
     }
 
-const units = new WeakMap<object, Signal<NormalizedSpec | undefined>>()
+const units = new WeakMap<object, Signal<MarkUnitToken | undefined>>()
 
-function normalizeSpec(value: unknown, path: string): NormalizedSpec | undefined {
+function normalizeSpec(value: unknown, path: string): MarkUnitToken | undefined {
   if (value === undefined) return undefined
   if (
     value &&
@@ -85,7 +91,7 @@ function normalizeSpec(value: unknown, path: string): NormalizedSpec | undefined
 }
 
 /** Stores a mark's normalized unit; `undefined` clears it. Redraws plots that show the mark. */
-function setSpec(mark: object, spec: NormalizedSpec | undefined) {
+function setSpec(mark: object, spec: MarkUnitToken | undefined) {
   const current = units.get(mark)
   if (current) current.set(spec)
   else units.set(mark, reactive.signal(spec))
@@ -100,9 +106,6 @@ export function registerMarkUnit(mark: object, value: unknown, path: string) {
 export function setMarkUnit(mark: object, unit: MarkUnitToken | undefined) {
   setSpec(mark, unit)
 }
-
-/** A validated mark unit, as `splitMarkUnit` returns it. */
-export type MarkUnitToken = NormalizedSpec
 
 /** Whether the mark declares a `unit` (reactive). For change tracking. */
 export function trackMarkUnit(mark: object): unknown {

@@ -1,9 +1,7 @@
-import type { MarkSemanticsInput } from '../../semantics.js'
-import type { MarkUnitInput } from '../../units.js'
+import type { MarkPatch } from '../../units.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import { registerMark } from '../marks.js'
 import type { TableStore } from '../../../data-store/table.js'
-import type { OptionPatch } from '../../../core/options.js'
 import type { ThemeTokens } from '../../../theme/theme.js'
 import {
   isStackedAreaMark,
@@ -123,7 +121,7 @@ export const stackedAreaDefinition: MarkDefinition<StackedAreaMark> = {
 
 export function stackedArea(
   data: TableStore,
-  initial: OptionPatch<StackedAreaOptions> & MarkSemanticsInput & MarkUnitInput,
+  initial: MarkPatch<StackedAreaOptions>,
 ): StackedAreaMark {
   return registerMark(createStackedAreaMark(data, initial), stackedAreaDefinition)
 }

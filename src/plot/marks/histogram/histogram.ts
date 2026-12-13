@@ -6,8 +6,8 @@ import {
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal, untracked } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
-import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
-import { setMarkUnit, splitMarkUnit, type MarkUnitInput } from '../../units.js'
+import { setSemantics, splitSemantics } from '../../semantics.js'
+import { setMarkUnit, splitMarkUnit, type MarkPatch } from '../../units.js'
 import {
   createTable,
   isTableStore,
@@ -53,7 +53,7 @@ export interface HistogramMark {
   readonly data: TableStore
   readonly bins: readonly HistogramBin[]
   readonly options: ReadonlySignal<OptionStateSnapshot<HistogramOptions>>
-  update(patch: OptionPatch<HistogramOptions> & MarkSemanticsInput & MarkUnitInput): void
+  update(patch: MarkPatch<HistogramOptions>): void
 }
 
 const handles = new WeakSet<object>()
@@ -184,10 +184,7 @@ function barOptions(options: Readonly<HistogramOptions>): OptionPatch<BarOptions
   }
 }
 
-export function histogram(
-  data: TableStore,
-  input: OptionPatch<HistogramOptions> & MarkSemanticsInput & MarkUnitInput,
-): HistogramMark {
+export function histogram(data: TableStore, input: MarkPatch<HistogramOptions>): HistogramMark {
   if (!data || !isTableStore(data)) throw new TypeError('histogram requires a createTable store.')
   const keys = [
     'renderer',
@@ -260,7 +257,7 @@ export function histogram(
     get bins() {
       return bins(signals.snapshot.get().resolved)
     },
-    update(request: OptionPatch<HistogramOptions> & MarkSemanticsInput & MarkUnitInput) {
+    update(request: MarkPatch<HistogramOptions>) {
       const split = splitSemantics(request, 'histogram', 'mark')
       const unitSplit = splitMarkUnit(split.options, 'histogram')
       const patch = unitSplit.options

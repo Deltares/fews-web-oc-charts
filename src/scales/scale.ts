@@ -495,6 +495,26 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     return resolveDomain(config, extent ?? config.defaultDomain, extent !== undefined)
   }
   const domain = reactive.computed(() => automaticDomain(options.get().resolved), equalDomain)
+  // A unit change only changes how values read (#292): an explicit or zoomed domain stays
+  // exactly where it is rather than being re-niced in the new display unit. Any other change
+  // releases it. Returns whether the options changed.
+  function updateHoldingUnitDomain(patch: OptionPatch<ScaleOptions>): boolean {
+    const patchKeys = Object.keys(patch)
+    const unitOnly = patchKeys.length > 0 && patchKeys.every((key) => key === 'unit')
+    const held = reactive.untracked(() =>
+      unitOnly &&
+      options.get().resolved.domain !== undefined &&
+      pausedAutoscaleDomain.get() === undefined
+        ? domain.get()
+        : undefined,
+    )
+    const changed = state.update(atomicDisplay(patch))
+    if (held && changed && reactive.untracked(() => unitHeldDomain.get()) === undefined) {
+      unitHeldDomain.set(held)
+    }
+    if (!unitOnly && patchKeys.length > 0) unitHeldDomain.set(undefined)
+    return changed
+  }
   const handle: ScaleHandle = {
     kind,
     options,
@@ -515,22 +535,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       const previousFollow = options.get().resolved.follow
       const source = currentDomainChangeSource() ?? 'api'
       const previousOverride = followOverride.get()
-      // A unit change only changes how values read (#292): an explicit or zoomed domain stays
-      // exactly where it is rather than being re-niced in the new display unit.
-      const patchKeys = Object.keys(patch)
-      const unitOnly = patchKeys.length > 0 && patchKeys.every((key) => key === 'unit')
-      const held = reactive.untracked(() =>
-        unitOnly &&
-        options.get().resolved.domain !== undefined &&
-        pausedAutoscaleDomain.get() === undefined
-          ? domain.get()
-          : undefined,
-      )
-      const changed = state.update(atomicDisplay(patch))
-      if (held && changed && reactive.untracked(() => unitHeldDomain.get()) === undefined) {
-        unitHeldDomain.set(held)
-      }
-      if (!unitOnly && patchKeys.length > 0) unitHeldDomain.set(undefined)
+      const changed = updateHoldingUnitDomain(patch)
       const configuredFollow = options.get().resolved.follow
       if (Object.hasOwn(patch, 'domain') || configuredFollow === undefined || source === 'reset') {
         pausedDomain.set(undefined)
