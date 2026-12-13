@@ -655,7 +655,12 @@ function createPlotInternal(
     return { position: axisOptions.position as CartesianSide, thickness: stable }
   }
 
-  function layoutMargins(current: PlotOptions, tokens: ThemeTokens, cartesianAxes: AxisHandle[]) {
+  function layoutMargins(
+    current: PlotOptions,
+    tokens: ThemeTokens,
+    cartesianAxes: AxisHandle[],
+    measured: readonly { thickness: number }[],
+  ) {
     // Polar plots reserve room for the captions above the outer ring.
     const polarRoom = tokens.fonts.axisLabel.size * 2
     const margins =
@@ -669,10 +674,13 @@ function createPlotInternal(
         : current.margins
     const insetMargins = { ...margins }
     if (current.axisLayout === 'inset' && current.autoMargins) {
-      for (const axis of cartesianAxes) {
-        const position = axis.options.get().resolved.position as CartesianSide
-        insetMargins[position] = Math.max(insetMargins[position], insetWidths.get(axis) ?? 0)
-      }
+      cartesianAxes.forEach((axis, index) => {
+        const { position, style } = axis.options.get().resolved
+        // Classic axes are measured from their rendered ticks; default axes from their labels.
+        const width = style === 'classic' ? (insetWidths.get(axis) ?? 0) : measured[index].thickness
+        const side = position as CartesianSide
+        insetMargins[side] = Math.max(insetMargins[side], width)
+      })
     }
     return { margins, insetMargins }
   }
@@ -753,7 +761,7 @@ function createPlotInternal(
     // Measuring also updates each axis's stable width, so it runs for inset axes too.
     const measured = cartesianAxes.map((axis) => measureAxis(axis, tokens))
     const measures = inset ? [] : measured
-    const { margins, insetMargins } = layoutMargins(current, tokens, cartesianAxes)
+    const { margins, insetMargins } = layoutMargins(current, tokens, cartesianAxes, measured)
     const baseMargins = inset ? insetMargins : margins
     const titleHeight = current.title ? tokens.fonts.title.size * 2 : 0
     const naturalRegions = layout(actualSize, measures, baseMargins, titleHeight)
