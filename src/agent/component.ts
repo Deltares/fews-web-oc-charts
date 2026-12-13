@@ -74,14 +74,24 @@ export type IdOrigin = 'app' | 'generated'
 // ---------------------------------------------------------------------------------------------
 
 /**
- * What the stored values are measured in (#292). Stored values, query results and agent input
- * (by default) are in `sourceUnit` against the source `datum`. A component never converts stored
- * data; it converts only what people read (`DisplayConversion`, `DatumShift`).
+ * A circular measure (#292): directions, where 359 and 1 are 2 apart, not 358. `period` is in
+ * `sourceUnit`, e.g. `{period: 360}` for degrees. Autoscale, tooltip interpolation, peaks, means,
+ * crossings and ensemble statistics use circular maths (wrap, no averaging across 0/360), or are
+ * refused with a reason where the result has no meaning (a "peak" direction).
+ */
+export interface Circular {
+  readonly period: number
+}
+
+/**
+ * What the stored values are measured in (#292). Stored values, query results and series-level
+ * agent input are in `sourceUnit` against the source `datum`. A component never converts stored
+ * data; it converts only what people read (`SeriesConversion`, `DisplayConversion`).
  */
 export interface UnitInfo {
   /** Unit of the stored values, e.g. SI `K`, `m`, `m s-1`; `null` when dimensionless or unknown. */
   readonly sourceUnit: string | null
-  /** What is measured, e.g. `temperature`, `height`, `speed`. */
+  /** What is measured, e.g. `temperature`, `height`, `speed`, `direction`. */
   readonly quantity?: string
   /** Reference level the stored values are against, e.g. `NAP`, `LAT` or a local gauge zero. */
   readonly datum?: string
@@ -92,13 +102,25 @@ export interface UnitInfo {
    * percentage points.
    */
   readonly difference?: boolean
+  /**
+   * Present for circular measures (wind and wave direction). Beaufort and compass points are
+   * categorical displays (class breaks, #293) over values that stay in m/s and degrees.
+   */
+  readonly circular?: Circular
 }
 
 /**
  * The presentation conversion of an axis, column or layer (#292):
- * `display = source × scale + offset`, shown with `digits` decimals in `unit`. Affine only. It is
- * applied wherever people read values; the stored values are untouched. The app changes it with
- * `update()`; it is not an agent action.
+ * `display = value × scale + offset`, shown with `digits` decimals in `unit`. **Linear (affine)
+ * only**, so input, edits and thresholds always convert back exactly; there is no nonlinear
+ * variant, and a component rejects a conversion it can't invert (a zero or non-finite `scale`, a
+ * non-finite `offset`, an offset on a log scale) as a malformed option. Anything nonlinear (dBZ →
+ * Z, Z–R rain rate, rating curves, pH, dB) is a derived series that names its method
+ * (`Derivation`), never a display conversion.
+ *
+ * `value` is the axis's own state: the series' values after their `SeriesConversion` steps. The
+ * conversion is applied wherever people read values; the stored values are untouched. The app
+ * changes it with `update()`; it is not an agent action.
  */
 export interface DisplayConversion {
   /** Display unit, e.g. `°C`, `ft`, `km/h`. */
@@ -113,10 +135,39 @@ export interface DisplayConversion {
 }
 
 /**
- * A datum shift for one series, reference line or linked reading (#292):
- * `value in to = value in from + offset`, with `offset` in `sourceUnit`. Per series, because the
- * offset depends on the place (FEWS `convertDatum` adds each location's z). Applied before the
- * display conversion; presentation only.
+ * The kinds of per-series conversion step (#292). `datum`: a datum shift (FEWS `convertDatum`
+ * adds the location's z). `area`: a discharge or volume per catchment area (m³/s → mm/h).
+ * `timeStep`: a sum per time step to a rate (mm per 3 h → mm/h). Others may follow.
+ */
+export type SeriesConversionKind = 'datum' | 'area' | 'timeStep' | (string & {})
+
+/**
+ * One step of a series' ordered conversion list (#292): `to = from × scale + offset`, where
+ * `from` and `to` name the unit or datum before and after (`NAP` → `LAT`, `m3 s-1` → `mm h-1`)
+ * and `offset` is in the unit before the step. Linear only, presentation only.
+ *
+ * The steps run in order **before** the axis's `DisplayConversion`; the reverse path undoes the
+ * axis conversion, then the steps in reverse order. Steps are per series because they depend on
+ * the series (its location, catchment, time step), not on the axis. A factor that varies per value
+ * (mm per calendar month → mm/h) is not a step: that is a derived series.
+ */
+export interface SeriesConversion {
+  readonly kind: SeriesConversionKind
+  readonly scale: number
+  readonly offset: number
+  readonly from: string
+  readonly to: string
+  /**
+   * The step depends on the series' location, so a linked axis over it is valid only for one
+   * location (§ 7 of the design). Always true for `datum` and `area`; other kinds declare it.
+   */
+  readonly locationDependent?: boolean
+}
+
+/**
+ * A datum shift of a **linked axis** over its scale (#292, from #312):
+ * `value in to = value in from + offset`, with `offset` in the scale's unit. Per-series datum
+ * shifts are `SeriesConversion` steps of kind `datum`.
  */
 export interface DatumShift {
   readonly from: string
@@ -125,11 +176,44 @@ export interface DatumShift {
 }
 
 /**
- * The unit of values an agent passes in (#295). `source` (default): `sourceUnit` and source
- * datum, the same values `snapshot()` and queries report. `display`: the current display unit;
- * the component undoes the display conversion first, then the datum shift.
+ * How a derived series was computed from others (#292, #298): the nonlinear transforms that are
+ * never conversions (dBZ → rain rate by Marshall–Palmer, a rating curve, pH, dB), and conversions
+ * whose factor varies per value (mm per calendar month → mm/h). Carried on entities with
+ * `dataRole: 'derived'`; the component does not compute it.
+ */
+export interface Derivation {
+  /** The method, e.g. `marshall-palmer`, `rating-curve`, `monthly-to-hourly`. */
+  readonly method: string
+  /** Ids of the entities it was derived from, when they are shown too. */
+  readonly from?: readonly string[]
+  readonly meta?: Meta
+}
+
+/**
+ * The unit of values an agent passes in (#295). `source` (default): the space the input belongs
+ * to (`ValueSpace`), the same values `snapshot()` and queries report. `display`: the current
+ * display unit of the **primary** axis; the component undoes the display conversion, and for
+ * series-level input then the series' conversion steps in reverse order.
  */
 export type InputUnit = 'source' | 'display'
+
+/**
+ * Which values an input expects (#292, #295); `describe()` states it per input.
+ * `scale`: the axis's (or column's) own state, after the series' conversion steps and before the
+ * display conversion, e.g. axis ranges. `series`: the series' source unit and source datum, e.g.
+ * threshold values and value bounds. Input never refers to a linked axis, only to the primary one.
+ */
+export type ValueSpace = 'scale' | 'series'
+
+/**
+ * Why an entity is not drawn (#292): a machine-readable `code` plus a sentence a model can act on.
+ * A mismatch is never thrown: the entity is left out, the rest still renders, `snapshot()` lists
+ * it with this refusal and the legend shows it as not drawn. Only malformed options throw.
+ */
+export interface Refusal<Code extends string = string> {
+  readonly code: Code
+  readonly reason: string
+}
 
 // ---------------------------------------------------------------------------------------------
 // Time
@@ -199,6 +283,11 @@ export interface Capability<Name extends string = string> {
   readonly tier: 'view' | 'edit' | 'query'
   /** Entity ids the capability applies to; absent: all entities. */
   readonly targets?: readonly string[]
+  /**
+   * For each value input of the action or query, which values it expects (`ValueSpace`), e.g.
+   * `{from: 'scale', to: 'scale'}` for an axis range, `{value: 'series'}` for a value bound.
+   */
+  readonly inputs?: { readonly [input: string]: ValueSpace }
 }
 
 /** One addressable thing a component shows: a chart mark, a table column, a map layer. */
@@ -213,8 +302,12 @@ export interface EntityDescriptor<Kind extends string = string, Model extends st
   readonly dataRole?: DataRole
   readonly horizon?: Horizon
   readonly temporal?: EntityTemporal
-  /** Source unit, quantity and source datum (#292). */
+  /** Source unit, quantity, source datum and `circular` (#292). */
   readonly unit?: UnitInfo
+  /** The per-series conversion steps, in order, applied before the display conversion. */
+  readonly seriesConversions?: readonly SeriesConversion[]
+  /** Present on `dataRole: 'derived'` entities that name how they were computed. */
+  readonly derivation?: Derivation
   /** Present when each value holds over a period. */
   readonly period?: Period
   readonly meta?: Meta
@@ -286,13 +379,19 @@ export interface ControlledChange<Value> {
  */
 export type ControlledHandler<Value> = (change: ControlledChange<Value>) => ActionResult | void
 
-/** The result of a query (#299): bounded, in the source unit, or refused with a reason. */
+/**
+ * The result of a query (#299): bounded, in the source unit, or refused with a reason. On a
+ * `circular` series, means, interpolation and crossings use circular maths; a query whose answer
+ * has no meaning there (a "peak" direction, a percentile across 0/360) is refused.
+ */
 export type QueryResult<Item, Extra extends object = object> =
   | ({
       readonly status: 'ok'
       readonly items: ListPage<Item>
       /** The values' unit: always `sourceUnit` and source datum. */
       readonly unit?: UnitInfo
+      /** The series' conversion steps, so an agent can follow the values to the axis's state. */
+      readonly seriesConversions?: readonly SeriesConversion[]
       /** The current display conversion, so an agent can quote values as the person reads them. */
       readonly display?: DisplayConversion
     } & Extra)

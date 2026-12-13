@@ -15,12 +15,14 @@ import type { LegendActionSource, LegendVisibility } from '../plot/plugins/legen
 import type { ScaleKind } from '../scales/scale.js'
 import type { SharedClock } from '../sync/shared-clock.js'
 import type {
+  Circular,
   ComponentDescriptor,
   ComponentEvent,
   ComponentSnapshot,
   ControlledHandler,
   DataRole,
   DatumShift,
+  Derivation,
   DisplayConversion,
   EncodedTime,
   EntityDescriptor,
@@ -32,7 +34,9 @@ import type {
   Meta,
   Period,
   QueryResult,
+  Refusal,
   SemanticComponent,
+  SeriesConversion,
   TimeDimension,
   UnitInfo,
 } from './component.js'
@@ -64,34 +68,46 @@ export type ChartMarkKind =
   | 'progress'
 
 /**
- * New `PlotOptions` keys (#291, #297). The plot `id` is given by the app and **required** for
- * `describePlot` and displays: the library never generates one. In a display it is unique across
- * panels, e.g. `${panel.id}` for the main plot and `${panel.id}/strip` for a strip below it.
+ * New `PlotOptions` keys (#291, #293, #297). The plot `id` is given by the app: the library never
+ * generates one. It is optional, so plots that never use the contract keep working, but
+ * `describePlot` and displays **throw** on a plot without one (a programming error). In a display
+ * it is unique across panels, e.g. `${panel.id}` for the main plot and `${panel.id}/strip` for a
+ * strip below it.
  */
 export interface PlotContractOptions {
-  id: string
+  id?: string
   temporal?: {
     /** Knowledge cut-off of the view, epoch ms. Absent: the view follows `now`. */
     asOf?: number
-    /** System time. Absent: the `currentTime` plugin's clock, if the plot has one. */
+    /**
+     * System time: the single source of "now", and what the current-time line draws. The
+     * `currentTime` plugin's clock is a fallback only while this is unset, so an event clock never
+     * shows wall-clock time.
+     */
     now?: number | SharedClock
   }
 }
 
 /**
- * A scale's unit (#292): the stored values' unit and datum, plus the display conversion that
- * axes bound to it (unless they carry their own `presentation`), the tooltip, the crosshair, the
- * legend and threshold labels apply. Ticks, nice domains and autoscale padding are computed in
- * display space. On a `log` scale only a factor is allowed (`offset` must be 0). The app changes
+ * A scale's unit (#292): the state every mark on it ends in after its `seriesConversions`, plus
+ * the display conversion that axes bound to it (unless they carry their own `presentation`), the
+ * tooltip, the crosshair, the legend and threshold labels apply. Ticks, nice domains and
+ * autoscale padding are computed in display space. The conversion is linear only; on a `log`
+ * scale only a factor is allowed (an `offset` throws as a malformed option). The app changes
  * `display` with `update()`: no store is rebuilt and the zoom domain is kept.
  */
 export interface ScaleUnitOptions {
-  /** Unit of the scale's domain and of every mark on it. */
+  /**
+   * Unit of the scale's domain: the marks' source unit, or the unit their last conversion step
+   * ends in. A mark that ends in another unit is refused (`unitMismatch`).
+   */
   source: string | null
   quantity?: string
   /** Datum of the scale's domain: every mark on it ends up in this datum, or is refused. */
   datum?: string
   difference?: boolean
+  /** A circular scale (direction): wrapped autoscale, circular tooltip interpolation. */
+  circular?: Circular
   display?: DisplayConversion
 }
 
@@ -108,12 +124,14 @@ export interface ScaleContractOptions {
  * The axis has no domain of its own: zoom, pan, reset and autoscale act on the shared scale.
  *
  * A linked axis that only changes the unit is always valid. One with a `datum` shift is valid
- * only when every mark bound to the scale has the same datum offset (in practice: one place);
- * otherwise it is refused, because e.g. LAT lies 0.9–2.5 m below NAP depending on location.
+ * only when every mark bound to the scale has the same location-dependent conversion steps
+ * (`datum`, `area`, any step with `locationDependent`): in practice, one place. Otherwise the
+ * linked axis is refused (`linkedAxisLocations`), because e.g. LAT lies 0.9–2.5 m below NAP
+ * depending on location. Its display conversion is linear only, like the scale's.
  */
 export interface AxisPresentation {
   display: DisplayConversion
-  /** From the scale's datum to this axis's datum, offset in the scale's source unit. */
+  /** From the scale's datum to this axis's datum, offset in the scale's unit. */
   datum?: DatumShift
 }
 
@@ -131,18 +149,28 @@ export interface ReadoutContractOptions {
 }
 
 /**
- * A mark's unit (#292). Read by the library: the datum shift changes where the mark is drawn, and
- * the unit and datum decide whether the mark may sit on its scale. Stored values are never
- * converted. The mark's values (after the shift) must end up in the scale's `source` unit and
- * `datum`; a mismatched mark is refused, never drawn in another datum.
+ * A mark's unit (#292). Read by the library: the conversion steps change where the mark is drawn,
+ * and the end state decides whether the mark may sit on its scale. Stored values are never
+ * converted. After its `seriesConversions` the mark must end in the scale's `source` unit,
+ * `datum` and `circular` state; a mismatched mark is not drawn and is listed in `snapshot()` with
+ * a `Refusal`, never drawn in another unit or datum. Malformed steps (non-finite or zero `scale`)
+ * throw.
  */
 export interface MarkUnitOptions {
-  /** Must equal the scale's `unit.source`. */
+  /** Unit of the stored values. Without steps it must equal the scale's `unit.source`. */
   source: string | null
   quantity?: string
   difference?: boolean
-  /** A datum name: the values are already in it. A shift: they move `from` → `to` for drawing. */
-  datum?: string | DatumShift
+  /** Source datum: the datum the stored values are in. */
+  datum?: string
+  /**
+   * Ordered per-series steps, applied before the axis conversion, e.g.
+   * `[{kind: 'datum', scale: 1, offset: 1.83, from: 'gauge', to: 'NAP'}]`. Replaces the former
+   * separate `datum: {from, to, offset}` shift.
+   */
+  seriesConversions?: readonly SeriesConversion[]
+  /** Direction series: `{period: 360}`. Must match the scale's `circular`. */
+  circular?: Circular
 }
 
 /**
@@ -163,6 +191,11 @@ export interface MarkSemanticOptions {
   afterAsOf?: boolean
   /** Each value holds over a period; for any time-series mark, not only bars (Q9). */
   period?: Period
+  /**
+   * With `dataRole: 'derived'`: the method that computed it, e.g. a Z–R rain rate from dBZ.
+   * Nonlinear transforms are derived series, never conversions (#292).
+   */
+  derivation?: Derivation
   meta?: Meta
 }
 
@@ -214,11 +247,19 @@ export interface ReferenceOptions {
 
 /**
  * New `rule()` keys (#293): the descriptions above, plus a drawn label that stays visible when
- * zooming (anchored to the plot edge, not to a time). The drawn text is the rule's `label`.
+ * zooming (anchored to the plot edge, not to a time). The rule's `label` is its legend label
+ * (`LAT`); the drawn text is the separate `text` template.
  */
 export interface RuleContractOptions {
   threshold?: ThresholdOptions
   reference?: ReferenceOptions
+  /**
+   * Drawn text, filled at display time so it follows unit changes, e.g.
+   * `'LAT = {value} {unit}'`. Placeholders: `{label}`, `{value}` (in the primary axis's display
+   * unit, with its `digits`), `{unit}` (that display unit), `{datum}` (the scale's datum).
+   * Default: `'{label}'`.
+   */
+  text?: string
   showLabel?: boolean | { anchor: 'start' | 'end' }
 }
 
@@ -240,10 +281,14 @@ export interface SharedCursorOptions {
 }
 
 /**
- * An ensemble member by the member index stored with the data (FEWS `ensembleMemberIndex`, Tempo
- * `EnsembleSeries.members`), or by member id. Never the member's position in the store.
+ * An ensemble member by the member number stored with the data (FEWS `ensembleMemberIndex`, Tempo
+ * `EnsembleSeries.members`), the only member number agents see. Never the member's position in
+ * the store (planned rename: `EnsembleMember.index` → `position`). The app keeps the numbers
+ * stable across runs (e.g. ENS 0 = control, 1–50).
  */
-export type EnsembleMemberKey = { readonly memberIndex: number } | { readonly id: string }
+export interface EnsembleMemberKey {
+  readonly memberIndex: number
+}
 
 /** The selected scenario: one picked member and a toggled group (Tempo `sharedMember`). */
 export interface MemberSelection {
@@ -298,10 +343,12 @@ export interface MarkLayerDescriptor {
   readonly label: string
 }
 
-/** An ensemble member as reported. */
+/** An ensemble member as reported: by `memberIndex`, never by store position. */
 export interface EnsembleMemberRef {
-  readonly id: string
-  /** The member index stored with the data; `null` when the app gave none. */
+  /**
+   * The member number stored with the data (`EnsembleMemberMetadata.memberIndex`); `null` when the
+   * app gave none, and then the member can't be addressed on its own.
+   */
   readonly memberIndex: number | null
   readonly label: string
 }
@@ -316,6 +363,8 @@ export interface MarkDescriptor extends EntityDescriptor<'mark', ChartDataModel>
   readonly threshold?: ThresholdDescriptor
   /** Present on `rule()` marks the app declared as reference lines. */
   readonly reference?: ReferenceDescriptor
+  /** `rule()` marks: the drawn-text template (`RuleContractOptions.text`), unfilled. */
+  readonly text?: string
   /** Present for the ensemble data model. */
   readonly ensemble?: {
     readonly memberCount: number
@@ -390,7 +439,10 @@ export interface PlotDescriptor extends ComponentDescriptor<
 // snapshot()
 // ---------------------------------------------------------------------------------------------
 
-/** A domain after JSON encoding: by scale kind. Numeric domains are in the source unit. */
+/**
+ * A domain after JSON encoding: by scale kind. Numeric domains are in the scale's state: the
+ * marks' unit and datum after their conversion steps, before the display conversion.
+ */
 export type EncodedDomain =
   | { readonly type: 'time'; readonly from: EncodedTime; readonly to: EncodedTime }
   | { readonly type: 'numeric'; readonly from: JsonNumber; readonly to: JsonNumber }
@@ -409,7 +461,7 @@ export interface DisplayState extends DisplayConversion {
 
 export interface ScaleState {
   readonly name: string
-  /** In the source unit (and the scale's datum). */
+  /** In the scale's unit and datum (after series steps, before the display conversion). */
   readonly domain: EncodedDomain
   /** Domain of all data on the scale, for "how much is out of view". */
   readonly fullDomain?: EncodedDomain
@@ -429,15 +481,35 @@ export interface AxisState {
   readonly display?: DisplayState
   /** A linked axis's datum shift from the scale's datum. */
   readonly datum?: DatumShift
+  /** A refused linked axis is not drawn; the primary axis and the marks still are. */
+  readonly drawn: boolean
+  readonly refusal?: Refusal<ChartRefusalCode>
 }
+
+/**
+ * Why a mark or linked axis is not drawn (#292). `unitMismatch`, `datumMismatch`,
+ * `circularMismatch`: the end state after the series' conversion steps differs from the scale's.
+ * `linkedAxisLocations`: a linked axis over location-dependent steps that differ between marks.
+ */
+export type ChartRefusalCode =
+  | 'unitMismatch'
+  | 'datumMismatch'
+  | 'circularMismatch'
+  | 'linkedAxisLocations'
 
 export interface MarkState {
   readonly id: string
   readonly label: string
   readonly visibility: LegendVisibility
+  /**
+   * False when the mark was refused from its scale. It stays in the legend, shown as not drawn,
+   * and its `refusal` says why.
+   */
+  readonly drawn: boolean
+  readonly refusal?: Refusal<ChartRefusalCode>
   readonly unit?: UnitInfo
-  /** The mark's datum shift, applied before its axis's display conversion. */
-  readonly datum?: DatumShift
+  /** The mark's conversion steps, in order, applied before its axis's display conversion. */
+  readonly seriesConversions?: readonly SeriesConversion[]
   readonly layers?: ListPage<{ readonly id: string; readonly visibility: LegendVisibility }>
   /** Ensemble marks: the selected member and toggled group, from `sharedMember`. */
   readonly memberSelection?: {
@@ -454,10 +526,14 @@ export interface RuleLineState {
   /** Source unit, source datum. */
   readonly value: JsonNumber
   readonly unit?: UnitInfo
-  readonly datum?: DatumShift
+  readonly seriesConversions?: readonly SeriesConversion[]
   /** The value as people read it on the primary axis. */
   readonly displayValue?: JsonNumber
+  /** The drawn text, with its `text` template filled, e.g. `LAT = −2.70 m`. */
+  readonly text?: string
   readonly visibility: LegendVisibility
+  readonly drawn: boolean
+  readonly refusal?: Refusal<ChartRefusalCode>
 }
 
 export interface PlotSnapshot extends ComponentSnapshot<'plot'> {
@@ -490,8 +566,11 @@ export interface ChartTarget {
 }
 
 /**
- * Times are epoch ms or ISO strings. Values are in the source unit and source datum unless
- * `unit: 'display'` is given; then the library undoes the display conversion, then the datum.
+ * Times are epoch ms or ISO strings. Axis ranges are in the scale's state (after the series'
+ * conversion steps, before the display conversion); values that belong to one series are in its
+ * source unit and source datum (`ValueSpace`, stated per input in `Capability.inputs`). With
+ * `unit: 'display'` the library undoes the primary axis's display conversion first, then, for
+ * series values, the series' steps in reverse order. Input never refers to a linked axis.
  */
 export type ChartAction = ChartTarget &
   (
@@ -502,7 +581,7 @@ export type ChartAction = ChartTarget &
       }
     | {
         readonly type: 'setAxisRange'
-        /** Scale name, or `axis.id`; a linked axis's id sets its scale. */
+        /** Scale name, or a primary axis's `axis.id`. A linked axis's id is refused. */
         readonly axis: string
         readonly from: number | string
         readonly to: number | string
@@ -593,6 +672,8 @@ export interface TransformInfo {
   readonly kind: 'original' | 'downsampled' | 'evicted' | 'aggregated'
   /** The mark's declared period (`semantics.period`), e.g. a sum over 3 h stamped at the end. */
   readonly period?: Period
+  /** The mark's declared derivation (`semantics.derivation`), for derived series. */
+  readonly derivation?: Derivation
 }
 
 /** One point in a query answer: time and value, encoded; the value in source unit and datum. */
@@ -605,7 +686,7 @@ export interface QueryPoint {
 
 export type ChartQueryResult = QueryResult<
   QueryPoint,
-  { readonly mark: string; readonly transform: TransformInfo; readonly datum?: DatumShift }
+  { readonly mark: string; readonly transform: TransformInfo }
 >
 
 export type ChartEventType =
