@@ -34,6 +34,7 @@ import type {
   Meta,
   Period,
   QueryResult,
+  GenericRefusalCode,
   Refusal,
   SemanticComponent,
   SeriesConversion,
@@ -106,7 +107,11 @@ export interface ScaleUnitOptions {
   /** Datum of the scale's domain: every mark on it ends up in this datum, or is refused. */
   datum?: string
   difference?: boolean
-  /** A circular scale (direction): wrapped autoscale, circular tooltip interpolation. */
+  /**
+   * A circular scale (direction): wrapped autoscale, circular tooltip interpolation. A line is
+   * split where consecutive values differ by more than half the period: drawn to the edge and
+   * continued from the opposite edge, without a gap (NaN still breaks it). Later alpha.
+   */
   circular?: Circular
   display?: DisplayConversion
 }
@@ -126,7 +131,7 @@ export interface ScaleContractOptions {
  * A linked axis that only changes the unit is always valid. One with a `datum` shift is valid
  * only when every mark bound to the scale has the same location-dependent conversion steps
  * (`datum`, `area`, any step with `locationDependent`): in practice, one place. Otherwise the
- * linked axis is refused (`linkedAxisLocations`), because e.g. LAT lies 0.9–2.5 m below NAP
+ * linked axis is refused (`chart.linkedAxisLocations`), because e.g. LAT lies 0.9–2.5 m below NAP
  * depending on location. Its display conversion is linear only, like the scale's.
  */
 export interface AxisPresentation {
@@ -446,7 +451,17 @@ export interface PlotDescriptor extends ComponentDescriptor<
  */
 export type EncodedDomain =
   | { readonly type: 'time'; readonly from: EncodedTime; readonly to: EncodedTime }
-  | { readonly type: 'numeric'; readonly from: JsonNumber; readonly to: JsonNumber }
+  | {
+      readonly type: 'numeric'
+      readonly from: JsonNumber
+      readonly to: JsonNumber
+      /**
+       * Circular scales: the domain runs across the period's end, e.g. 300–60° centred on north.
+       * Both ends are normalised to [0, period). Never a bare `from > to`, which reads as an
+       * inverted axis. Later alpha.
+       */
+      readonly wrapped?: true
+    }
   | { readonly type: 'band'; readonly values: ListPage<string> }
 
 /** A single scale value after JSON encoding. */
@@ -484,24 +499,28 @@ export interface AxisState {
   readonly datum?: DatumShift
   /** A refused linked axis is not drawn; the primary axis and the marks still are. */
   readonly drawn: boolean
-  readonly refusal?: Refusal<ChartRefusalCode>
+  readonly refusal?: MarkRefusal
 }
 
 /**
- * Why a mark or linked axis is not drawn (#292). `unitMismatch`, `datumMismatch`,
- * `conversionMismatch` (another step kind, e.g. `area` or `timeStep`), `circularMismatch`: the
- * end state after the series' conversion steps differs from the scale's. `linkedAxisLocations`:
- * a linked axis over location-dependent steps that differ between marks.
+ * Why a mark or linked axis is not drawn (#292). The generic `unitMismatch`, `datumMismatch` and
+ * `conversionMismatch` (another step kind, e.g. `area` or `timeStep`), plus two chart codes:
+ * `chart.circularMismatch` (circular and non-circular on one scale) and
+ * `chart.linkedAxisLocations` (a linked axis over location-dependent steps that differ between
+ * marks).
  */
 export type ChartRefusalCode =
-  | 'unitMismatch'
-  | 'datumMismatch'
-  | 'conversionMismatch'
-  | 'circularMismatch'
-  | 'linkedAxisLocations'
+  | Extract<GenericRefusalCode, 'unitMismatch' | 'datumMismatch' | 'conversionMismatch'>
+  | 'chart.circularMismatch'
+  | 'chart.linkedAxisLocations'
+
+/** A mark's or linked axis's refusal: the `code` is always set. */
+export interface MarkRefusal extends Refusal<ChartRefusalCode> {
+  readonly code: ChartRefusalCode
+}
 
 /** One entry of `PlotSnapshot.refused`: a mark or rule left out of the drawing. */
-export interface RefusedMark extends Refusal<ChartRefusalCode> {
+export interface RefusedMark extends MarkRefusal {
   readonly markId: string
 }
 
@@ -514,7 +533,7 @@ export interface MarkState {
    * and its `refusal` says why.
    */
   readonly drawn: boolean
-  readonly refusal?: Refusal<ChartRefusalCode>
+  readonly refusal?: MarkRefusal
   readonly unit?: UnitInfo
   /** The mark's conversion steps, in order, applied before its axis's display conversion. */
   readonly seriesConversions?: readonly SeriesConversion[]
@@ -541,7 +560,7 @@ export interface RuleLineState {
   readonly text?: string
   readonly visibility: LegendVisibility
   readonly drawn: boolean
-  readonly refusal?: Refusal<ChartRefusalCode>
+  readonly refusal?: MarkRefusal
 }
 
 export interface PlotSnapshot extends ComponentSnapshot<'plot'> {
@@ -596,6 +615,8 @@ export type ChartAction = ChartTarget &
         readonly from: number | string
         readonly to: number | string
         readonly unit?: InputUnit
+        /** Circular scales: a range across the period's end, ends in [0, period). Later alpha. */
+        readonly wrapped?: boolean
       }
     | { readonly type: 'resetView'; readonly axis?: string }
     | {

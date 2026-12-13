@@ -293,7 +293,7 @@ in m NAP, the right axis in m LAT or ft LAT over the **same** scale.
   (m → ft) is always valid. A linked axis that shifts the datum is valid only when every mark on
   its scale has the same location-dependent steps (`datum`, `area`, and any step declaring
   `locationDependent`): in practice, one place, since LAT lies 0.9–2.5 m below NAP depending on
-  location. Otherwise the linked axis is refused (`linkedAxisLocations`); the primary axis and
+  location. Otherwise the linked axis is refused (`chart.linkedAxisLocations`); the primary axis and
   the marks are still drawn.
 - Tooltip and crosshair read-outs default to the primary axis (`readoutAxis: 'primary'`), with
   `'all'` to show every linked reading or `{axis: id}` to pick one.
@@ -306,9 +306,9 @@ A mark whose unit, datum, `circular` or `seriesConversions` end state doesn't ma
 mismatched gauge must not fail a whole plot.
 
 - `snapshot()` lists it under `refused: [{markId, code, reason, expected, actual}]`
-  (`RefusedMark`), and the mark's own entry has `drawn: false` and the same `Refusal`. Codes:
-  `unitMismatch`, `datumMismatch`, `conversionMismatch` (another step kind), `circularMismatch`;
-  a linked axis: `linkedAxisLocations`. Tempo uses the code in its datum explainer
+  (`RefusedMark`), and the mark's own entry has `drawn: false` and the same refusal. Codes
+  (always set here): the generic `unitMismatch`, `datumMismatch`, `conversionMismatch` (another
+  step kind), and `chart.circularMismatch`; a linked axis: `chart.linkedAxisLocations` (§ 11.1). Tempo uses the code in its datum explainer
   (wkramer/tempo#492).
 - An event announces it (#296), so a series that arrives late refuses itself without breaking
   the plot.
@@ -320,7 +320,8 @@ mismatched gauge must not fail a whole plot.
 
 Direction series (wind, wave, current direction) carry `circular: {period: 360}` (`Circular`, in
 `sourceUnit`) on the mark's and the scale's `unit`; `describe()` and `snapshot()` report it in
-`UnitInfo.circular`. Everything that combines values uses circular maths, or is refused with a
+`UnitInfo.circular`, with the optional `convention: 'from' | 'to'` (wind and waves: where they
+come from). Everything that combines values uses circular maths, or is refused with a
 reason where the result has no meaning:
 
 | Operation                                   | On a circular series                                                   |
@@ -332,8 +333,23 @@ reason where the result has no meaning:
 | `findThresholdCrossings` (#299)             | Crossings along the shorter arc between neighbouring values            |
 | `ensemblePercentiles`, ensemble mean (#300) | Circular mean; percentiles refused where the members span no clear arc |
 
+Refused queries carry the code `meaninglessOnCircular`.
+
 Beaufort and compass points are **categorical displays** over the same values (#293's class
 breaks); the values stay in m/s and degrees.
+
+Drawing (decided with Tempo, 2026-12-13):
+
+- **Lines take the shorter way round.** Where consecutive values differ by more than half the
+  period, the segment is drawn to the edge and continues from the opposite edge, **without a
+  gap** (a gap reads as missing data). Real gaps (NaN) still break the line. Markers and arrows
+  (`direction()`) stay the recommended way to draw a direction.
+- **Wrapped domains** such as 300–60° (centred on north) are allowed. Both ends are normalised to
+  [0, 360) and the domain is reported as `{from: 300, to: 60, wrapped: true}`, never as a bare
+  `from > to`, which an agent would read as an inverted axis. `setAxisRange` takes the same shape.
+- **First alpha:** circular reporting (`describe()`/`snapshot()`) and circular-mean read-outs
+  only. Tempo draws directions as arrows in a strip under the speed (`direction()` mark), so lines
+  across the wrap and wrapped domains come in a later alpha.
 
 ### 7.6 What `describe()` and `snapshot()` report, and what input expects (#293, #295)
 
@@ -468,8 +484,8 @@ Reference lines (from #312): lines that are not thresholds, such as datum levels
 
 - `{status: 'applied', applied?}`
 - `{status: 'partial', applied, reason}`: says what was applied, and why the rest wasn't
-- `{status: 'refused', reason}`: `reason` is a sentence a model can act on, e.g. "Can't hide the
-  last visible series."
+- `{status: 'refused', reason, code?}`: `reason` is a sentence a model can act on, e.g. "Can't
+  hide the last visible series."; `code` is what apps and agents branch on (§ 11.1)
 
 First alpha, view actions only:
 
@@ -515,6 +531,29 @@ layer's ensemble member; in Tempo the selected time is the map's valid time. So:
 decides what is _allowed_ (FEWS `editPermissions`) and refuses through the same result.
 Per-point quality flags and `flaggedIntervals` are #310. Display units are not an action (§ 7).
 
+### 11.1 Refusal codes (#295, wkramer/tempo#476)
+
+Every refusal, whether a mark not drawn, an `ActionResult` or a refused query, carries a `reason`
+sentence for people and an optional machine-readable `code` (`Refusal`). One generic set
+(`GenericRefusalCode`) is shared by charts, tables, the map and navigators:
+
+| Code                                                  | When                                                                                  |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `unitMismatch`, `datumMismatch`, `conversionMismatch` | An entity's end state after its conversion steps differs from its scale's             |
+| `notControlled`                                       | A controlled action without the app's handler (`selectMember` without `sharedMember`) |
+| `linkedAxis`                                          | Input names a linked axis, which is a reading only                                    |
+| `outOfBounds`                                         | Input outside the limits (§ 10)                                                       |
+| `meaninglessOnCircular`                               | A query with no meaning on a circular measure (§ 7.5)                                 |
+| `tooLarge`                                            | More than the bound; `bound` and `count` say by how much, so an agent asks for less   |
+| `unknownId`                                           | No entity with that id                                                                |
+| `notLoaded`                                           | The data isn't loaded (Tempo: a run); returned by the app through the adapter         |
+| `notAllowed`                                          | Needs the person's confirmation or rights; returned by the app                        |
+
+Component- or app-specific codes are namespaced (`chart.…`, `app.…`); an agent treats a code it
+doesn't know as a generic refusal and reads the `reason`. The chart adds `chart.circularMismatch`
+and `chart.linkedAxisLocations`. The app's controlled handlers and the #301 adapter return the
+app's refusals (`notLoaded`, `notAllowed`) through the same `ActionResult`.
+
 ## 12. Events and `reason` (#296)
 
 `ChartEvent` has `type` (`viewport`, `selection`, `cursor`, `member`, `visibility`,
@@ -537,7 +576,7 @@ The draft is split (Q10):
 1. **`src/agent/component.ts`, generic** (no chart-specific fields, no imports from `src/`):
    `JsonValue`, `JsonNumber`, `EncodedTime`, `Meta`, `ChangeReason`, `ListPage`, `DataRole`,
    `Horizon`, `IdOrigin`, `Circular`, `UnitInfo`, `DisplayConversion`, `SeriesConversionKind`,
-   `SeriesConversion`, `DatumShift`, `Derivation`, `InputUnit`, `InputState`, `Refusal`,
+   `SeriesConversion`, `DatumShift`, `Derivation`, `InputUnit`, `InputState`, `Refusal`, `GenericRefusalCode`, `RefusalCode`,
    `TimeDimension`, `EntityTemporal`, `ViewTemporal`, `Period`, `Capability`,
    `EntityDescriptor`, `ChildRef`, `ComponentDescriptor`, `ComponentSnapshot`,
    `DestroyedSnapshot`, `ActionResult`, `ControlledChange`, `ControlledHandler`, `QueryResult`,
@@ -550,7 +589,7 @@ The draft is split (Q10):
    (`PlotContractOptions`, `ScaleContractOptions`, `AxisContractOptions`,
    `ReadoutContractOptions`, `MarkContractOptions`, `MarkSemanticOptions`, `MarkUnitOptions`,
    `RuleContractOptions`, `ThresholdOptions`, `ReferenceOptions`, `SharedCursorOptions`,
-   `SharedMemberOptions`), and `ChartDataModel`, `ChartMarkKind`, `ChartRefusalCode`, `RefusedMark`,
+   `SharedMemberOptions`), and `ChartDataModel`, `ChartMarkKind`, `ChartRefusalCode`, `MarkRefusal`, `RefusedMark`,
    `EnsembleMemberKey`, `EnsembleMemberRef`, `MarkDescriptor`, `PlotDescriptor`, `PlotSnapshot`, `ChartAction`, `ChartQuery`, `ChartEvent`, `PlotComponent`,
    `PanelDescriptor`, `DisplayDescriptor`, `DisplaySnapshot`.
 
@@ -634,7 +673,7 @@ linear conversions, per-series conversion steps and circular measures (also in #
 
 ## 17. Resolved questions
 
-The six questions raised while applying the decisions were answered on 2026-12-13
+The eight questions raised while applying the decisions were answered on 2026-12-13
 ([#311 comment 7670140241](https://github.com/Deltares/fews-web-oc-charts/pull/311#issuecomment-7670140241)),
 with Tempo's design leading (wkramer/tempo#476). Tempo's detailed reply also settled how a
 numeric `control.member` reads after the rename (`memberIndex`) and how the legend shows a
@@ -649,16 +688,18 @@ refused mark (kept, marked not drawn, reason on hover).
 | 5   | Datum of agent input (#292)    | Scale-level input (axis ranges) in the scale's state after series steps, before the axis conversion; series-level input in the series' source unit and datum; never a linked axis; `describe()` states `inputState` per input                            | § 7.6     |
 | 6   | Rule label option (#293)       | Legend `label` separate from the drawn text; the drawn text is a `text` template filled at display time, e.g. `'LAT = {value} {unit}'`; replaces `showLabel`                                                                                             | § 9       |
 
-### Still open
+### Answered later the same day
 
-New, raised while applying the answers and amendments. None blocks merging the design.
+Raised while applying the answers and amendments, answered by Tempo
+([#311 comment](https://github.com/Deltares/fews-web-oc-charts/pull/311#issuecomment-7670439830)) and recorded in
+wkramer/tempo#476.
 
-1. **Drawing across the wrap.** § 7.5 covers autoscale and read-outs on circular scales, not how
-   a `line` crosses 0/360 (break the line, or draw to the edge and continue from the other side),
-   nor whether a wrapped domain such as 300–60° is allowed. Decide in #292.
-2. **Codes on other refusals.** Mark refusals carry a machine-readable `code`; `ActionResult` and
-   refused queries carry a `reason` sentence only. Add an optional `code` there too, so apps can
-   branch on refusals the same way? Decide in #295.
+| #   | Question                       | Answer                                                                                                                                                                                      | Where  |
+| --- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| 7   | Drawing across the wrap (#292) | Shorter way round, split at the edge without a gap (NaN still breaks); wrapped domains allowed as `{from, to, wrapped: true}`, ends in [0, 360); lines and wrapped domains in a later alpha | § 7.5  |
+| 8   | Codes on other refusals (#295) | Yes: an optional `code` on every refusal, one generic set shared with #476, namespaced extras, unknown codes read as generic; `tooLarge` carries `bound` and `count`                        | § 11.1 |
+
+No questions are open.
 
 ## 18. Issue map
 
