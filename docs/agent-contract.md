@@ -425,8 +425,10 @@ from °C to K drops the °C offset); the other `unit` keys merge like other scal
 - Ticks are computed in display space (default and classic axes); tick labels show the display
   value, and `axis.format` then receives the display value.
 - A change that only touches `unit` holds an explicit or zoomed domain exactly (it is not
-  re-niced in the new unit); any other scale update (`domain`, `nice`, `padding`,
-  `includeZero`, …), zoom and reset release it. An autoscaled domain is recomputed in the new
+  re-niced in the new unit). Only an update to the domain or its shaping (`domain`,
+  `defaultDomain`, `autoscale`, `follow`, `nice`, `includeZero`, `symmetric`, `padding`,
+  `paddingInner`, `paddingOuter`), zoom and reset release it; `locale`, `reverse`, `timeZone`
+  and other updates keep it. An autoscaled domain is recomputed in the new
   unit, so `nice`, `includeZero` and `symmetric` give round values there (decided).
 - An axis without its own `unit` text shows the display unit and the scale's datum in its
   caption (`Water level (ft NAP)`).

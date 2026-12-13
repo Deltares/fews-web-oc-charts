@@ -807,4 +807,75 @@ describe('unit model (#292)', () => {
       actual: 'K (difference)',
     })
   })
+
+  test('visible autoscale compares the other scale window after the mark steps', async () => {
+    // A profile stored in K on a °C scale: the depth scale autoscales to the visible points.
+    const temperature = linearScale({ domain: [0, 30], unit: { source: '°C' } })
+    const depth = linearScale({ autoscale: 'visible', unit: { source: 'm' } })
+    const current = plot({
+      directions: { temperature: 'x', depth: 'y' },
+      scales: { temperature, depth },
+      marks: [
+        line({
+          x: 'temperature',
+          y: 'depth',
+          xValues: [283.15, 293.15, 323.15],
+          yValues: [0, 50, 80],
+          unit: {
+            x: {
+              source: 'K',
+              seriesConversions: [{ kind: 'unit', scale: 1, offset: -273.15, from: 'K', to: '°C' }],
+            },
+            y: { source: 'm' },
+          },
+        }),
+      ],
+    })
+    await frame()
+    // 10 °C and 20 °C are inside 0–30 °C; 50 °C is not.
+    expect(depth.domain.get()).toEqual([0, 50])
+    // A series with a datum step on y: the time scale autoscales to the points inside the
+    // visible NAP window, which holds the stored values only after the +10 step.
+    const t = linearScale({ autoscale: 'visible' })
+    const level = linearScale({ domain: [10, 10.5], unit: { source: 'm', datum: 'NAP' } })
+    const shifted = plot({
+      directions: { t: 'x', level: 'y' },
+      scales: { t, level },
+      marks: [
+        line({
+          x: 't',
+          y: 'level',
+          xValues: [0, 1, 2],
+          yValues: [0, 0.5, 3],
+          unit: {
+            source: 'm',
+            datum: 'gauge',
+            seriesConversions: [{ kind: 'datum', scale: 1, offset: 10, from: 'gauge', to: 'NAP' }],
+          },
+        }),
+      ],
+    })
+    await frame()
+    expect(t.domain.get()).toEqual([0, 1])
+    expect(shifted.destroyed).toBe(false)
+    expect(current.destroyed).toBe(false)
+  })
+
+  test('a unit-held domain survives updates that do not shape the domain', () => {
+    const level = linearScale({ domain: [1.234, 2.345], nice: true, unit: { source: 'm' } })
+    expect(level.domain.get()).toEqual([1.2, 2.4])
+    level.update({ unit: { display: foot } })
+    expect(level.domain.get()).toEqual([1.2, 2.4])
+    level.update({ locale: 'nl-NL' })
+    expect(level.domain.get()).toEqual([1.2, 2.4])
+    level.update({ reverse: true })
+    expect(level.domain.get()).toEqual([1.2, 2.4])
+    level.update({ timeZone: 'Europe/Amsterdam' })
+    expect(level.domain.get()).toEqual([1.2, 2.4])
+    // A shaping change releases it: the domain is re-niced in ft (4–8 ft).
+    level.update({ symmetric: false, nice: true })
+    expect(level.domain.get().map((value) => value / 0.3048)).toEqual(
+      [4, 8].map((value) => expect.closeTo(value, 9)),
+    )
+  })
 })

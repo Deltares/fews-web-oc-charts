@@ -145,6 +145,20 @@ export function registerScaleExtents(scale: ScaleHandle, source: ExtentSource): 
   return register(source)
 }
 
+/** Scale options that change the domain or its shaping: they release a unit-held domain (#292). */
+const domainShapingKeys: ReadonlySet<string> = new Set([
+  'domain',
+  'defaultDomain',
+  'autoscale',
+  'follow',
+  'nice',
+  'includeZero',
+  'symmetric',
+  'padding',
+  'paddingInner',
+  'paddingOuter',
+])
+
 export function autoscaleWindow(scale: ScaleHandle): readonly ScaleValue[] {
   const config = scale.options.get().resolved
   // Two visible policies use data windows rather than recursively constraining each other.
@@ -496,8 +510,9 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
   }
   const domain = reactive.computed(() => automaticDomain(options.get().resolved), equalDomain)
   // A unit change only changes how values read (#292): an explicit or zoomed domain stays
-  // exactly where it is rather than being re-niced in the new display unit. Any other change
-  // releases it. Returns whether the options changed.
+  // exactly where it is rather than being re-niced in the new display unit. Only a change to the
+  // domain or its shaping releases it (zoom and reset arrive as `domain` or `reset`); `locale`,
+  // `reverse`, `timeZone` and the like keep it. Returns whether the options changed.
   function updateHoldingUnitDomain(patch: OptionPatch<ScaleOptions>): boolean {
     const patchKeys = Object.keys(patch)
     const unitOnly = patchKeys.length > 0 && patchKeys.every((key) => key === 'unit')
@@ -512,7 +527,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     if (held && changed && reactive.untracked(() => unitHeldDomain.get()) === undefined) {
       unitHeldDomain.set(held)
     }
-    if (!unitOnly && patchKeys.length > 0) unitHeldDomain.set(undefined)
+    if (patchKeys.some((key) => domainShapingKeys.has(key))) unitHeldDomain.set(undefined)
     return changed
   }
   const handle: ScaleHandle = {

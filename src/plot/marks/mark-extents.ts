@@ -31,6 +31,7 @@ export function markExtents(
         ? (value: ScaleValue) =>
             add(typeof value === 'number' ? value * step.scale + step.offset : value)
         : add,
+      stepOn: (scale: string) => markStateStep(mark, scale),
     }
     markDefinition(mark).extents(mark, context)
   }

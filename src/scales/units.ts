@@ -18,7 +18,8 @@ export type DisplayOrigin = 'user' | 'app' | 'configured'
 /**
  * The display conversion of a scale: `display = value × scale + offset`, shown with `digits`
  * decimals in `unit`. Linear only: a zero or non-finite `scale` or a non-finite `offset` throws,
- * and on a log scale only a factor is allowed (an `offset` throws).
+ * and on log and radial scales only a positive factor is allowed (an `offset` or a negative
+ * factor throws).
  */
 export interface DisplayConversionOptions {
   /** Display unit, e.g. `ft`, `°C`, `km/h`. */
@@ -326,12 +327,6 @@ export function normalizeMarkUnit(
 }
 
 /**
- * Compares a mark's end state with the scale its value is plotted on (decided with Tempo,
- * #292). A mark without `unit` is not compared. On a scale without `unit`, a plain mark is drawn
- * as before, but one that declares a datum or steps is refused (`conversionMismatch`). Checks, in
- * order: circular, unit (or conversion steps), datum, difference, then on a log scale the steps.
- */
-/**
  * A plain mark on an undeclared scale is drawn as before, but a mark that asks for a datum or a
  * conversion is refused: the conversion can't be checked, and must not silently not happen.
  */
@@ -349,6 +344,12 @@ function undeclaredScaleRefusal(
   })
 }
 
+/**
+ * Compares a mark's end state with the scale its value is plotted on (decided with Tempo,
+ * #292). A mark without `unit` is not compared. On a scale without `unit`, a plain mark is drawn
+ * as before, but one that declares a datum or steps is refused (`conversionMismatch`). Checks, in
+ * order: circular, unit (or conversion steps), datum, difference, then on a log scale the steps.
+ */
 export function unitRefusal(
   mark: Readonly<MarkUnitOptions> | undefined,
   scale: Readonly<ScaleUnitOptions> | undefined,
