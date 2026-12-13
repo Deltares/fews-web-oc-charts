@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>v5: compact axis</title>
+    <style>
+      .lens {
+        width: fit-content;
+        padding: 12px;
+        border-radius: 8px;
+        color: #1f2933;
+        background: #ffffff;
+        font-family: system-ui, sans-serif;
+        --fews-chart-background: transparent;
+        box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
+      }
+      /* No gallery grid behind the lens plots. */
+      .lens svg {
+        width: auto;
+        background: none;
+      }
+      .lens.dark {
+        --fews-chart-foreground: #e5e7eb;
+        color: #e5e7eb;
+        background: #1f2933;
+      }
+      /* The app's muted text colour, in light and dark mode. */
+      .lens .fews-chart-compact-axis {
+        color: #6b7280;
+      }
+      .lens.dark .fews-chart-compact-axis {
+        color: #9ca3af;
+      }
+      .lens p {
+        margin: 4px 0 0;
+        font-size: 12px;
+        color: #6b7280;
+      }
+      .lenses {
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Examples">
+      <a href="/">All examples</a>
+      <a href="../v5-histogram/">Histogram</a>
+    </nav>
+    <h1>v5: compact axis</h1>
+    <p>
+      A map-lens histogram: 220 × 56 px of bars over a 13 px compact axis. Tick lines mark every bin
+      edge and only the ends are labelled; the unit is named in the caption. The axis colour comes
+      from the app's muted text colour through the <code>fews-chart-compact-axis</code> class, and
+      the font is inherited.
+    </p>
+    <fieldset class="controls">
+      <legend>Options</legend>
+      <label
+        >Display unit
+        <select id="unit">
+          <option value="m">m</option>
+          <option value="ft">ft</option>
+        </select>
+      </label>
+      <label><input id="every" type="checkbox" /> Label every bin edge</label>
+      <label><input id="after-last" type="checkbox" /> Unit after the last label</label>
+    </fieldset>
+    <div class="lenses">
+      <figure class="lens">
+        <div id="light"></div>
+        <p>Water level, members (<span class="unit">m</span>)</p>
+      </figure>
+      <figure class="lens dark">
+        <div id="dark"></div>
+        <p>Water level, members (<span class="unit">m</span>)</p>
+      </figure>
+      <figure class="lens">
+        <div id="time"></div>
+        <p>Compact time axis</p>
+      </figure>
+    </div>
+    <h2>Public API</h2>
+    <pre><code>axis('level', {
+  position: 'bottom',
+  style: 'compact',        // 13 px band, 8 px labels, 2.5 px ticks, 0.75 px baseline
+  tickValues: binEdges,    // tick lines, in the scale's (source) state
+  labelValues: [first, last],
+  unitPosition: 'after-last', // optional; hidden by default
+})</code></pre>
+    <script type="module" src="./v5-compact-axis.ts"></script>
+  </body>
+</html>
