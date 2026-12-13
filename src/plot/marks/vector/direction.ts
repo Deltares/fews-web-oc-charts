@@ -1,5 +1,6 @@
 import { validateKeys } from '../../../core/validation.js'
 import { registerSemantics, type MarkSemanticsInput } from '../../semantics.js'
+import { registerMarkUnit, type MarkUnitInput } from '../../units.js'
 import {
   registerStaticLegend,
   staticLegendKeys,
@@ -7,7 +8,7 @@ import {
 } from '../static-legend.js'
 import { validateVectorValues, type VectorValues } from './arrows.js'
 
-export interface DirectionOptions extends StaticLegendOptions, MarkSemanticsInput {
+export interface DirectionOptions extends StaticLegendOptions, MarkSemanticsInput, MarkUnitInput {
   id?: string
   x: string
   y: string
@@ -57,6 +58,7 @@ export function direction(options: DirectionOptions): DirectionMark {
       'strokeWidth',
       ...staticLegendKeys,
       'semantics',
+      'unit',
     ],
     'direction',
   )
@@ -105,5 +107,6 @@ export function direction(options: DirectionOptions): DirectionMark {
   directionMarks.add(mark)
   registerStaticLegend(mark, options, 'direction')
   registerSemantics(mark, options.semantics, 'direction', 'mark')
+  registerMarkUnit(mark, options.unit, 'direction')
   return mark
 }

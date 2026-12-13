@@ -11,6 +11,8 @@ import { svgElement } from '../rendering/svg.js'
 import { applyFont, type FontTokens, type ThemeTokens } from '../../theme/theme.js'
 import { textAnchorForAngle } from '../../Utils/textAnchorForAngle.js'
 import { AxisOrientation } from '../../Axis/axisOrientation.js'
+import { resolveDisplay, toDisplay } from '../../scales/units.js'
+import { scaleUnitCaption } from '../units.js'
 
 const numbers = formatLocale({
   decimal: '.',
@@ -110,6 +112,21 @@ function numericTicks(
   numeric: ReturnType<typeof scaleLinear<number>>,
 ) {
   const ticks = options.tickCount
+  const display = resolveDisplay(binding.scale.options.get().resolved.unit)
+  if (display) {
+    // Ticks nice in the display unit (#292), labelled with the display value.
+    const values = binding.ticks(ticks).map(Number)
+    const domain = binding.scale.domain.get().map((value) => toDisplay(Number(value), display))
+    const step = tickStep(Math.min(...domain), Math.max(...domain), ticks)
+    const precision = precisionFixed(step)
+    renderer.tickValues(values)
+    renderer.tickFormat(
+      (value) =>
+        options.format?.(toDisplay(Number(value), display)) ??
+        numbers.format(`,.${precision}f`)(toDisplay(Number(value), display)),
+    )
+    return
+  }
   const degrees = binding.scale.kind === 'degrees'
   renderer.tickValues(degrees ? binding.ticks(ticks).map(Number) : numeric.ticks(ticks))
   renderer.tickFormat((value) => options.format?.(value) ?? numbers.format('~g')(Number(value)))
@@ -294,5 +311,6 @@ export function renderClassicAxis(
   if (options.grid) renderClassicGrid(gridLayer, renderer, options, horizontal, plot)
   const font = theme.fonts.axisLabel
   if (options.label) renderLabel(local, { text: options.label, font }, position, plot)
-  if (options.unit) renderUnit(local, { text: options.unit, font }, position, plot)
+  const unit = options.unit || scaleUnitCaption(binding.scale)
+  if (unit) renderUnit(local, { text: unit, font }, position, plot)
 }

@@ -36,6 +36,7 @@ export type {
 // Generic contract types used by the `semantics` options (#291); the rest of `src/agent` is
 // exported with #293.
 export type {
+  Circular,
   DataRole,
   Derivation,
   EnsembleGrouping,
@@ -43,6 +44,17 @@ export type {
   Meta,
   Period,
 } from './agent/component.js'
+// The unit model (#292): presentation-only conversions on scales and marks.
+export { circularMean, fromDisplayValue, toDisplayValue } from './scales/units.js'
+export type {
+  DisplayConversionOptions,
+  DisplayOrigin,
+  MarkUnitOptions,
+  ScaleUnitOptions,
+  SeriesConversionOptions,
+  ValueConversion,
+} from './scales/units.js'
+export type { MarkUnitInput } from './plot/units.js'
 export { zoom } from './plot/plugins/zoom/zoom-plugin.js'
 export type {
   ZoomHandle,
@@ -136,6 +148,7 @@ export type {
   LegendCommandSource,
   LegendEntry,
   LegendModel,
+  LegendRefusal,
   LegendToggleEventDetail,
   LegendVisibility,
   LegendVisibilityChange,

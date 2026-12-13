@@ -3,8 +3,8 @@
 Design for #290 (epic #307). Status: **design, phase 0**, revised with the agreed answers to
 the open questions (§ 16), Tempo's 2026-12-10 amendments (linear conversions only, per-series
 conversion steps, circular measures) and the answers to the follow-up questions (§ 17). **Phase 1
-has started:** #291 implements stable ids, `semantics` and opaque `meta` (§ 3, § 8);
-everything else here is still design. The typed draft is in two
+has started:** #291 implements stable ids, `semantics` and opaque `meta` (§ 3, § 8), and
+#292 the unit model without linked axes (§ 7.7); everything else here is still design. The typed draft is in two
 type-only files:
 
 - [`src/agent/component.ts`](../src/agent/component.ts): the generic contract, shared with
@@ -398,6 +398,65 @@ Drawing (decided with Tempo, 2026-12-13):
 Minimal first alpha (#292/#293): `UnitInfo` reported and the scale's `display` conversion on
 ticks and labels; series conversion steps, circular maths and linked axes follow.
 
+### 7.7 Implemented in #292
+
+What the implementation settled, beyond § 7.1–7.5. Linked axes (§ 7.3), wrap drawing and
+wrapped domains (§ 7.5), the refusal event (#296) and `describe()`/`snapshot()` (#293) are not
+part of it.
+
+**Where the keys live.** `unit` on scales (`ScaleUnitOptions`, `src/scales/units.ts`) and on
+every mark (`MarkUnitOptions`, including `rule()`) is a **rendering option, not `semantics`**:
+the display conversion changes ticks, domains and read-outs, the steps move where a mark is
+drawn, and the end state decides whether it is drawn at all. `semantics` stays never-rendered
+(§ 8). `quantity` sits in `unit` because it travels with the unit and datum, although nothing
+draws it. A mark's `unit` is kept beside the mark like `semantics`, but reactive, so all 13
+mark kinds accept it and `update({unit})` on updatable marks replaces it as a whole.
+
+**Scale conversion.** `unit: {source, quantity?, datum?, difference?, circular?, display?}`
+with `display: {unit, scale, offset?, digits, origin?}` (`offset` default 0, `origin` default
+`app`). Time and band scales take no `unit`. `display` is allowed on linear, log and radial
+scales; on log and radial scales only a positive factor (an offset throws). A zero or non-finite
+`scale`, a non-finite `offset`, `digits` outside 0–15 or an unknown key throw.
+`scale.update({unit: {display}})` merges like other scale options.
+
+- Autoscale widening, `includeZero`, `symmetric`, `padding` and `nice` are applied in display
+  space and mapped back; ends that shaping did not move map back to the exact stored value.
+- Ticks are computed in display space (default and classic axes); tick labels show the display
+  value, and `axis.format` then receives the display value.
+- A change that only touches `unit` holds an explicit or zoomed domain exactly (it is not
+  re-niced in the new unit); zoom, `update({domain})` and reset release it. An autoscaled domain
+  stays the same unless `nice`, `includeZero` or `symmetric` make it different in the new unit.
+- An axis without its own `unit` text shows the display unit and the scale's datum in its
+  caption (`Water level (ft NAP)`).
+- Read-outs use one formatter: tooltip, crosshair, cross-section labels, the legend label and
+  the rule text show `{value} {unit}` with the conversion's `digits` (which win over a mark's
+  `digits`), e.g. `8.20 ft`. Differences use the factor only and at least one decimal.
+
+**Series steps.** A `datum` step moves the datum; any other kind moves the unit. Steps must
+chain (`from` equals the state before the step), else the option is malformed and throws. A
+difference mark (`difference: true`) applies the steps' factors only. The steps apply to the
+mark's scales that declare a `unit`; drawing, hit-testing, highlight, crosshair snapping and
+autoscale all see the converted values, the stores are never touched.
+
+**Refusals.** Only a mark and a scale that both declare a `unit` are compared: an undeclared
+unit is unknown, not wrong, so plots without units draw everything as before. Codes, in this
+order: `chart.circularMismatch` (circular or period differs), `unitMismatch` (no unit step and
+another unit), `conversionMismatch` (unit steps that end in another unit, or a difference mark
+on an absolute scale and vice versa), `datumMismatch` (another datum, including a datum on one
+side only). Each refusal has `reason`, `expected` and `actual` (`m NAP`). The mark is left out
+of drawing, hit-testing and autoscale; the plot renders the rest. `refusedMarks(plot)`
+(internal, for #293) lists `{markId, code, reason, expected, actual}`. The legend keeps the
+entry with `drawn: false` and the `refusal`; it is drawn faded and struck through, with the
+reason in its `<title>`.
+
+**Reverse path.** `fromDisplayValue(value, {seriesConversions, display, difference})` undoes the
+display conversion, then the steps in reverse; `toDisplayValue` is its inverse. Both are
+exported from `./v5` with `circularMean`.
+
+**Circular.** `circular: {period, convention?}` is validated and carried on scales and marks and
+must match between them. An ensemble's tooltip mean is the circular mean of its members; the
+drawn mean line is unchanged until wrap drawing.
+
 ## 8. Typed vocabulary, `semantics` and opaque `meta` (#291)
 
 Implemented in #291 (`src/plot/semantics.ts`; the option types are exported from `./v5`).
@@ -469,7 +528,9 @@ axis like one (§ 7.4).
 The rule's `label` is its **legend label** ("LAT"). The **drawn text** is separate: a `text`
 template filled at display time, so it follows unit changes, with the placeholders `{label}`,
 `{value}` (in the primary axis's display unit, with its `digits`), `{unit}` and `{datum}`.
-Default `'{label}'`. Threshold labels and the ALAT reference line need it.
+Without `text`, no text is drawn. Threshold labels and the ALAT reference line need it.
+Implemented in #292 (`text`, `textAnchor`, default `'end'`); the legend `label` accepts the same
+placeholders, so a legend value follows unit changes as well.
 
 ```ts
 rule({

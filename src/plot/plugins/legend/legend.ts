@@ -97,6 +97,28 @@ export interface LegendEntry {
   readonly visibility: LegendVisibility
   readonly disabled: boolean
   readonly children: readonly LegendEntry[]
+  /**
+   * `false` when the mark is refused from its scale (#292): the entry stays, shown as not drawn,
+   * and `refusal` says why. Absent for drawn marks.
+   */
+  readonly drawn?: false
+  readonly refusal?: LegendRefusal
+}
+
+/** Why a legend entry's mark is not drawn (#292). */
+export interface LegendRefusal {
+  readonly code: string
+  readonly reason: string
+  readonly expected?: string
+  readonly actual?: string
+}
+
+/** How the plot's units reach its legend (#292). */
+export interface LegendUnits {
+  /** Why the mark is not drawn, or `undefined`. */
+  refusal(mark: PlotMark): LegendRefusal | undefined
+  /** The legend label with any `{value}`, `{unit}`, `{datum}` template filled. */
+  label(mark: PlotMark, label: string): string
 }
 
 export interface LegendVisibilityChange {
@@ -155,6 +177,7 @@ export function createLegendModel(
   marks: () => readonly PlotMark[],
   element: SVGSVGElement,
   theme: () => ThemeTokens,
+  units?: LegendUnits,
 ): LegendModel {
   const scope = parentScope.createScope()
   const entries = reactive.signal<readonly LegendEntry[]>(Object.freeze([]))
@@ -176,7 +199,9 @@ export function createLegendModel(
       if (ids.has(rootId)) throw new Error(`Duplicate legend entry id "${rootId}".`)
       ids.add(rootId)
       const labelIndex = `Mark ${++legendOrdinal}`
-      const markLabel = legend.label
+      const markLabel = legend.label && units ? units.label(mark, legend.label) : legend.label
+      const refusal = units?.refusal(mark)
+      const unitState = refusal ? { drawn: false as const, refusal } : {}
       const label = markLabel || mark.id || labelIndex
       const markVisible = legend.visible()
       const leafEntries: LegendEntry[] = []
@@ -204,6 +229,7 @@ export function createLegendModel(
             visibility: visibility(),
             disabled: false,
             children: Object.freeze([]),
+            ...unitState,
           }),
         )
         return
@@ -234,6 +260,7 @@ export function createLegendModel(
             visibility: markVisible && layerVisible ? 'visible' : 'hidden',
             disabled: false,
             children: Object.freeze([]),
+            ...unitState,
           })
           nodeCommands.set(id, {
             id,
@@ -311,6 +338,7 @@ export function createLegendModel(
           visibility: rootVisibility,
           disabled: false,
           children: Object.freeze(leafEntries),
+          ...unitState,
         }),
       )
     }

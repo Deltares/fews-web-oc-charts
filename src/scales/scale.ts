@@ -10,6 +10,13 @@ import type { ReadonlySignal, Signal } from '../core/reactive.js'
 import { finiteNonnegative, validateKeys } from '../core/validation.js'
 import { niceDegreeSteps } from '../Utils/niceDegreeSteps.js'
 import { shiftZonedDays, zonedTicks } from '../time/zoned-time.js'
+import {
+  fromDisplay,
+  resolveDisplay,
+  toDisplay,
+  validateScaleUnit,
+  type ScaleUnitOptions,
+} from './units.js'
 
 export type ScaleValue = number | string
 export type ScaleKind = 'linear' | 'log' | 'time' | 'band' | 'degrees' | 'angular' | 'radial'
@@ -60,6 +67,12 @@ export interface ScaleOptions<Domain extends readonly ScaleValue[] = readonly Sc
   intercept?: number
   range?: readonly [number, number]
   innerRadius?: number
+  /**
+   * Unit of the scale's state and its display conversion (#292). A rendering option: ticks,
+   * nice domains and autoscale padding are computed in display space, and read-outs show the
+   * converted value. Absent: values are shown as stored, exactly as before.
+   */
+  unit?: ScaleUnitOptions
 }
 
 export type CartesianScaleOptions<Domain extends readonly ScaleValue[] = NumericDomain> = Omit<
@@ -289,6 +302,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     }
     // Throws a RangeError for an unsupported locale or time zone.
     new Intl.DateTimeFormat(options.locale, { timeZone: options.timeZone }).resolvedOptions()
+    validateScaleUnit(options.unit, kind)
     resolveDomain(options)
   }
   const defaults = (): ScaleOptions => ({
@@ -306,7 +320,14 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       : {}),
     ...(kind === 'radial' ? { innerRadius: 0 } : {}),
   })
-  const keys = [...Object.keys(defaults()), 'domain', 'paddingInner', 'paddingOuter', 'follow']
+  const keys = [
+    ...Object.keys(defaults()),
+    'domain',
+    'paddingInner',
+    'paddingOuter',
+    'follow',
+    'unit',
+  ]
   validateKeys(initial, keys, 'scale')
   const state = createOptionState<ScaleOptions>(initial, { defaults, validate })
   const optionState = optionSignal(state)
@@ -325,8 +346,13 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
   ): readonly ScaleValue[] {
     validateDomain(source, 'scale.domain')
     if (kind === 'band') return Object.freeze([...source])
-    let low = Number(source[0])
-    let high = Number(source[1])
+    // With a display conversion, the domain is shaped (widened, padded, niced) in display space
+    // and mapped back, so it is round in the unit people read (#292).
+    const display = resolveDisplay(config.unit)
+    const stored = [Number(source[0]), Number(source[1])]
+    const shown = display ? stored.map((value) => toDisplay(value, display)) : stored
+    let low = Math.min(shown[0], shown[1])
+    let high = Math.max(shown[0], shown[1])
     if (fromData && low === high) {
       if (kind === 'log') {
         low /= 1.01
@@ -358,6 +384,14 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     let result = [low, high]
     if (config.nice) {
       result = niceDomain(kind, result)
+    }
+    if (display) {
+      // Ends that shaping did not move map back to the exact stored value, without rounding.
+      const back = (value: number) => {
+        const index = shown.indexOf(value)
+        return index >= 0 ? stored[index] : fromDisplay(value, display)
+      }
+      result = result.map(back).sort((a, b) => a - b)
     }
     if (
       result.some(
@@ -457,7 +491,19 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       const previousFollow = options.get().resolved.follow
       const source = currentDomainChangeSource() ?? 'api'
       const previousOverride = followOverride.get()
+      // A unit change only changes how values read (#292): an explicit or zoomed domain stays
+      // exactly where it is rather than being re-niced in the new display unit.
+      const patchKeys = Object.keys(patch)
+      const unitOnly = patchKeys.length > 0 && patchKeys.every((key) => key === 'unit')
+      const held = reactive.untracked(() =>
+        unitOnly &&
+        options.get().resolved.domain !== undefined &&
+        pausedAutoscaleDomain.get() === undefined
+          ? domain.get()
+          : undefined,
+      )
       const changed = state.update(patch)
+      if (held && changed) pausedAutoscaleDomain.set(held)
       const configuredFollow = options.get().resolved.follow
       if (Object.hasOwn(patch, 'domain') || configuredFollow === undefined || source === 'reset') {
         pausedDomain.set(undefined)
@@ -648,6 +694,18 @@ export function bindScale(scale: ScaleHandle, range: ReadonlySignal<ScaleRange>)
           { length: Math.floor((high - first) / step) + 1 },
           (_, i) => first + i * step,
         )
+      }
+      const display = resolveDisplay(scale.options.get().resolved.unit)
+      if (display) {
+        // Nice in the display unit (no 0.3048 steps on a ft axis), mapped back to scale values.
+        const shown = scale.domain
+          .get()
+          .map((value) => toDisplay(Number(value), display))
+          .sort((a, b) => a - b)
+        return (scale.kind === 'log' ? scaleLog() : scaleLinear())
+          .domain(shown)
+          .ticks(count)
+          .map((value) => fromDisplay(value, display))
       }
       return 'ticks' in current ? current.ticks(count) : current.domain()
     },

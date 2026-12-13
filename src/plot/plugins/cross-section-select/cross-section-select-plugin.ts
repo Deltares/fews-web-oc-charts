@@ -25,6 +25,7 @@ import { svgElement } from '../../rendering/svg.js'
 import { markerSymbolPath, markerSymbolRotation } from '../../marks/line/marker-symbol.js'
 import { resolveMarkColor } from '../../../theme/color-contrast.js'
 import { accent } from '../../marks/mark-definition.js'
+import { markScaleBindings, markValueInScale, readScaleText } from '../../units.js'
 import { applyFont } from '../../../theme/theme.js'
 
 interface CrossSectionValidationContext {
@@ -163,6 +164,7 @@ function steppedSample(
 
 /** Whether the sample is numeric and drawable on the mark's scales. */
 function drawable(
+  mark: CrossSectionMark,
   sample: Sample,
   xScale: ScaleBinding,
   yScale: ScaleBinding,
@@ -175,7 +177,8 @@ function drawable(
   if (xScale.scale.kind === 'log' && xValue <= 0) return false
   if (yScale.scale.kind === 'log' && yValue <= 0) return false
   const domain = yScale.scale.domain.get()
-  return yValue >= Number(domain[0]) && yValue <= Number(domain[1])
+  const state = markValueInScale(mark, yScale, yValue)
+  return state >= Number(domain[0]) && state <= Number(domain[1])
 }
 
 /** The label text: `formatValue`, else the mark's `digits` or a precision from the y domain. */
@@ -189,7 +192,10 @@ function labelText(
   const interval = Math.abs(Number(domain[1]) - Number(domain[0])) / 100
   const digits =
     mark.digits ?? (interval > 0 ? Math.max(0, Math.min(15, precisionFixed(interval))) : 2)
-  const defaultText = sample.yValue.toFixed(digits)
+  // With a display conversion (#292) the sample reads like every other read-out.
+  const defaultText = yScale.scale.options.get().resolved.unit?.display
+    ? readScaleText(markValueInScale(mark, yScale, sample.yValue), yScale.scale)
+    : sample.yValue.toFixed(digits)
   if (!formatValue) return defaultText
   const text = formatValue(sample.yValue, {
     mark,
@@ -214,8 +220,10 @@ function pointFor(
     if (!mark.visible) return undefined
     track(mark.data.version)
   }
-  const xScale = context.scales[mark.x]
-  const yScale = context.scales[mark.y]
+  // A refused mark (#292) is not drawn, so it has no sample; steps apply to its own scales.
+  const scales = markScaleBindings(mark, context.scales)
+  const xScale = scales?.[mark.x]
+  const yScale = scales?.[mark.y]
   if (!xScale || !yScale) return undefined
   const { length, xAt, yAt } = markValues(mark)
   const low = firstAtOrAfter(value, length, xAt)
@@ -226,7 +234,7 @@ function pointFor(
     const point = interpolated(value, low, xAt, yAt, (x) => xScale.project(x), logY)
     sample = point && { index: point.index, xValue: point.xValue, yValue: point.yValue }
   }
-  if (!sample || !drawable(sample, xScale, yScale)) return undefined
+  if (!sample || !drawable(mark, sample, xScale, yScale)) return undefined
   const markId = isLineMark(mark) ? mark.id : mark.options.get().resolved.id
   return Object.freeze({
     id: markId,

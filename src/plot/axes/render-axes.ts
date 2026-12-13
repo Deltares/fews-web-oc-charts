@@ -5,6 +5,8 @@ import { applyFont, type FontTokens, type ThemeTokens } from '../../theme/theme.
 import { formatZonedTickLabels } from '../../time/zoned-time.js'
 import { renderClassicAxis } from './classic-axis.js'
 import { renderClassicPolarAxes } from './classic-polar-axis.js'
+import { resolveDisplay, toDisplay } from '../../scales/units.js'
+import { scaleUnitCaption } from '../units.js'
 
 import { svgElement } from '../rendering/svg.js'
 export { svgElement, svgNamespace } from '../rendering/svg.js'
@@ -14,8 +16,21 @@ export function tickFormatter(
   axis: AxisHandle,
 ): (value: ScaleValue) => string {
   const options = axis.options.get().resolved
-  if (options.format) return options.format
   const config = binding.scale.options.get().resolved
+  const display = resolveDisplay(config.unit)
+  if (display) {
+    // Ticks read in the display unit (#292); `format` then receives the display value.
+    const formatter = new Intl.NumberFormat(config.locale, { maximumSignificantDigits: 6 })
+    const shown = (value: ScaleValue) =>
+      typeof value === 'number' ? toDisplay(value, display) : value
+    return options.format
+      ? (value) => options.format!(shown(value))
+      : (value) => {
+          const converted = shown(value)
+          return typeof converted === 'string' ? converted : formatter.format(converted)
+        }
+  }
+  if (options.format) return options.format
   if (binding.scale.kind === 'time') {
     const formatter = new Intl.DateTimeFormat(options.locale ?? config.locale, {
       timeZone: options.timeZone ?? config.timeZone,
@@ -30,6 +45,14 @@ export function tickFormatter(
   }
   const formatter = new Intl.NumberFormat(config.locale, { maximumSignificantDigits: 6 })
   return (value) => (typeof value === 'string' ? value : formatter.format(value))
+}
+
+/**
+ * The unit an axis caption shows: the axis's own `unit`, else (#292) the display unit and datum
+ * of a scale that declares a `unit`.
+ */
+export function axisUnitText(axis: AxisHandle, binding: ScaleBinding | undefined): string {
+  return axis.options.get().resolved.unit || scaleUnitCaption(binding?.scale)
 }
 
 export interface AxisTickLabel {
@@ -198,8 +221,9 @@ function renderCartesianCaption(
   band: PlotLayout['plot'],
   { horizontal, sign }: CartesianAxisGeometry,
   font: FontTokens,
+  unit: string,
 ) {
-  const caption = [options.label, options.unit && `(${options.unit})`].filter(Boolean).join(' ')
+  const caption = [options.label, unit && `(${unit})`].filter(Boolean).join(' ')
   if (!caption) return
   const xOffset = sign < 0 ? font.size : band.width - font.size
   const yOffset = sign > 0 ? band.height - font.size : font.size
@@ -247,7 +271,15 @@ function renderCartesianAxis(
       renderCartesianGridLine(gridLayer, pixel, plot, horizontal, options)
     }
   }
-  renderCartesianCaption(group, options, plot, band, geometry, theme.fonts.axisLabel)
+  renderCartesianCaption(
+    group,
+    options,
+    plot,
+    band,
+    geometry,
+    theme.fonts.axisLabel,
+    axisUnitText(axis, binding),
+  )
 }
 
 interface PolarAxisGeometry {
@@ -343,10 +375,12 @@ function renderPolarCaptions(
   axes: readonly AxisHandle[],
   { centerX, centerY, outerRadius }: PolarAxisGeometry,
   font: FontTokens,
+  bindings: Readonly<Record<string, ScaleBinding>>,
 ) {
   for (const axis of axes) {
     const options = axis.options.get().resolved
-    const caption = [options.label, options.unit && `(${options.unit})`].filter(Boolean).join(' ')
+    const unit = axisUnitText(axis, bindings[axis.scale])
+    const caption = [options.label, unit && `(${unit})`].filter(Boolean).join(' ')
     if (!caption) continue
     const radialCaption = options.position === 'radial'
     const label = svgElement('text', {
@@ -428,6 +462,6 @@ export function renderPolarAxes(
       theme.fonts.tick,
     )
   }
-  renderPolarCaptions(axisGroup, axes, geometry, theme.fonts.axisLabel)
+  renderPolarCaptions(axisGroup, axes, geometry, theme.fonts.axisLabel, bindings)
   axisGroup.setAttribute('font-size', String(theme.fonts.tick.size))
 }

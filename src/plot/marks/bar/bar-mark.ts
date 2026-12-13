@@ -1,4 +1,5 @@
 import type { MarkSemanticsInput } from '../../semantics.js'
+import type { MarkUnitInput } from '../../units.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import { registerMark } from '../marks.js'
 import type { TableStore } from '../../../data-store/table.js'
@@ -135,7 +136,7 @@ export const barDefinition: MarkDefinition<BarMark> = {
 
 export function bar(
   data: TableStore,
-  initial: OptionPatch<BarOptions> & MarkSemanticsInput,
+  initial: OptionPatch<BarOptions> & MarkSemanticsInput & MarkUnitInput,
 ): BarMark {
   return registerMark(createBarMark(data, initial), barDefinition)
 }

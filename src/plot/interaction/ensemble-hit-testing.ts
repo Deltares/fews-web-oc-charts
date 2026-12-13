@@ -12,6 +12,8 @@ import {
   visibleParts,
 } from '../marks/ensemble/ensemble-parts.js'
 import { stepIndexAt, stepInterval, type EnsembleCurve } from '../marks/ensemble/ensemble-curve.js'
+import { circularMean } from '../../scales/units.js'
+import { markUnitOf } from '../units.js'
 import { axisDistance } from './point-hit-testing.js'
 
 export interface EnsembleHitStatistic {
@@ -193,6 +195,16 @@ function nearestLine(
   return nearest
 }
 
+function replaceMean(parts: EnsembleHitPart[], reported: EnsembleHitStatistic[], mean: number) {
+  const part = parts.findIndex((candidate) => candidate.part === 'mean')
+  if (part >= 0) {
+    if (Number.isFinite(mean)) parts[part] = { ...parts[part], value: mean }
+    else parts.splice(part, 1)
+  }
+  const statistic = reported.findIndex((candidate) => candidate.label === 'mean')
+  if (statistic >= 0) reported[statistic] = { ...reported[statistic], value: mean }
+}
+
 export function ensembleHits(
   mark: EnsembleMark,
   scales: Readonly<Record<string, ScaleBinding>>,
@@ -219,6 +231,16 @@ export function ensembleHits(
   const statistics = ensembleStatistics(options, store)
   const reported = reportedStatistics(statistics, index)
   const parts = drawnParts(statistics, options, store, index)
+  const circular = markUnitOf(mark)?.circular
+  if (circular) {
+    // Directions (#292): the read-out mean is the circular mean of the members (350° and 10°
+    // average to 0°, not 180°). The drawn mean line is unchanged until wrap drawing lands.
+    const values = Array.from({ length: store.members.length }, (_, member) =>
+      store.valueAt(member, index),
+    )
+    const mean = circularMean(values, circular.period)
+    replaceMean(parts, reported, mean)
+  }
 
   const nearest = nearestLine(statistics, options, store, index, (value) =>
     Math.abs(yScale.project(value) - point.y),

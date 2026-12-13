@@ -32,6 +32,7 @@ import type { MarkHit, MarkLegend } from '../../marks/mark-definition.js'
 import type { SymbolSpec } from '../legend/legend.js'
 import { lineLegendSymbol } from '../../marks/mark-styles.js'
 import type { ScaleValue } from '../../../scales/scale.js'
+import { markValueInScale } from '../../units.js'
 
 type TooltipHit = MarkHit
 type TooltipContext = Pick<PlotContext, 'scales' | 'inspectCrosshair' | 'theme'>
@@ -104,7 +105,12 @@ function tooltipFormatter(
     defaultText,
   })
   const valueText = (value: ScaleValue, info: TooltipFormatContext) => {
-    const defaultText = displayValue(value, context, info.scale ?? mark.y, info.digits)
+    // The stored value goes through the mark's steps and its scale's display conversion
+    // (#292); a heatmap cell value is not on a scale and is shown as stored.
+    const scaleName = info.scale ?? mark.y
+    const onScale = info.axis !== 'value'
+    const shown = onScale ? markValueInScale(mark, context.scales[scaleName], value) : value
+    const defaultText = displayValue(shown, context, scaleName, info.digits, onScale)
     return options.formatValue
       ? formatterText(options.formatValue(value, { ...info, defaultText }), 'formatValue')
       : defaultText
@@ -313,11 +319,12 @@ function coordinateDetails(
     const text = format.value(hit[axis], axis, axis === 'y' ? digits : undefined)
     const detail = coordinate(axis, text)
     accessibleDetails.push(detail)
+    const stateValue = markValueInScale(mark, context.scales[mark[axis]], hit[axis])
     const redundant = inspection?.coordinates.some(
       (shown) =>
         shown.axis === axis &&
         shown.scale === mark[axis] &&
-        shown.value === hit[axis] &&
+        shown.value === stateValue &&
         displayValue(shown.value, context, shown.scale, shown.digits) === text,
     )
     if (!redundant) details.push(detail)

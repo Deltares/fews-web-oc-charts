@@ -1,4 +1,5 @@
 import type { MarkSemanticsInput } from '../../semantics.js'
+import type { MarkUnitInput } from '../../units.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import type { SeriesStore } from '../../../data-store/series.js'
 import type { OptionPatch } from '../../../core/options.js'
@@ -506,7 +507,7 @@ export function line(options: LineOptions): LineMark {
 
 export function series(
   data: SeriesStore<unknown>,
-  initial: OptionPatch<SeriesOptions> & MarkSemanticsInput,
+  initial: OptionPatch<SeriesOptions> & MarkSemanticsInput & MarkUnitInput,
 ): SeriesMark {
   return registerMark(createSeriesMark(data, initial), seriesDefinition)
 }

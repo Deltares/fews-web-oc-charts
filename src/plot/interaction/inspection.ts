@@ -15,6 +15,7 @@ import { isHistogramMark } from '../marks/histogram/histogram.js'
 import { markDefinition } from '../marks/marks.js'
 import type { MarkHit } from '../marks/mark-definition.js'
 import { projectSharedPointer } from '../../sync/shared-pointer.js'
+import { markScaleBindings, markValueInScale, readScaleText } from '../units.js'
 
 let areaPathContext: CanvasRenderingContext2D | undefined
 
@@ -31,13 +32,14 @@ function layerCoordinates(
   scaleName: string,
   snap: CrosshairSnapOptions | undefined,
   layers: readonly CrosshairLayerGuide[],
+  binding: ScaleBinding | undefined,
 ) {
   if (axis !== 'y' || !layers.length) return undefined
   if (scaleName !== snap?.mark.y) return []
   return layers.map(({ hit, py }) => ({
     axis,
     scale: scaleName,
-    value: hit.upper,
+    value: markValueInScale(snap.mark, binding, hit.upper),
     digits: 2,
     position: py,
     layerId: hit.layerId,
@@ -53,7 +55,8 @@ function coordinateValue(
   snap: CrosshairSnapOptions | undefined,
   resolved: { readonly x: number; readonly y: number },
 ) {
-  if (hit && snap?.mark[axis] === scaleName) return hit[axis]
+  // Coordinates are in the scale's state: a snapped hit's stored value goes through its steps.
+  if (hit && snap?.mark[axis] === scaleName) return markValueInScale(snap.mark, binding, hit[axis])
   if (binding.scale.kind !== 'band') return binding.invert(resolved[axis])
   return domain.reduce((closest, value) =>
     Math.abs(binding.project(value) - resolved[axis]) <
@@ -98,7 +101,13 @@ function coordinatesForAxis(
   if (!visible) return []
   const scaleName = options.labels?.[axis]
   if (!scaleName) return []
-  const layerValues = layerCoordinates(axis, scaleName, options.snap, layers)
+  const layerValues = layerCoordinates(
+    axis,
+    scaleName,
+    options.snap,
+    layers,
+    context.scales[scaleName],
+  )
   if (layerValues) return layerValues
   if (!axes.includes(axis)) return []
   const binding = context.scales[scaleName]
@@ -123,9 +132,11 @@ function snapHits(
   point: { readonly x: number; readonly y: number },
   regions: { readonly plot: Readonly<Region> },
 ): readonly MarkHit[] {
+  const scales = markScaleBindings(snap.mark, context.scales)
+  if (!scales) return []
   return (
     markDefinition(snap.mark).hits?.(snap.mark, {
-      scales: context.scales,
+      scales,
       point,
       axis: snap.axis,
       plot: regions.plot,
@@ -160,7 +171,8 @@ function layerGuides(
     ((isBarMark(snap.mark) || isHistogramMark(snap.mark)) &&
       snap.mark.options.get().resolved.orientation === 'vertical')
   if (!vertical) return []
-  const valueScale = context.scales[snap.mark.y]
+  const valueScale = markScaleBindings(snap.mark, context.scales)?.[snap.mark.y]
+  if (!valueScale) return []
   return hits.flatMap((hit) => {
     if (!('layerId' in hit) || !Number.isFinite(hit.upper)) return []
     const py = valueScale.project(hit.upper)
@@ -168,25 +180,25 @@ function layerGuides(
   })
 }
 
+/**
+ * A value in a scale's state as read-outs show it: a date on a time scale; with a display
+ * conversion (#292) converted, with its `digits` and unit; otherwise `digits` decimals.
+ * `convert: false` is for values that are not on the scale (a heatmap cell's colour value).
+ */
 export function displayInspectionValue(
   value: ScaleValue,
   context: Pick<PlotContext, 'scales'>,
   scaleName: string,
   digits?: number,
+  convert = true,
 ) {
   const scale = context.scales[scaleName]?.scale
-  if (scale?.kind === 'time' && typeof value === 'number') {
-    const options = scale.options.get().resolved
-    return new Intl.DateTimeFormat(options.locale, {
-      timeZone: options.timeZone,
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    }).format(new Date(value))
+  if (!convert && scale?.kind !== 'time') {
+    return typeof value === 'number' && digits !== undefined
+      ? String(Number(value.toFixed(digits)))
+      : String(value)
   }
-  if (typeof value === 'number' && digits !== undefined) {
-    return String(Number(value.toFixed(digits)))
-  }
-  return String(value)
+  return readScaleText(value, scale, digits)
 }
 
 export function inspectCrosshair(

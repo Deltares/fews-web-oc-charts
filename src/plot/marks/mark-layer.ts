@@ -13,6 +13,7 @@ import type {
 import { markDefinition, type PlotMark } from './marks.js'
 import { direction, markValidationContext } from '../plot-validation.js'
 import type { PlotOptions } from '../create-plot.js'
+import { markRefusal, markScaleBindings, markUnitOf } from '../units.js'
 
 export interface MarkLayerContext {
   readonly scope: ReactiveScope
@@ -58,19 +59,21 @@ export function createMarkLayer(context: MarkLayerContext): MarkLayer {
 
   function watch(mark: PlotMark) {
     const definition = markDefinition(mark)
-    if (!definition.track && !definition.validateUpdates) return undefined
     const markScope = scope.createScope()
     const stopValidation = definition.validateUpdates?.(mark, () =>
       markValidationContext(options(), coordinateSystem),
     )
-    if (definition.track) {
-      markScope.run(() => {
-        reactive.effect(() => {
-          definition.track?.(mark)
-          invalidateMark(mark)
-        })
+    // Marks without tracked state schedule no frame when first watched, as before.
+    let first = !definition.track
+    markScope.run(() => {
+      reactive.effect(() => {
+        definition.track?.(mark)
+        // A mark's `unit` (#292) moves it or refuses it from its scale.
+        markUnitOf(mark)
+        if (first) first = false
+        else invalidateMark(mark)
       })
-    }
+    })
     return () => {
       stopValidation?.()
       markScope.dispose()
@@ -110,7 +113,15 @@ export function createMarkLayer(context: MarkLayerContext): MarkLayer {
       direction: (name) => direction(current, name, undefined, undefined, coordinateSystem),
     }
     for (const { mark, renderer } of mounted) {
-      if (!selected || selected.has(mark)) renderer.geometry(mark, renderContext)
+      if (selected && !selected.has(mark)) continue
+      const markScales = markScaleBindings(mark, renderContext.scales)
+      if (!markScales) continue
+      renderer.geometry(
+        mark,
+        markScales === renderContext.scales
+          ? renderContext
+          : { ...renderContext, scales: markScales },
+      )
     }
   }
 
@@ -144,7 +155,9 @@ export function createMarkLayer(context: MarkLayerContext): MarkLayer {
       const updates = new Set(dirtyMarks)
       dirtyMarks.clear()
       allDirty = false
-      const renderAll = mount(current.marks) || fullRender
+      // A mark refused from its scale (#292) is left out of the drawing; the rest still renders.
+      const drawn = current.marks.filter((mark) => !markRefusal(mark, current.scales))
+      const renderAll = mount(drawn) || fullRender
       if (dirty & geometryLayers) {
         if (renderAll) renderGeometry(current)
         else if (updates.size > 0) renderGeometry(current, updates)
