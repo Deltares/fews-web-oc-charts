@@ -32,6 +32,7 @@ import {
   type SeriesConversionOptions,
 } from '../../src/scales/units.js'
 import { refusedMarks } from '../../src/plot/units.js'
+import { withSource } from '../../src/core/runtime.js'
 
 const plots: Plot[] = []
 const hosts: HTMLElement[] = []
@@ -872,10 +873,32 @@ describe('unit model (#292)', () => {
     expect(level.domain.get()).toEqual([1.2, 2.4])
     level.update({ timeZone: 'Europe/Amsterdam' })
     expect(level.domain.get()).toEqual([1.2, 2.4])
+    // A unit change sent together with a key that doesn't shape the domain still holds it.
+    level.update({ unit: { display: { ...foot, digits: 1 } }, locale: 'en-GB' })
+    expect(level.domain.get()).toEqual([1.2, 2.4])
     // A shaping change releases it: the domain is re-niced in ft (4–8 ft).
     level.update({ symmetric: false, nice: true })
     expect(level.domain.get().map((value) => value / 0.3048)).toEqual(
       [4, 8].map((value) => expect.closeTo(value, 9)),
     )
+  })
+
+  test('a unit change with a shaping key releases the hold; reset releases it too', () => {
+    // Without an earlier hold: unit plus a non-shaping key holds the explicit domain.
+    const fresh = linearScale({ domain: [1.234, 2.345], nice: true, unit: { source: 'm' } })
+    fresh.update({ unit: { display: foot }, locale: 'nl-NL' })
+    expect(fresh.domain.get()).toEqual([1.2, 2.4])
+    const level = linearScale({ domain: [1.234, 2.345], nice: true, unit: { source: 'm' } })
+    level.update({ unit: { display: foot }, padding: 0 })
+    // Shaping in the same patch: re-niced in ft (4–8 ft).
+    expect(level.domain.get().map((value) => value / 0.3048)).toEqual(
+      [4, 8].map((value) => expect.closeTo(value, 9)),
+    )
+    level.update({ unit: { display: metre } })
+    expect(level.domain.get().map((value) => value / 0.3048)).toEqual(
+      [4, 8].map((value) => expect.closeTo(value, 9)),
+    )
+    withSource('reset', () => level.update({}))
+    expect(level.domain.get()).toEqual([1.2, 2.4])
   })
 })

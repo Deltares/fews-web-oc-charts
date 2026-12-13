@@ -180,6 +180,43 @@ describe('supported skew-T coordinate system', () => {
     expect(current.pointer.get().inside).toBe(false)
   })
 
+  test('autoscale applies unit steps and skips refused marks (#292)', async () => {
+    const temperature = linearScale({ unit: { source: '°C' } })
+    const pressure = logScale({ domain: [100, 1000], reverse: true, unit: { source: 'hPa' } })
+    const kelvin = {
+      source: 'K',
+      seriesConversions: [
+        { kind: 'unit' as const, scale: 1, offset: -273.15, from: 'K', to: '°C' },
+      ],
+    }
+    plot({
+      scales: { t: temperature, p: pressure },
+      marks: [
+        // Stored in K, drawn in °C: the same extents as 10 °C and 0 °C.
+        line({
+          id: 'sounding',
+          x: 't',
+          y: 'p',
+          xValues: [283.15, 273.15],
+          yValues: [1000, 100],
+          unit: { x: kelvin, y: { source: 'hPa' } },
+        }),
+        // Refused (K on a °C scale without steps): it must not stretch the domain.
+        line({
+          id: 'refused',
+          x: 't',
+          y: 'p',
+          xValues: [500, 600],
+          yValues: [1000, 500],
+          unit: { x: { source: 'K' }, y: { source: 'hPa' } },
+        }),
+      ],
+    })
+    await frame()
+    expect(Number(temperature.domain.get()[0])).toBeCloseTo(10)
+    expect(Number(temperature.domain.get()[1])).toBeCloseTo(30 * Math.log(10))
+  })
+
   test('autoscales bottom-edge temperature extents with the shear, including visible windows', async () => {
     const temperature = linearScale()
     const pressure = logScale({ domain: [100, 1000], reverse: true })

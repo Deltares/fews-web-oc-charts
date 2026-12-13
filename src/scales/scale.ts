@@ -515,9 +515,11 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
   // `reverse`, `timeZone` and the like keep it. Returns whether the options changed.
   function updateHoldingUnitDomain(patch: OptionPatch<ScaleOptions>): boolean {
     const patchKeys = Object.keys(patch)
-    const unitOnly = patchKeys.length > 0 && patchKeys.every((key) => key === 'unit')
+    // A unit change that comes with other keys still holds, unless one of them shapes the domain.
+    const shapes = patchKeys.some((key) => domainShapingKeys.has(key))
+    const unitChange = Object.hasOwn(patch, 'unit') && !shapes
     const held = reactive.untracked(() =>
-      unitOnly &&
+      unitChange &&
       options.get().resolved.domain !== undefined &&
       pausedAutoscaleDomain.get() === undefined
         ? domain.get()
@@ -527,7 +529,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     if (held && changed && reactive.untracked(() => unitHeldDomain.get()) === undefined) {
       unitHeldDomain.set(held)
     }
-    if (patchKeys.some((key) => domainShapingKeys.has(key))) unitHeldDomain.set(undefined)
+    if (shapes) unitHeldDomain.set(undefined)
     return changed
   }
   const handle: ScaleHandle = {
