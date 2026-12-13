@@ -1,3 +1,4 @@
+import type { MarkSemanticsInput } from '../../semantics.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import { registerMark } from '../marks.js'
 import type { TableStore } from '../../../data-store/table.js'
@@ -121,7 +122,7 @@ export const stackedAreaDefinition: MarkDefinition<StackedAreaMark> = {
 
 export function stackedArea(
   data: TableStore,
-  initial: OptionPatch<StackedAreaOptions>,
+  initial: OptionPatch<StackedAreaOptions> & MarkSemanticsInput,
 ): StackedAreaMark {
   return registerMark(createStackedAreaMark(data, initial), stackedAreaDefinition)
 }

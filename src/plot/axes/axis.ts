@@ -7,6 +7,7 @@ import { optionSignal } from '../../core/runtime.js'
 import type { ReadonlySignal } from '../../core/reactive.js'
 import { finiteNonnegative, validateKeys } from '../../core/validation.js'
 import type { ScaleValue } from '../../scales/scale.js'
+import { setSemantics, splitSemantics, type AxisSemanticOptions } from '../semantics.js'
 
 export type AxisSide = 'top' | 'right' | 'bottom' | 'left' | 'angular' | 'radial'
 export interface AxisOptions {
@@ -29,10 +30,18 @@ export interface AxisOptions {
   format?: (value: ScaleValue) => string
 }
 
+/**
+ * Contract keys accepted by `axis()` and `update()` beside `AxisOptions` (#291). `semantics` is
+ * validated, copied and carried, never rendered, and replaced as a whole by `update()`.
+ */
+export interface AxisSemanticsInput {
+  semantics?: AxisSemanticOptions
+}
+
 export interface AxisHandle {
   readonly scale: string
   readonly options: ReadonlySignal<OptionStateSnapshot<AxisOptions>>
-  update(patch: OptionPatch<AxisOptions>): void
+  update(patch: OptionPatch<AxisOptions> & AxisSemanticsInput): void
 }
 
 const handles = new WeakSet<object>()
@@ -75,7 +84,10 @@ function validateTimeFormat(options: Readonly<AxisOptions>) {
   }
 }
 
-export function axis(scale: string, initial: OptionPatch<AxisOptions> = {}): AxisHandle {
+export function axis(
+  scale: string,
+  input: OptionPatch<AxisOptions> & AxisSemanticsInput = {},
+): AxisHandle {
   if (typeof scale !== 'string' || scale.length === 0) throw new Error('axis.scale must be a name.')
   const keys = [
     'style',
@@ -93,6 +105,7 @@ export function axis(scale: string, initial: OptionPatch<AxisOptions> = {}): Axi
     'format',
   ]
   const consumers = new Set<(options: Readonly<AxisOptions>) => void>()
+  const { options: initial, semantics } = splitSemantics(input, 'axis', 'axis')
   validateKeys(initial, keys, 'axis')
   const state = createOptionState<AxisOptions>(initial, {
     defaults: () => ({
@@ -142,15 +155,19 @@ export function axis(scale: string, initial: OptionPatch<AxisOptions> = {}): Axi
   const handle: AxisHandle = {
     scale,
     options,
-    update(patch) {
+    update(request) {
+      const split = splitSemantics(request, 'axis', 'axis')
+      const patch = split.options
       validateKeys(patch, keys, 'axis')
       if (Object.hasOwn(patch, 'id') && patch.id !== state.getSnapshot().resolved.id) {
         throw new Error('axis.id is immutable; replace the axis handle instead.')
       }
       if (state.update(patch)) optionState.publish()
+      if (split.present) setSemantics(handle, split.semantics)
     },
   }
   handles.add(handle)
   validators.set(handle, consumers)
+  setSemantics(handle, semantics)
   return Object.freeze(handle)
 }

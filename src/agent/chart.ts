@@ -15,18 +15,23 @@ import type { LegendActionSource, LegendVisibility } from '../plot/plugins/legen
 import type { ScaleKind } from '../scales/scale.js'
 import type { SharedClock } from '../sync/shared-clock.js'
 import type {
+  AxisSemanticOptions,
+  ChartDataModel,
+  MarkSemanticOptions,
+  RuleSemanticOptions,
+  ThresholdOptions,
+} from '../plot/semantics.js'
+import type {
   Circular,
   ComponentDescriptor,
   ComponentEvent,
   ComponentSnapshot,
   ControlledHandler,
-  DataRole,
   DatumShift,
   Derivation,
   DisplayConversion,
   EncodedTime,
   EntityDescriptor,
-  Horizon,
   InputUnit,
   JsonNumber,
   JsonValue,
@@ -42,15 +47,20 @@ import type {
   UnitInfo,
 } from './component.js'
 
-// ---------------------------------------------------------------------------------------------
-// Proposed option additions (#291–#297)
-// ---------------------------------------------------------------------------------------------
+export type {
+  AxisSemanticOptions,
+  ChartDataModel,
+  MarkSemanticOptions,
+  ReferenceOptions,
+  RuleSemanticOptions,
+  ThresholdOptions,
+  ThresholdValidity,
+} from '../plot/semantics.js'
 
-/**
- * The first chart data models (#290, Web OC input). Later: `distribution`, `matrix` (heatmap),
- * `pairedValues` (#293).
- */
-export type ChartDataModel = 'timeSeries' | 'ensemble' | 'verticalProfile' | 'scatter'
+// ---------------------------------------------------------------------------------------------
+// Option additions (#291–#297): `semantics` and `PlotOptions.id` are implemented (#291), the
+// rest is proposed
+// ---------------------------------------------------------------------------------------------
 
 /** The v5 mark factories, i.e. how an entity is drawn. */
 export type ChartMarkKind =
@@ -74,6 +84,10 @@ export type ChartMarkKind =
  * `describePlot` and displays **throw** on a plot without one (a programming error). In a display
  * it is unique across panels, e.g. `${panel.id}` for the main plot and `${panel.id}/strip` for a
  * strip below it.
+ *
+ * #291 implements `id` as `PlotOptions.id` (validated, carried, never rendered). The id is not
+ * locked: `update()` and `setConfig()` may change or drop it, like any other plot option; the app
+ * owns it. `temporal` is still a proposal (#293).
  */
 export interface PlotContractOptions {
   id?: string
@@ -140,8 +154,14 @@ export interface AxisPresentation {
   datum?: DatumShift
 }
 
-/** New `AxisOptions` key. An axis without it is a primary axis and reads the scale's `display`. */
+/**
+ * `AxisOptions` contract keys. `id` (exists) addresses the axis. `semantics` (#291, implemented)
+ * carries opaque `meta`. `presentation` (#292, proposed): an axis without it is a primary axis and
+ * reads the scale's `display`.
+ */
 export interface AxisContractOptions {
+  id?: string
+  semantics?: AxisSemanticOptions
   presentation?: AxisPresentation
 }
 
@@ -178,91 +198,36 @@ export interface MarkUnitOptions {
   circular?: Circular
 }
 
-/**
- * The `semantics` key that #291–#293 add to mark options (`line`, `series`, `ensemble`, `bar`,
- * `rule`, …). Carried for `describe()`/`snapshot()` only: **no renderer reads it**, which a test
- * can check. Units are not here, because they change what is drawn (`MarkUnitOptions`).
- */
-export interface MarkSemanticOptions {
-  /** Overrides the inferred data model, e.g. `timeSeries` for an ensemble of one member. */
-  dataModel?: ChartDataModel
-  dataRole?: DataRole
-  horizon?: Horizon
-  /** Forecast T0 of this mark's data, epoch ms (per mark, not per chart). */
-  referenceTime?: number
-  /** When this mark's data became known, epoch ms (FEWS `creationDate`). */
-  knowledgeTime?: number
-  /** Hindsight: shows data known after the plot's `asOf` on purpose (Tempo's `later`). */
-  afterAsOf?: boolean
-  /** Each value holds over a period; for any time-series mark, not only bars (Q9). */
-  period?: Period
-  /**
-   * With `dataRole: 'derived'`: the method that computed it, e.g. a Z–R rain rate from dBZ.
-   * Nonlinear transforms are derived series, never conversions (#292).
-   */
-  derivation?: Derivation
-  meta?: Meta
-}
+// `MarkSemanticOptions`, `RuleSemanticOptions`, `AxisSemanticOptions`, `ThresholdOptions`,
+// `ReferenceOptions`, `ThresholdValidity` and `ChartDataModel` are implemented by #291 in
+// `src/plot/semantics.ts` and re-exported here. Everything under `semantics` is validated,
+// copied, frozen and carried; no renderer reads it.
 
-/** The proposed contract keys on every mark's options. */
+/**
+ * The contract keys on every mark's options. `id` (exists, optional) is the mark's address; a
+ * mark without one gets a generated `<kind>-<n>` id, reported as `idOrigin: 'generated'`.
+ * `semantics` (#291) is implemented; `unit` (#292) is proposed.
+ */
 export interface MarkContractOptions {
+  id?: string
   unit?: MarkUnitOptions
   semantics?: MarkSemanticOptions
 }
 
-/** Recurring or absolute validity of a threshold. Descriptive only: not rendered (#293). */
-export type ThresholdValidity =
-  | { readonly start: number; readonly end: number }
-  | { readonly months: readonly number[] }
-
 /**
- * Optional `threshold` description on `rule()` marks (#293). The rule's `value` is in the source
- * unit against the source datum, like a series, and converts like one.
- */
-export interface ThresholdOptions {
-  label: string
-  /** An official warning level, or a classification of the same severity (tempo #478). */
-  kind?: 'warning' | 'class'
-  /** Ordinal; higher is more severe. The official meaning stays in the app. */
-  severity?: number
-  /** How a value meets the threshold; queries honour it (#299, #300). */
-  comparison: '>=' | '<=' | '>' | '<'
-  /**
-   * Mark ids the threshold applies to. Absent: inferred as the marks on the rule's scale with the
-   * same source unit, except `dataRole: 'derived'`, and reported with `appliesToInferred: true`.
-   */
-  appliesTo?: readonly string[]
-  /** `months` are 1–12; the app maps e.g. Tempo's bitmask. */
-  validity?: ThresholdValidity
-  meta?: Meta
-}
-
-/**
- * Optional `reference` description on `rule()` marks (#293, from #312): a line that is not a
- * threshold, such as a datum level ("LAT = −2.70 m NAP"), MHW or MSL. The value is in the source
- * unit against the source datum; the line's own datum and place go in `meta`. It converts like a
- * series and is refused on a mismatched axis like one. A rule has `threshold` or `reference`, not
- * both.
- */
-export interface ReferenceOptions {
-  label: string
-  kind: 'datum' | 'level' | (string & {})
-  meta?: Meta
-}
-
-/**
- * New `rule()` keys (#293): the descriptions above, plus a drawn label that stays visible when
- * zooming (anchored to the plot edge, not to a time). The rule's `label` is its legend label
- * (`LAT`); the drawn text is the separate `text` template.
+ * `rule()` contract keys. A rule is declared a threshold or a reference line under its
+ * `semantics` (#291, decided: `semantics.threshold` with `severity` and `kind`, or
+ * `semantics.reference`), because neither changes what is drawn. The drawn text does, so it stays
+ * top-level (#293): the rule's `label` is its legend label (`LAT`); the drawn text is the separate
+ * `text` template.
  */
 export interface RuleContractOptions {
-  threshold?: ThresholdOptions
-  reference?: ReferenceOptions
+  semantics?: RuleSemanticOptions
   /**
    * Drawn text, filled at display time so it follows unit changes, e.g.
    * `'LAT = {value} {unit}'`. Placeholders: `{label}`, `{value}` (in the primary axis's display
    * unit, with its `digits`), `{unit}` (that display unit), `{datum}` (the scale's datum).
-   * Replaces `showLabel`: no `text`, no drawn label.
+   * Without `text`, no label is drawn.
    */
   text?: string
   /** Edge the drawn text is anchored to. Default `'end'`. */
@@ -322,7 +287,8 @@ export interface ThresholdDescriptor {
   readonly label: string
   readonly kind?: ThresholdOptions['kind']
   readonly severity?: number
-  readonly comparison: ThresholdOptions['comparison']
+  /** Absent when the app declared none. */
+  readonly comparison?: ThresholdOptions['comparison']
   /** Resolved mark ids: the app's list, or the inferred one. */
   readonly appliesTo: readonly string[]
   /** True when the app gave no `appliesTo`, so the list is the library's guess. */
@@ -387,6 +353,8 @@ export interface AxisDescriptor {
   readonly label: string
   /** A linked axis carries its own presentation over the scale; it has no domain of its own. */
   readonly linked: boolean
+  /** `semantics.meta`, unchanged. */
+  readonly meta?: Meta
 }
 
 export interface ScaleDescriptor {

@@ -1,4 +1,5 @@
 import { validateKeys } from '../../../core/validation.js'
+import { registerSemantics, type MarkSemanticsInput } from '../../semantics.js'
 import {
   registerStaticLegend,
   staticLegendKeys,
@@ -11,7 +12,7 @@ export type ProgressValues = ArrayLike<ProgressValue>
 export type ProgressAngleRange = readonly [number, number] | null | undefined
 export type ProgressAngleRanges = ArrayLike<ProgressAngleRange>
 
-export interface ProgressOptions extends StaticLegendOptions {
+export interface ProgressOptions extends StaticLegendOptions, MarkSemanticsInput {
   id?: string
   x: string
   y: string
@@ -63,7 +64,18 @@ export function progress(options: ProgressOptions): ProgressMark {
     throw new Error('progress options must be an object.')
   validateKeys(
     options,
-    ['id', 'x', 'y', 'xValues', 'yValues', 'thickness', 'fill', 'opacity', ...staticLegendKeys],
+    [
+      'id',
+      'x',
+      'y',
+      'xValues',
+      'yValues',
+      'thickness',
+      'fill',
+      'opacity',
+      ...staticLegendKeys,
+      'semantics',
+    ],
     'progress',
   )
   if (options.id !== undefined && (typeof options.id !== 'string' || !options.id)) {
@@ -104,5 +116,6 @@ export function progress(options: ProgressOptions): ProgressMark {
   })
   progressMarks.add(mark)
   registerStaticLegend(mark, options, 'progress')
+  registerSemantics(mark, options.semantics, 'progress', 'mark')
   return mark
 }

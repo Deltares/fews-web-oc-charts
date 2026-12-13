@@ -90,6 +90,13 @@ import {
 } from './plot-validation.js'
 
 export interface PlotOptions {
+  /**
+   * The plot's address for the agent contract (#291), given by the app: the library never
+   * generates one. Unique within a display, e.g. `${panel.id}` and `${panel.id}/strip`. Carried
+   * only; never rendered. Required by `describePlot` (#293), optional otherwise. Not locked:
+   * `update()` and `setConfig()` may change or drop it, like any other plot option.
+   */
+  id?: string
   skewT?: SkewTOptions
   clipMarks: boolean
   autoMargins: boolean

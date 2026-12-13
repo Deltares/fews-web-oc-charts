@@ -1,4 +1,5 @@
 import { validateKeys } from '../../../core/validation.js'
+import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
 import { reactive, untracked } from '../../../core/runtime.js'
 import {
   registerReactiveStaticLegend,
@@ -12,7 +13,7 @@ export type BandRange = readonly [number, number]
 export type BandRangeValue = BandRange | null | undefined
 export type BandRangeValues = ArrayLike<BandRangeValue>
 
-export interface BandOptions extends StaticLegendOptions {
+export interface BandOptions extends StaticLegendOptions, MarkSemanticsInput {
   shapeRendering?: 'auto' | 'crispEdges' | 'geometricPrecision'
   curve?: 'linear' | 'basis' | 'step' | 'step-before' | 'step-after'
   id?: string
@@ -40,7 +41,10 @@ export interface BandMark {
   update(this: void, patch: BandUpdate): void
 }
 
-/** Updates data, appearance, scale bindings and legend options without changing identity. */
+/**
+ * Updates data, appearance, scale bindings, legend options and `semantics` (replaced as a whole)
+ * without changing identity.
+ */
 export type BandUpdate = Partial<Omit<BandOptions, 'id'>>
 
 const bandMarks = new WeakSet<object>()
@@ -142,7 +146,8 @@ function normalizeBand(options: BandOptions, previous?: Omit<BandMark, 'update'>
   })
 }
 
-export function band(options: BandOptions): BandMark {
+export function band(input: BandOptions): BandMark {
+  const { options, semantics } = splitSemantics(input, 'band', 'mark')
   const state = reactive.signal(normalizeBand(options))
   const validators = new Set<(candidate: BandMark) => void>()
   const mark: BandMark = Object.freeze({
@@ -195,21 +200,28 @@ export function band(options: BandOptions): BandMark {
           'opacity',
           'curve',
           'shapeRendering',
+          'semantics',
           ...staticLegendKeys,
         ],
         'band',
       )
-      untracked(() => {
-        const previous = state.get()
-        const next = normalizeBand({ ...previous, ...patch }, previous)
-        const candidate: BandMark = { ...next, update: mark.update }
-        for (const validate of validators) validate(candidate)
-        state.set(next)
-      })
+      const split = splitSemantics(patch, 'band', 'mark')
+      // A semantics-only update never reaches the drawn state, so it schedules no frame.
+      if (Object.keys(split.options).length > 0) {
+        untracked(() => {
+          const previous = state.get()
+          const next = normalizeBand({ ...previous, ...split.options }, previous)
+          const candidate: BandMark = { ...next, update: mark.update }
+          for (const validate of validators) validate(candidate)
+          state.set(next)
+        })
+      }
+      if (split.present) setSemantics(mark, split.semantics)
     },
   })
   bandMarks.add(mark)
   updateValidators.set(mark, validators)
+  setSemantics(mark, semantics)
   registerReactiveStaticLegend(
     mark,
     () => state.get(),

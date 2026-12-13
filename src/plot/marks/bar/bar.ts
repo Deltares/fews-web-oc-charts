@@ -7,6 +7,7 @@ import {
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
+import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
 import {
   isTableStore,
   validateTableUpdates,
@@ -59,7 +60,7 @@ export interface BarMark {
   readonly y: string
   readonly data: TableStore
   readonly options: ReadonlySignal<OptionStateSnapshot<BarOptions>>
-  update(patch: OptionPatch<BarOptions>): void
+  update(patch: OptionPatch<BarOptions> & MarkSemanticsInput): void
 }
 const handles = new WeakSet<object>()
 const validators = new WeakMap<BarMark, Set<(options: Readonly<BarOptions>) => void>>()
@@ -151,7 +152,10 @@ export function validateBarScales(
     )
 }
 
-export function bar(data: TableStore, initial: OptionPatch<BarOptions>): BarMark {
+export function bar(
+  data: TableStore,
+  input: OptionPatch<BarOptions> & MarkSemanticsInput,
+): BarMark {
   if (!data || !isTableStore(data)) throw new TypeError('bar requires a createTable store.')
   const keys = [
     'text',
@@ -243,6 +247,7 @@ export function bar(data: TableStore, initial: OptionPatch<BarOptions>): BarMark
     validateData(data, options)
     for (const consumer of consumers) consumer(options)
   }
+  const { options: initial, semantics } = splitSemantics(input, 'bar', 'mark')
   validateKeys(initial, keys, 'bar')
   const state = createOptionState<BarOptions>(initial, {
     defaults: () => ({
@@ -274,7 +279,9 @@ export function bar(data: TableStore, initial: OptionPatch<BarOptions>): BarMark
       const o = state.getSnapshot().resolved
       return o.orientation === 'vertical' ? o.scales.y : o.scales.x
     },
-    update(patch: OptionPatch<BarOptions>) {
+    update(request: OptionPatch<BarOptions> & MarkSemanticsInput) {
+      const split = splitSemantics(request, 'bar', 'mark')
+      let patch = split.options
       validateKeys(patch, keys, 'bar')
       const old = state.getSnapshot().resolved
       if (Object.hasOwn(patch, 'id') && patch.id !== old.id) throw new Error('bar.id is immutable.')
@@ -285,6 +292,7 @@ export function bar(data: TableStore, initial: OptionPatch<BarOptions>): BarMark
         }
       }
       if (state.update(patch)) signals.publish()
+      if (split.present) setSemantics(mark, split.semantics)
     },
   })
   const check = (candidate: TableView, appendFrom?: number, splice?: TableSplice) => {
@@ -292,6 +300,7 @@ export function bar(data: TableStore, initial: OptionPatch<BarOptions>): BarMark
     validateData(candidate, resolved, appendFrom, splice)
   }
   validateTableUpdates(data, check)
+  setSemantics(mark, semantics)
   handles.add(mark)
   validators.set(mark, consumers)
   return mark

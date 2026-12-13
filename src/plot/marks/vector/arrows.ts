@@ -1,4 +1,5 @@
 import { validateKeys } from '../../../core/validation.js'
+import { registerSemantics, type MarkSemanticsInput } from '../../semantics.js'
 import {
   registerStaticLegend,
   staticLegendKeys,
@@ -8,7 +9,7 @@ import {
 export type VectorValue = number | null | undefined
 export type VectorValues = ArrayLike<VectorValue>
 
-export interface ArrowsOptions extends StaticLegendOptions {
+export interface ArrowsOptions extends StaticLegendOptions, MarkSemanticsInput {
   id?: string
   x: string
   y: string
@@ -72,6 +73,7 @@ export function arrows(options: ArrowsOptions): ArrowsMark {
       'strokeWidth',
       'headSize',
       ...staticLegendKeys,
+      'semantics',
     ],
     'arrows',
   )
@@ -119,5 +121,6 @@ export function arrows(options: ArrowsOptions): ArrowsMark {
   })
   arrowMarks.add(mark)
   registerStaticLegend(mark, options, 'arrows')
+  registerSemantics(mark, options.semantics, 'arrows', 'mark')
   return mark
 }

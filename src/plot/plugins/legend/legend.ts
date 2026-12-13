@@ -4,6 +4,7 @@ import type { ThemeTokens } from '../../../theme/theme.js'
 import type { MarkLegend, MarkLegendLayer } from '../../marks/mark-definition.js'
 import type { PlotMark } from '../../marks/marks.js'
 import { markDefinition } from '../../marks/marks.js'
+import { resolveMarkIds } from '../../marks/mark-ids.js'
 import type { MarkerSymbol } from '../../marks/line/marker-symbol.js'
 
 export type LegendVisibility = 'visible' | 'hidden' | 'mixed'
@@ -125,19 +126,6 @@ interface CommandNode {
   readonly setVisible: (visible: boolean) => void
 }
 
-const generatedIds = new WeakMap<object, string>()
-let nextGeneratedId = 0
-
-function markId(mark: PlotMark) {
-  if (mark.id) return mark.id
-  let id = generatedIds.get(mark)
-  if (!id) {
-    id = `mark-${++nextGeneratedId}`
-    generatedIds.set(mark, id)
-  }
-  return id
-}
-
 function immutable<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) immutable(child)
@@ -171,27 +159,23 @@ export function createLegendModel(
   const scope = parentScope.createScope()
   const entries = reactive.signal<readonly LegendEntry[]>(Object.freeze([]))
   const nodeCommands = new Map<string, CommandNode>()
-  const markKeys = new WeakMap<object, string>()
   let priorSignature = ''
-  let nextLabel = 0
   let disposed = false
 
   function buildSnapshot(): readonly LegendEntry[] {
     nodeCommands.clear()
     const ids = new Set<string>()
+    const plotMarks = marks()
+    // Deterministic per mark list (#291): the same configuration gives the same entry ids and
+    // fallback labels after a reload or a `setConfig` that recreates the mark handles.
+    const markIds = resolveMarkIds(plotMarks)
+    let legendOrdinal = 0
 
     const addMark = (mark: PlotMark, legend: MarkLegend, roots: LegendEntry[]) => {
-      const rootId = markId(mark)
+      const rootId = markIds.get(mark)!.id
       if (ids.has(rootId)) throw new Error(`Duplicate legend entry id "${rootId}".`)
       ids.add(rootId)
-      const labelIndex = (() => {
-        let key = markKeys.get(mark)
-        if (!key) {
-          key = `Mark ${++nextLabel}`
-          markKeys.set(mark, key)
-        }
-        return key
-      })()
+      const labelIndex = `Mark ${++legendOrdinal}`
       const markLabel = legend.label
       const label = markLabel || mark.id || labelIndex
       const markVisible = legend.visible()
@@ -333,7 +317,7 @@ export function createLegendModel(
 
     const groups = new Map<string, { readonly id: string; readonly members: LegendEntry[] }>()
     const order: (LegendEntry | string)[] = []
-    for (const mark of marks()) {
+    for (const mark of plotMarks) {
       const legend = markDefinition(mark).legend?.(mark, theme())
       if (!legend) continue
       const markRoots: LegendEntry[] = []

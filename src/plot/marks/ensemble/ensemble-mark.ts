@@ -1,3 +1,4 @@
+import type { MarkSemanticsInput } from '../../semantics.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import { registerMark } from '../marks.js'
 import type { OptionPatch } from '../../../core/options.js'
@@ -551,6 +552,9 @@ export const ensembleDefinition: MarkDefinition<EnsembleMark> = {
     ),
 }
 
-export function ensemble(data: EnsembleStore, initial: OptionPatch<EnsembleOptions>): EnsembleMark {
+export function ensemble(
+  data: EnsembleStore,
+  initial: OptionPatch<EnsembleOptions> & MarkSemanticsInput,
+): EnsembleMark {
   return registerMark(createEnsembleMark(data, initial), ensembleDefinition)
 }

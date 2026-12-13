@@ -7,6 +7,7 @@ import {
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
+import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
 import { isGridStore, type GridStore } from '../../../data-store/grid.js'
 import { isColorScale, type ColorScale } from '../../../scales/color.js'
 
@@ -29,7 +30,7 @@ export interface HeatmapMark {
   readonly y: string
   readonly data: GridStore
   readonly options: ReadonlySignal<OptionStateSnapshot<HeatmapOptions>>
-  update(patch: OptionPatch<HeatmapOptions>): void
+  update(patch: OptionPatch<HeatmapOptions> & MarkSemanticsInput): void
 }
 
 const handles = new WeakSet<object>()
@@ -37,10 +38,13 @@ export const isHeatmapMark = (value: object): value is HeatmapMark => handles.ha
 
 export function heatmap(
   data: GridStore,
-  initial: Pick<HeatmapOptions, 'scales' | 'color'> & OptionPatch<HeatmapOptions>,
+  input: Pick<HeatmapOptions, 'scales' | 'color'> &
+    OptionPatch<HeatmapOptions> &
+    MarkSemanticsInput,
 ): HeatmapMark {
   if (!data || !isGridStore(data)) throw new TypeError('heatmap requires a createGrid store.')
   const keys = ['id', 'label', 'legendGroup', 'scales', 'color', 'renderer', 'visible', 'opacity']
+  const { options: initial, semantics } = splitSemantics(input, 'heatmap', 'mark')
   validateKeys(initial, keys, 'heatmap')
   const defaultScales = { ...initial.scales }
   const defaultColor = initial.color
@@ -85,7 +89,9 @@ export function heatmap(
     get y() {
       return signals.snapshot.get().resolved.scales.y
     },
-    update(patch: OptionPatch<HeatmapOptions>) {
+    update(request: OptionPatch<HeatmapOptions> & MarkSemanticsInput) {
+      const split = splitSemantics(request, 'heatmap', 'mark')
+      const patch = split.options
       validateKeys(patch, keys, 'heatmap')
       if (patch.id !== undefined && patch.id !== mark.id)
         throw new Error('heatmap.id cannot be changed.')
@@ -93,8 +99,10 @@ export function heatmap(
         throw new Error('heatmap.id cannot be changed.')
       if (Object.hasOwn(patch, 'scales')) throw new Error('heatmap.scales cannot be changed.')
       if (state.update(patch)) signals.publish()
+      if (split.present) setSemantics(mark, split.semantics)
     },
   })
+  setSemantics(mark, semantics)
   handles.add(mark)
   return mark
 }
