@@ -180,7 +180,7 @@ Four times, kept distinct:
 - **`asOf` and `now`** (Q4) are set with the new `PlotOptions.temporal: {asOf?, now?}`. `now` is
   epoch ms or a `SharedClock`, and it is the **single source** of "now": the current-time line
   draws it. The `currentTime` plugin's clock is a fallback only while `temporal.now` is unset,
-  so an event clock never shows wall-clock time. Both are reported in `snapshot().temporal`, because they change at run time, and both are
+  so an event clock never shows wall-clock time; `update()` on `temporal.now` moves the line. Both are reported in `snapshot().temporal`, because they change at run time, and both are
   reported even when they are equal (under a historic event clock they usually are).
 - **As-of is not a cursor.** Tempo's non-draggable "Now / As of" line is a `crossSectionSelect`
   today; under the contract it is `temporal.asOf`, not `snapshot().cursor`.
@@ -305,10 +305,14 @@ A mark whose unit, datum, `circular` or `seriesConversions` end state doesn't ma
 **left out of the drawing; the plot still renders.** Web OC loads series asynchronously, so one
 mismatched gauge must not fail a whole plot.
 
-- `snapshot()` lists the mark with `drawn: false` and a machine-readable `Refusal`
-  (`{code, reason}`, codes `unitMismatch`, `datumMismatch`, `circularMismatch`; a linked axis:
-  `linkedAxisLocations`). Tempo uses the code in its datum explainer (wkramer/tempo#492).
-- The legend keeps the entry and shows it as not drawn.
+- `snapshot()` lists it under `refused: [{markId, code, reason, expected, actual}]`
+  (`RefusedMark`), and the mark's own entry has `drawn: false` and the same `Refusal`. Codes:
+  `unitMismatch`, `datumMismatch`, `conversionMismatch` (another step kind), `circularMismatch`;
+  a linked axis: `linkedAxisLocations`. Tempo uses the code in its datum explainer
+  (wkramer/tempo#492).
+- An event announces it (#296), so a series that arrives late refuses itself without breaking
+  the plot.
+- The legend keeps the entry, shown as not drawn, with the reason on hover.
 - **Only malformed options throw** (unknown keys, a non-invertible conversion, an offset on a log
   scale), as v5 option validation does today.
 
@@ -343,16 +347,17 @@ breaks); the values stay in m/s and degrees.
 - Query results are in the series' `sourceUnit` and source datum with `unit` stated, plus its
   `seriesConversions` and the current `display` conversion, so an agent can quote values as the
   person reads them (`QueryResult`).
-- **Input** has two spaces (`ValueSpace`), and `describe()` states which one each input expects
-  (`Capability.inputs`):
-  - **scale-level** input (axis ranges): in the scale's state, after the series steps and before
-    the axis conversion;
-  - **series-level** input (threshold values, value bounds): in that series' source unit and
+- **Input** has two states (`InputState`), and `describe()` states which one each input expects
+  (`Capability.inputState`), so an agent doesn't have to infer it:
+  - **`scale`** (axis ranges, zoom): in the scale's state, after the series steps and before the
+    axis conversion;
+  - **`source`** (threshold values, value bounds, edits): in that series' source unit and
     source datum.
 
   Actions that take values also accept `unit: 'display'` (`InputUnit`): the primary axis's
   display conversion is undone, and for series-level input then the series' steps in reverse.
-  Input never refers to a linked axis: `setAxisRange` with a linked axis's id is refused.
+  Input never refers to a linked axis's display; a linked axis is a reading only, and
+  `setAxisRange` with a linked axis's id is refused.
 
 Minimal first alpha (#292/#293): `UnitInfo` reported and the scale's `display` conversion on
 ticks and labels; series conversion steps, circular maths and linked axes follow.
@@ -413,7 +418,7 @@ rule({
   text: '{label} = {value} {unit} {datum}', // drawn: "LAT = −2.70 m NAP", or "… ft NAP"
   unit: { source: 'm', datum: 'NAP' },
   reference: { label: 'LAT', kind: 'datum', meta: { place: 'Vlissingen' } },
-  showLabel: { anchor: 'end' },
+  textAnchor: 'end',
 })
 ```
 
@@ -438,7 +443,9 @@ Reference lines (from #312): lines that are not thresholds, such as datum levels
 `reference: {label, kind: 'datum' | 'level' | …, meta}`; the line's own datum and place go in
 `meta`. A datum level is a reference line at one place.
 
-- `showLabel` draws the filled `text` anchored to the plot edge, so it stays visible when
+- `text` replaces `showLabel`: no `text`, no drawn label. The text is formatted with the
+  current conversion and digits, so it follows unit changes (Tempo: "Code oranje {value} {unit}",
+  the ALAT reference line). It is anchored to the plot edge (`textAnchor`), so it stays visible when
   zooming (today #312 needs a `text()` mark at a fixed time, which leaves the view).
 - `describe()` lists `threshold`, `reference` and the `text` template on the mark; `snapshot()`
   lists `thresholds` and `references` **separately** (`RuleLineState`: `{id, label, value, unit,
@@ -498,7 +505,8 @@ layer's ensemble member; in Tempo the selected time is the map's valid time. So:
 - **Planned v5 alpha breaking change** (#293/#300): `EnsembleMember.index`, today the store
   position, is renamed to `position`, and `EnsembleMemberMetadata` gets an optional
   `memberIndex` for the number from the data. Not implemented in this PR; it lands with #300 in
-  a 5.0.0 alpha (open: what a numeric `ensemble({control: {member}})` means then, § 17).
+  a 5.0.0 alpha. `ensemble({control: {member}})`, actions, events and snapshots all address
+  members by `memberIndex`; `position` is internal and never in the agent contract.
 - The handler returns the action's result; `undefined` means accepted. The new value shows in
   `snapshot()` after the app has set it and the plot has settled, as in #301's `onX({reason})`.
 
@@ -529,7 +537,7 @@ The draft is split (Q10):
 1. **`src/agent/component.ts`, generic** (no chart-specific fields, no imports from `src/`):
    `JsonValue`, `JsonNumber`, `EncodedTime`, `Meta`, `ChangeReason`, `ListPage`, `DataRole`,
    `Horizon`, `IdOrigin`, `Circular`, `UnitInfo`, `DisplayConversion`, `SeriesConversionKind`,
-   `SeriesConversion`, `DatumShift`, `Derivation`, `InputUnit`, `ValueSpace`, `Refusal`,
+   `SeriesConversion`, `DatumShift`, `Derivation`, `InputUnit`, `InputState`, `Refusal`,
    `TimeDimension`, `EntityTemporal`, `ViewTemporal`, `Period`, `Capability`,
    `EntityDescriptor`, `ChildRef`, `ComponentDescriptor`, `ComponentSnapshot`,
    `DestroyedSnapshot`, `ActionResult`, `ControlledChange`, `ControlledHandler`, `QueryResult`,
@@ -542,7 +550,7 @@ The draft is split (Q10):
    (`PlotContractOptions`, `ScaleContractOptions`, `AxisContractOptions`,
    `ReadoutContractOptions`, `MarkContractOptions`, `MarkSemanticOptions`, `MarkUnitOptions`,
    `RuleContractOptions`, `ThresholdOptions`, `ReferenceOptions`, `SharedCursorOptions`,
-   `SharedMemberOptions`), and `ChartDataModel`, `ChartMarkKind`, `ChartRefusalCode`,
+   `SharedMemberOptions`), and `ChartDataModel`, `ChartMarkKind`, `ChartRefusalCode`, `RefusedMark`,
    `EnsembleMemberKey`, `EnsembleMemberRef`, `MarkDescriptor`, `PlotDescriptor`, `PlotSnapshot`, `ChartAction`, `ChartQuery`, `ChartEvent`, `PlotComponent`,
    `PanelDescriptor`, `DisplayDescriptor`, `DisplaySnapshot`.
 
@@ -628,31 +636,27 @@ linear conversions, per-series conversion steps and circular measures (also in #
 
 The six questions raised while applying the decisions were answered on 2026-12-13
 ([#311 comment 7670140241](https://github.com/Deltares/fews-web-oc-charts/pull/311#issuecomment-7670140241)),
-with Tempo's design leading (wkramer/tempo#476).
+with Tempo's design leading (wkramer/tempo#476). Tempo's detailed reply also settled how a
+numeric `control.member` reads after the rename (`memberIndex`) and how the legend shows a
+refused mark (kept, marked not drawn, reason on hover).
 
-| #   | Question                       | Answer                                                                                                                                                                                                       | Where     |
-| --- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
-| 1   | Mismatched mark (#292)         | Not thrown. Left out of the drawing, the plot still renders; `snapshot()` lists it with a machine-readable `Refusal`; the legend shows it as not drawn. Only malformed options throw                         | § 7.4     |
-| 2   | Member index vs store position | Store position renamed to `position` (planned v5 alpha breaking change, with #300); the data's member number is `memberIndex`, the only one agents see; numbers stay stable across runs                      | § 3, § 11 |
-| 3   | Plot without an id (#291)      | `describePlot` throws                                                                                                                                                                                        | § 3       |
-| 4   | Two sources of `now` (#293)    | `PlotOptions.temporal.now` is the single source and the current-time line draws it; the `currentTime` plugin's clock is a fallback only while it is unset                                                    | § 6       |
-| 5   | Datum of agent input (#292)    | Scale-level input (axis ranges) in the scale's state after series steps, before the axis conversion; series-level input in the series' source unit and datum; never a linked axis; `describe()` states which | § 7.6     |
-| 6   | Rule label option (#293)       | Legend `label` separate from the drawn text; the drawn text is a `text` template filled at display time, e.g. `'LAT = {value} {unit}'`                                                                       | § 9       |
+| #   | Question                       | Answer                                                                                                                                                                                                                                                   | Where     |
+| --- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| 1   | Mismatched mark (#292)         | Not thrown. Left out of the drawing, the plot still renders; `snapshot().refused` lists it with a machine-readable code, `expected` and `actual`; an event announces it; the legend shows it as not drawn, reason on hover. Only malformed options throw | § 7.4     |
+| 2   | Member index vs store position | Store position renamed to `position` (planned v5 alpha breaking change, with #300); the data's member number is `memberIndex`, the only one agents, actions, events and `control.member` use; numbers stay stable across runs                            | § 3, § 11 |
+| 3   | Plot without an id (#291)      | `describePlot` throws                                                                                                                                                                                                                                    | § 3       |
+| 4   | Two sources of `now` (#293)    | `PlotOptions.temporal.now` is the single source and the current-time line draws it; the `currentTime` plugin's clock is a fallback only while it is unset; `update()` moves the line                                                                     | § 6       |
+| 5   | Datum of agent input (#292)    | Scale-level input (axis ranges) in the scale's state after series steps, before the axis conversion; series-level input in the series' source unit and datum; never a linked axis; `describe()` states `inputState` per input                            | § 7.6     |
+| 6   | Rule label option (#293)       | Legend `label` separate from the drawn text; the drawn text is a `text` template filled at display time, e.g. `'LAT = {value} {unit}'`; replaces `showLabel`                                                                                             | § 9       |
 
 ### Still open
 
 New, raised while applying the answers and amendments. None blocks merging the design.
 
-1. **Numeric `control.member` after the rename.** `ensemble({control: {member}})` takes a store
-   position when numeric today. After `EnsembleMember.index` becomes `position`, should a number
-   mean `memberIndex` (consistent with what agents see) or stay a position? Decide in #300.
-2. **"Not drawn" in the legend.** `LegendVisibility` is `visible | hidden | mixed`. A refused
-   mark needs a state the legend can show and that `setSeriesVisibility` can't override: a new
-   value, or a separate `drawn` flag on legend entries (as on `MarkState`)? Decide in #292.
-3. **Drawing across the wrap.** § 7.5 covers autoscale and read-outs on circular scales, not how
+1. **Drawing across the wrap.** § 7.5 covers autoscale and read-outs on circular scales, not how
    a `line` crosses 0/360 (break the line, or draw to the edge and continue from the other side),
    nor whether a wrapped domain such as 300–60° is allowed. Decide in #292.
-4. **Codes on other refusals.** Mark refusals carry a machine-readable `code`; `ActionResult` and
+2. **Codes on other refusals.** Mark refusals carry a machine-readable `code`; `ActionResult` and
    refused queries carry a `reason` sentence only. Add an optional `code` there too, so apps can
    branch on refusals the same way? Decide in #295.
 

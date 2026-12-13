@@ -191,28 +191,34 @@ export interface Derivation {
 
 /**
  * The unit of values an agent passes in (#295). `source` (default): the space the input belongs
- * to (`ValueSpace`), the same values `snapshot()` and queries report. `display`: the current
+ * to (`InputState`), the same values `snapshot()` and queries report. `display`: the current
  * display unit of the **primary** axis; the component undoes the display conversion, and for
  * series-level input then the series' conversion steps in reverse order.
  */
 export type InputUnit = 'source' | 'display'
 
 /**
- * Which values an input expects (#292, #295); `describe()` states it per input.
- * `scale`: the axis's (or column's) own state, after the series' conversion steps and before the
- * display conversion, e.g. axis ranges. `series`: the series' source unit and source datum, e.g.
- * threshold values and value bounds. Input never refers to a linked axis, only to the primary one.
+ * Which state an input expects (#292, #295); `describe()` states it per input, so an agent
+ * doesn't have to infer it. `scale`: the axis's (or column's) own state, after the series'
+ * conversion steps and before the display conversion, e.g. axis ranges and zoom. `source`: the
+ * series' source unit and source datum, e.g. threshold values, value bounds and edits. Input never
+ * refers to a linked axis's display: a linked axis is a reading only.
  */
-export type ValueSpace = 'scale' | 'series'
+export type InputState = 'scale' | 'source'
 
 /**
  * Why an entity is not drawn (#292): a machine-readable `code` plus a sentence a model can act on.
  * A mismatch is never thrown: the entity is left out, the rest still renders, `snapshot()` lists
- * it with this refusal and the legend shows it as not drawn. Only malformed options throw.
+ * it with this refusal, an event announces it (#296), and the legend keeps the entry, shown as
+ * not drawn with the reason on hover. Only malformed options throw.
  */
 export interface Refusal<Code extends string = string> {
   readonly code: Code
   readonly reason: string
+  /** The state the scale expects, e.g. `m NAP`. */
+  readonly expected?: string
+  /** The state the entity ends in after its conversion steps, e.g. `m MSL`. */
+  readonly actual?: string
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -284,10 +290,10 @@ export interface Capability<Name extends string = string> {
   /** Entity ids the capability applies to; absent: all entities. */
   readonly targets?: readonly string[]
   /**
-   * For each value input of the action or query, which values it expects (`ValueSpace`), e.g.
-   * `{from: 'scale', to: 'scale'}` for an axis range, `{value: 'series'}` for a value bound.
+   * For each value input of the action or query, which state it expects (`InputState`), e.g.
+   * `{from: 'scale', to: 'scale'}` for an axis range, `{value: 'source'}` for a value bound.
    */
-  readonly inputs?: { readonly [input: string]: ValueSpace }
+  readonly inputState?: { readonly [input: string]: InputState }
 }
 
 /** One addressable thing a component shows: a chart mark, a table column, a map layer. */
