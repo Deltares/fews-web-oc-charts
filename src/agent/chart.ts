@@ -257,10 +257,11 @@ export interface RuleContractOptions {
    * Drawn text, filled at display time so it follows unit changes, e.g.
    * `'LAT = {value} {unit}'`. Placeholders: `{label}`, `{value}` (in the primary axis's display
    * unit, with its `digits`), `{unit}` (that display unit), `{datum}` (the scale's datum).
-   * Default: `'{label}'`.
+   * Replaces `showLabel`: no `text`, no drawn label.
    */
   text?: string
-  showLabel?: boolean | { anchor: 'start' | 'end' }
+  /** Edge the drawn text is anchored to. Default `'end'`. */
+  textAnchor?: 'start' | 'end'
 }
 
 /** A cursor value: a time on a time scale (epoch ms), else a number in the scale's source unit. */
@@ -488,14 +489,21 @@ export interface AxisState {
 
 /**
  * Why a mark or linked axis is not drawn (#292). `unitMismatch`, `datumMismatch`,
- * `circularMismatch`: the end state after the series' conversion steps differs from the scale's.
- * `linkedAxisLocations`: a linked axis over location-dependent steps that differ between marks.
+ * `conversionMismatch` (another step kind, e.g. `area` or `timeStep`), `circularMismatch`: the
+ * end state after the series' conversion steps differs from the scale's. `linkedAxisLocations`:
+ * a linked axis over location-dependent steps that differ between marks.
  */
 export type ChartRefusalCode =
   | 'unitMismatch'
   | 'datumMismatch'
+  | 'conversionMismatch'
   | 'circularMismatch'
   | 'linkedAxisLocations'
+
+/** One entry of `PlotSnapshot.refused`: a mark or rule left out of the drawing. */
+export interface RefusedMark extends Refusal<ChartRefusalCode> {
+  readonly markId: string
+}
 
 export interface MarkState {
   readonly id: string
@@ -543,6 +551,8 @@ export interface PlotSnapshot extends ComponentSnapshot<'plot'> {
   readonly thresholds: ListPage<RuleLineState>
   /** Listed separately from thresholds (#293). */
   readonly references: ListPage<RuleLineState>
+  /** Marks and rules left out of the drawing, with why (#292); also on each entry. */
+  readonly refused: ListPage<RefusedMark>
   readonly pointer: {
     readonly active: boolean
     readonly values: readonly { readonly scale: string; readonly value: EncodedValue }[]
@@ -568,7 +578,7 @@ export interface ChartTarget {
 /**
  * Times are epoch ms or ISO strings. Axis ranges are in the scale's state (after the series'
  * conversion steps, before the display conversion); values that belong to one series are in its
- * source unit and source datum (`ValueSpace`, stated per input in `Capability.inputs`). With
+ * source unit and source datum (`InputState`, stated per input in `Capability.inputState`). With
  * `unit: 'display'` the library undoes the primary axis's display conversion first, then, for
  * series values, the series' steps in reverse order. Input never refers to a linked axis.
  */
