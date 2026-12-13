@@ -81,6 +81,11 @@ export type IdOrigin = 'app' | 'generated'
  */
 export interface Circular {
   readonly period: number
+  /**
+   * For directions: whether a value is where the wind or waves come `from` (meteorological and
+   * FEWS convention) or go `to` (currents). Descriptive only.
+   */
+  readonly convention?: 'from' | 'to'
 }
 
 /**
@@ -207,14 +212,54 @@ export type InputUnit = 'source' | 'display'
 export type InputState = 'scale' | 'source'
 
 /**
- * Why an entity is not drawn (#292): a machine-readable `code` plus a sentence a model can act on.
- * A mismatch is never thrown: the entity is left out, the rest still renders, `snapshot()` lists
+ * The generic refusal codes (#295, wkramer/tempo#476), shared by charts, tables, the map and
+ * navigators. Component- or app-specific codes are namespaced (`chart.…`, `app.…`); an agent
+ * treats a code it doesn't know as a generic refusal and reads the `reason`.
+ * - `unitMismatch`, `datumMismatch`, `conversionMismatch`: an entity's end state after its
+ *   conversion steps differs from its scale's.
+ * - `notControlled`: a controlled action without the app's handler (e.g. `selectMember` without
+ *   `sharedMember`).
+ * - `linkedAxis`: input that names a linked axis, which is a reading only.
+ * - `outOfBounds`: input outside the limits (#293).
+ * - `meaninglessOnCircular`: a query with no meaning on a circular measure (a "peak" direction).
+ * - `tooLarge`: more than the bound; `bound` and `count` say by how much, so an agent can ask for
+ *   less.
+ * - `unknownId`: no entity with that id.
+ * - `notLoaded`: the data isn't loaded (e.g. a run); returned by the app through the adapter.
+ * - `notAllowed`: needs the person's confirmation or rights; returned by the app.
+ */
+export type GenericRefusalCode =
+  | 'unitMismatch'
+  | 'datumMismatch'
+  | 'conversionMismatch'
+  | 'notControlled'
+  | 'linkedAxis'
+  | 'outOfBounds'
+  | 'meaninglessOnCircular'
+  | 'tooLarge'
+  | 'unknownId'
+  | 'notLoaded'
+  | 'notAllowed'
+
+/** A generic code or a namespaced one (`chart.…`, `app.…`). */
+export type RefusalCode = GenericRefusalCode | `${string}.${string}`
+
+/**
+ * Why something was refused (#292, #295): a sentence for people and models, plus an optional
+ * machine-readable `code` that apps and agents branch on. Used for marks that are not drawn,
+ * refused actions (`ActionResult`) and refused queries (`QueryResult`).
+ *
+ * A mismatched mark is never thrown: it is left out, the rest still renders, `snapshot()` lists
  * it with this refusal, an event announces it (#296), and the legend keeps the entry, shown as
  * not drawn with the reason on hover. Only malformed options throw.
  */
-export interface Refusal<Code extends string = string> {
-  readonly code: Code
+export interface Refusal<Code extends string = RefusalCode> {
+  readonly code?: Code
   readonly reason: string
+  /** `tooLarge`: the bound that was exceeded. */
+  readonly bound?: number
+  /** `tooLarge`: how many there were. */
+  readonly count?: number
   /** The state the scale expects, e.g. `m NAP`. */
   readonly expected?: string
   /** The state the entity ends in after its conversion steps, e.g. `m MSL`. */
@@ -361,12 +406,13 @@ export interface ComponentSnapshot<Kind extends string = string> {
 /**
  * The result of an action (#295). Returned at once; callers await the component's settled signal
  * (#294) before reading the next snapshot. `reason` is a sentence a model can act on, such as
- * "Can't hide the last visible series."
+ * "Can't hide the last visible series."; the optional `code` is a `RefusalCode`. An app's handler
+ * returns its own refusals (`notLoaded`, `notAllowed`) through the same result.
  */
 export type ActionResult<Applied extends JsonValue = JsonValue> =
   | { readonly status: 'applied'; readonly applied?: Applied }
-  | { readonly status: 'partial'; readonly applied: Applied; readonly reason: string }
-  | { readonly status: 'refused'; readonly reason: string }
+  | ({ readonly status: 'partial'; readonly applied: Applied } & Refusal)
+  | ({ readonly status: 'refused' } & Refusal)
 
 /**
  * A change request for state the app owns (controlled mode, #290 Q3/Q5): a shared cursor, the
@@ -401,7 +447,7 @@ export type QueryResult<Item, Extra extends object = object> =
       /** The current display conversion, so an agent can quote values as the person reads them. */
       readonly display?: DisplayConversion
     } & Extra)
-  | { readonly status: 'refused'; readonly reason: string }
+  | ({ readonly status: 'refused' } & Refusal)
 
 /** A state-change event (#296). */
 export interface ComponentEvent<Type extends string = string, Detail = JsonValue> {
