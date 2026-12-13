@@ -22,7 +22,27 @@ export type { PlotMark } from './plot/marks/marks.js'
 export type { HoverHit, HoverMark } from './plot/plugins/hover-hits.js'
 export type { PlotPlugin } from './plot/plugins/plugins.js'
 export { axis } from './plot/axes/axis.js'
-export type { AxisHandle, AxisOptions, AxisSide } from './plot/axes/axis.js'
+export type { AxisHandle, AxisOptions, AxisSemanticsInput, AxisSide } from './plot/axes/axis.js'
+export type {
+  AxisSemanticOptions,
+  ChartDataModel,
+  MarkSemanticOptions,
+  MarkSemanticsInput,
+  ReferenceOptions,
+  RuleSemanticOptions,
+  ThresholdOptions,
+  ThresholdValidity,
+} from './plot/semantics.js'
+// Generic contract types used by the `semantics` options (#291); the rest of `src/agent` is
+// exported with #293.
+export type {
+  DataRole,
+  Derivation,
+  EnsembleGrouping,
+  Horizon,
+  Meta,
+  Period,
+} from './agent/component.js'
 export { zoom } from './plot/plugins/zoom/zoom-plugin.js'
 export type {
   ZoomHandle,

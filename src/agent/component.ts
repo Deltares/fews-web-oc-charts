@@ -63,8 +63,21 @@ export type DataRole = 'observed' | 'simulated' | 'forecast' | 'derived'
 export type Horizon = 'historical' | 'forecasting'
 
 /**
- * Where an id came from (#291). Agents should prefer `app` ids: `generated` ids (such as
- * `mark-3`) are not stable across reloads or `setConfig`. A component never generates an id
+ * An entity that is one member of an ensemble, or a statistic of one, shown as its own entity
+ * (#291): e.g. a line for member 3 of `ecmwf-eps`, or for its `p90`. `ensemble` is the app's
+ * ensemble id (FEWS `ensembleId`, a Tempo run key); `memberIndex` is the member number stored
+ * with the data (as in `EnsembleMemberKey` and `ensemble({control: {member}})`), never a
+ * position in a store.
+ */
+export type EnsembleGrouping =
+  | { readonly ensemble: string; readonly memberIndex: number }
+  | { readonly ensemble: string; readonly statistic: string }
+
+/**
+ * Where an id came from (#291). Agents should prefer `app` ids. A `generated` id (for a chart
+ * mark: `<kind>-<n>`, e.g. `line-2`) is derived from the entity's kind and position, so it is
+ * the same after a reload or a `setConfig` with the same configuration, but it changes when
+ * entities of that kind are added, removed or reordered. A component never generates an id
  * without reporting `generated`. Some ids are always `app` (plots and panels, see `./chart.ts`).
  */
 export type IdOrigin = 'app' | 'generated'
@@ -352,6 +365,8 @@ export interface EntityDescriptor<Kind extends string = string, Model extends st
   readonly dataModel?: Model
   readonly dataRole?: DataRole
   readonly horizon?: Horizon
+  /** Member or statistic of an ensemble, as the app declared it. */
+  readonly grouping?: EnsembleGrouping
   readonly temporal?: EntityTemporal
   /** Source unit, quantity, source datum and `circular` (#292). */
   readonly unit?: UnitInfo

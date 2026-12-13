@@ -1,3 +1,4 @@
+import type { MarkSemanticsInput } from '../../semantics.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import { registerMark } from '../marks.js'
 import type { TableStore } from '../../../data-store/table.js'
@@ -69,6 +70,9 @@ export const histogramDefinition: MarkDefinition<HistogramMark> = {
     ),
 }
 
-export function histogram(data: TableStore, initial: OptionPatch<HistogramOptions>): HistogramMark {
+export function histogram(
+  data: TableStore,
+  initial: OptionPatch<HistogramOptions> & MarkSemanticsInput,
+): HistogramMark {
   return registerMark(createHistogramMark(data, initial), histogramDefinition)
 }

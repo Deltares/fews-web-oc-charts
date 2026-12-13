@@ -1,5 +1,6 @@
 import type { ScaleKind, ScaleValue } from '../../../scales/scale.js'
 import { validateKeys } from '../../../core/validation.js'
+import { registerSemantics, type MarkSemanticsInput } from '../../semantics.js'
 import {
   registerStaticLegend,
   staticLegendKeys,
@@ -22,7 +23,7 @@ export type TextBaseline =
   | 'hanging'
   | 'text-top'
 
-export interface TextOptions extends StaticLegendOptions {
+export interface TextOptions extends StaticLegendOptions, MarkSemanticsInput {
   id?: string
   x: string
   y: string
@@ -125,6 +126,7 @@ export function text(options: TextOptions): TextMark {
       'textAnchor',
       'dominantBaseline',
       ...staticLegendKeys,
+      'semantics',
     ],
     'text',
   )
@@ -211,5 +213,6 @@ export function text(options: TextOptions): TextMark {
   })
   textMarks.add(mark)
   registerStaticLegend(mark, options, 'text')
+  registerSemantics(mark, options.semantics, 'text', 'mark')
   return mark
 }

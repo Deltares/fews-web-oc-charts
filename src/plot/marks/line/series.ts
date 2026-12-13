@@ -7,6 +7,7 @@ import {
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
+import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
 import { isSeriesStore, type SeriesStore } from '../../../data-store/series.js'
 import {
   line,
@@ -43,7 +44,7 @@ export interface SeriesMark extends Omit<LineMark, 'xValues' | 'yValues'> {
   readonly data: SeriesStore<unknown>
   readonly options: ReadonlySignal<OptionStateSnapshot<SeriesOptions>>
   readonly visible: boolean
-  update(patch: OptionPatch<SeriesOptions>): void
+  update(patch: OptionPatch<SeriesOptions> & MarkSemanticsInput): void
 }
 
 const handles = new WeakSet<object>()
@@ -123,11 +124,12 @@ function visual(options: Readonly<SeriesOptions>): LineMark {
 
 export function series(
   data: SeriesStore<unknown>,
-  initial: OptionPatch<SeriesOptions>,
+  input: OptionPatch<SeriesOptions> & MarkSemanticsInput,
 ): SeriesMark {
   if (!data || !isSeriesStore(data))
     throw new TypeError('series requires a createSeries/fromObjects store.')
   const keys = ['id', 'x', 'y', 'label', 'legendGroup', 'visible', 'line', 'markers', 'area']
+  const { options: initial, semantics } = splitSemantics(input, 'series', 'mark')
   validateKeys(initial, keys, 'series')
   const consumers = new Set<(candidate: LineMark) => void>()
   const state = createOptionState<SeriesOptions>(initial, {
@@ -192,7 +194,9 @@ export function series(
     get visible() {
       return state.getSnapshot().resolved.visible
     },
-    update(patch) {
+    update(request) {
+      const split = splitSemantics(request, 'series', 'mark')
+      const patch = split.options
       validateKeys(patch, keys, 'series')
       if (Object.hasOwn(patch, 'id') && patch.id !== rendered.id) {
         throw new Error('series.id is immutable; replace the series handle instead.')
@@ -201,9 +205,11 @@ export function series(
         rendered = visual(state.getSnapshot().resolved)
         optionState.publish()
       }
+      if (split.present) setSemantics(mark, split.semantics)
     },
   }
   handles.add(mark)
   validators.set(mark, consumers)
+  setSemantics(mark, semantics)
   return Object.freeze(mark)
 }

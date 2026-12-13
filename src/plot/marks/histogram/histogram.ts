@@ -6,6 +6,7 @@ import {
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal, untracked } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
+import { setSemantics, splitSemantics, type MarkSemanticsInput } from '../../semantics.js'
 import {
   createTable,
   isTableStore,
@@ -51,7 +52,7 @@ export interface HistogramMark {
   readonly data: TableStore
   readonly bins: readonly HistogramBin[]
   readonly options: ReadonlySignal<OptionStateSnapshot<HistogramOptions>>
-  update(patch: OptionPatch<HistogramOptions>): void
+  update(patch: OptionPatch<HistogramOptions> & MarkSemanticsInput): void
 }
 
 const handles = new WeakSet<object>()
@@ -182,7 +183,10 @@ function barOptions(options: Readonly<HistogramOptions>): OptionPatch<BarOptions
   }
 }
 
-export function histogram(data: TableStore, initial: OptionPatch<HistogramOptions>): HistogramMark {
+export function histogram(
+  data: TableStore,
+  input: OptionPatch<HistogramOptions> & MarkSemanticsInput,
+): HistogramMark {
   if (!data || !isTableStore(data)) throw new TypeError('histogram requires a createTable store.')
   const keys = [
     'renderer',
@@ -215,6 +219,7 @@ export function histogram(data: TableStore, initial: OptionPatch<HistogramOption
     }
     return cachedBins
   }
+  const { options: initial, semantics } = splitSemantics(input, 'histogram', 'mark')
   validateKeys(initial, keys, 'histogram')
   const state = createOptionState<HistogramOptions>(initial, {
     defaults: () => ({
@@ -253,17 +258,21 @@ export function histogram(data: TableStore, initial: OptionPatch<HistogramOption
     get bins() {
       return bins(signals.snapshot.get().resolved)
     },
-    update(patch: OptionPatch<HistogramOptions>) {
+    update(request: OptionPatch<HistogramOptions> & MarkSemanticsInput) {
+      const split = splitSemantics(request, 'histogram', 'mark')
+      const patch = split.options
       validateKeys(patch, keys, 'histogram')
       if (Object.hasOwn(patch, 'id') && patch.id !== mark.id)
         throw new Error('histogram.id is immutable.')
       if (state.update(patch)) signals.publish()
+      if (split.present) setSemantics(mark, split.semantics)
     },
   })
   const check = (candidate: TableView) => {
     computeBins(candidate, state.getSnapshot().resolved)
   }
   validateTableUpdates(data, check)
+  setSemantics(mark, semantics)
   handles.add(mark)
   validators.set(mark, consumers)
   return mark

@@ -13,6 +13,7 @@ import { validatePlugins } from './plugins/plugins.js'
 import type { PlotConfig, PlotOptions } from './create-plot.js'
 
 const optionKeys = [
+  'id',
   'skewT',
   'clipMarks',
   'autoMargins',
@@ -50,6 +51,9 @@ export function direction(
 }
 
 function validatePlotAppearance(options: PlotOptions) {
+  if (options.id !== undefined && (typeof options.id !== 'string' || !options.id)) {
+    throw new Error('plot.id must be a non-empty string.')
+  }
   if (typeof options.clipMarks !== 'boolean') throw new Error('plot.clipMarks must be boolean.')
   if (typeof options.autoMargins !== 'boolean') throw new Error('plot.autoMargins must be boolean.')
   if (!['outside', 'inset'].includes(options.axisLayout)) {

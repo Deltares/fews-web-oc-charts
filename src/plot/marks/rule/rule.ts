@@ -1,4 +1,5 @@
 import { validateKeys } from '../../../core/validation.js'
+import { registerSemantics, type RuleSemanticOptions } from '../../semantics.js'
 import {
   registerStaticLegend,
   staticLegendKeys,
@@ -6,6 +7,8 @@ import {
 } from '../static-legend.js'
 
 export interface RuleOptions extends StaticLegendOptions {
+  /** Typed vocabulary (threshold or reference line) and opaque `meta`; never rendered. */
+  semantics?: RuleSemanticOptions
   id?: string
   scale: string
   value: number
@@ -31,7 +34,7 @@ export function rule(options: RuleOptions): RuleMark {
   if (!options || typeof options !== 'object') throw new Error('rule options must be an object.')
   validateKeys(
     options,
-    ['id', 'scale', 'value', 'stroke', 'strokeWidth', ...staticLegendKeys],
+    ['id', 'scale', 'value', 'stroke', 'strokeWidth', ...staticLegendKeys, 'semantics'],
     'rule',
   )
   if (options.id !== undefined && (typeof options.id !== 'string' || options.id.length === 0)) {
@@ -57,5 +60,6 @@ export function rule(options: RuleOptions): RuleMark {
   })
   ruleMarks.add(mark)
   registerStaticLegend(mark, options, 'rule')
+  registerSemantics(mark, options.semantics, 'rule', 'rule')
   return mark
 }

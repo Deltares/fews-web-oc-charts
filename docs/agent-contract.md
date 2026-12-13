@@ -2,8 +2,9 @@
 
 Design for #290 (epic #307). Status: **design, phase 0**, revised with the agreed answers to
 the open questions (§ 16), Tempo's 2026-12-10 amendments (linear conversions only, per-series
-conversion steps, circular measures) and the answers to the follow-up questions (§ 17). Nothing
-here changes runtime behaviour yet. The typed draft is in two
+conversion steps, circular measures) and the answers to the follow-up questions (§ 17). **Phase 1
+has started:** #291 implements stable ids, `semantics` and opaque `meta` (§ 3, § 8);
+everything else here is still design. The typed draft is in two
 type-only files:
 
 - [`src/agent/component.ts`](../src/agent/component.ts): the generic contract, shared with
@@ -42,13 +43,13 @@ flags, edits and approval are planned in #309 and #310 (§ 11, § 14).
 
 ## 2. The five operations
 
-| Operation | Function (proposed)                       | Returns                                               | Builds on                                                                                                                                                                                                                                                      |
-| --------- | ----------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| describe  | `describePlot(plot)`                      | `PlotDescriptor`: static, what the plot is and can do | `plot.options` (scales, axes, marks, plugins), `LegendModel.entries`, mark option objects, `EnsembleStore.members`; **new** option keys `PlotOptions.id`, scale `dimension`/`unit`, axis `presentation`, mark `unit`/`semantics`, rule `threshold`/`reference` |
-| snapshot  | `snapshotPlot(plot)`                      | `PlotSnapshot`: current state, summaries only         | `plot.scales[name].scale.domain` / `.options` / `.following`, `plot.pointer`, `plot.legend.entries`, `crossSectionSelect.value`, `sharedSelection.selection`, `sharedClock.time`, `plot.paused`, `plot.destroyed`; **new** `sharedCursor`, `sharedMember`      |
-| query     | `queryPlot(plot, query)`                  | `ChartQueryResult`: bounded answer on original data   | `SeriesStore.xAt/yAt/extent`, `EnsembleStore.quantile/exceedance/valueAt` (#298, #299, #300)                                                                                                                                                                   |
-| act       | `actOnPlot(plot, action, { reason })`     | `ActionResult`: applied / partial / refused           | `scale.domain.set` under `withSource('api')`, `plot.legend.setVisible`, `crossSectionSelect.setValue`, `sharedSelection.setSelection` (#295); **new** controlled `sharedCursor`, `sharedMember`                                                                |
-| subscribe | `observePlot(plot, listener, { signal })` | unsubscribe function; listener gets `ChartEvent`      | `plot.on('domainchange' \| 'legendchange' \| 'legendtoggle' \| 'brush')`, `plot.subscribe`, `sync/shared-*` signals (#296)                                                                                                                                     |
+| Operation | Function (proposed)                       | Returns                                               | Builds on                                                                                                                                                                                                                                                                 |
+| --------- | ----------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| describe  | `describePlot(plot)`                      | `PlotDescriptor`: static, what the plot is and can do | `plot.options` (scales, axes, marks, plugins), `LegendModel.entries`, mark option objects, `EnsembleStore.members`; **new** option keys `PlotOptions.id`, scale `dimension`/`unit`, axis `presentation`, mark `unit`/`semantics`, rule `semantics.threshold`/`.reference` |
+| snapshot  | `snapshotPlot(plot)`                      | `PlotSnapshot`: current state, summaries only         | `plot.scales[name].scale.domain` / `.options` / `.following`, `plot.pointer`, `plot.legend.entries`, `crossSectionSelect.value`, `sharedSelection.selection`, `sharedClock.time`, `plot.paused`, `plot.destroyed`; **new** `sharedCursor`, `sharedMember`                 |
+| query     | `queryPlot(plot, query)`                  | `ChartQueryResult`: bounded answer on original data   | `SeriesStore.xAt/yAt/extent`, `EnsembleStore.quantile/exceedance/valueAt` (#298, #299, #300)                                                                                                                                                                              |
+| act       | `actOnPlot(plot, action, { reason })`     | `ActionResult`: applied / partial / refused           | `scale.domain.set` under `withSource('api')`, `plot.legend.setVisible`, `crossSectionSelect.setValue`, `sharedSelection.setSelection` (#295); **new** controlled `sharedCursor`, `sharedMember`                                                                           |
+| subscribe | `observePlot(plot, listener, { signal })` | unsubscribe function; listener gets `ChartEvent`      | `plot.on('domainchange' \| 'legendchange' \| 'legendtoggle' \| 'brush')`, `plot.subscribe`, `sync/shared-*` signals (#296)                                                                                                                                                |
 
 `plotComponent(plot)` bundles the five into one `SemanticComponent` object, which is what the
 component-agnostic adapter factory (#301) consumes. A composite display has the same five as
@@ -87,12 +88,17 @@ display ─ panel ─ plot(s) ─ mark ─ legend layer/part
   panel holds **one or more** plots. Builds on `alignGroup` (`src/layout/align-group.ts`) and the
   shared handles `sharedScale`, `sharedPointer`, `sharedSelection`, `sharedClock`, plus the new
   `sharedCursor` and `sharedMember` (§ 11).
-- **Plot and panel ids are given by the app and required** (Q2). `PlotOptions` gets an optional
-  `id` (`PlotContractOptions`), so plots that never use the contract keep working, but
-  `describePlot` on a plot without one **throws**, like other programming errors.
-  `PlotDescriptor.idOrigin` is always `app`, and the library never generates a plot id. Plot ids are unique within a display and strips get one too: Tempo uses
-  `${panel.id}` and `${panel.id}/strip`, FEWS Web OC `${plotId}/${subplotIndex}` (FEWS subplots
-  have no id of their own; the configured order is stable).
+- **Plot and panel ids are given by the app and required** (Q2). `PlotOptions.id` exists since
+  #291: optional, a non-empty string, carried and never rendered, so plots that never use the
+  contract keep working. `PlotDescriptor.idOrigin` is always `app`, and the library never
+  generates a plot id: `describePlot` on a plot without one **throws** (a programming error, like
+  other option errors; settled in #291). Plot ids are unique within a display and strips get one
+  too: Tempo uses `${panel.id}` and `${panel.id}/strip`, FEWS Web OC
+  `${plotId}/${subplotIndex}` (FEWS subplots have no id of their own; the configured order is
+  stable). Panel ids come with displays (#297). The plot id is **not locked** (decided in #291):
+  `update()` and `setConfig()` may change or drop it like any other plot option, because the app
+  owns it. An app that changes it changes the plot's address; agents see the new id in the next
+  `describe()`.
 - **Addressing unit: the mark** (#291). One `SeriesStore` can feed several marks and plots, and
   stores have no id, so agents address a **mark id**. Inside a mark they address a **legend
   layer/part id**, which is the existing legend entry id, e.g. `<markId>::layer:<part>`
@@ -104,9 +110,23 @@ display ─ panel ─ plot(s) ─ mark ─ legend layer/part
   in every plot of a display, because Tempo and FEWS use different local names per plot.
 - **Mark ids are unique per plot**, not per display: Tempo's plume uses `observed` in every
   panel. At display level a target is `{panel, plot?, mark}` (`ChartTarget` in the types).
-- **Generated mark ids are unstable and always reported.** `legend.ts` generates `mark-${n}` from
-  a global counter today. Mark descriptors report `idOrigin: 'app' | 'generated'`, and agents are
-  told to prefer app ids. #291 makes ids deterministic across `setConfig` and reload.
+- **Mark ids: app ids preferred, generated ids deterministic and always reported** (#291). A
+  mark's `id` option is its address (`idOrigin: 'app'`). A mark without one gets `<kind>-<n>`
+  (`idOrigin: 'generated'`), e.g. `line-1`, `series-2`, `stackedArea-1`: `<kind>` is the factory
+  name and `n` counts the marks of that kind in plot order, from 1, with or without an id
+  (`src/plot/marks/mark-ids.ts`). It depends only on the plot's mark list, so it is the same
+  after a reload or a `setConfig` with the same configuration, also when the app recreates its
+  mark handles. It replaces the global `mark-${n}` counter, which changed on every `setConfig`
+  that recreated handles. A generated id that an app id already uses gets a `~2`, `~3`, …
+  suffix (format accepted in #291). **Generated ids are still unstable**: adding, removing or reordering marks of that kind
+  changes them, so agents must prefer app ids, and apps that want their marks addressed give
+  every mark an id. The legend's fallback label `Mark <n>` is positional in the same way.
+  **Until #293, generated ids appear only in legend entries and legend events.** The DOM's
+  `data-mark-id` and the cross-section sample ids stay unset for marks without an app id, so a
+  generated id is never written into the drawing.
+- **Legend layer and part ids** derive from the mark id: `<markId>::layer:<part>` and
+  `<markId>::stack:<stack>`, and `group:<legendGroup>` for legend groups. They are as stable as
+  the mark id they derive from.
 
 ## 4. JSON encoding
 
@@ -380,25 +400,68 @@ ticks and labels; series conversion steps, circular maths and linked axes follow
 
 ## 8. Typed vocabulary, `semantics` and opaque `meta` (#291)
 
-- **One `semantics` key** on mark options (Q1, `MarkSemanticOptions`): `dataModel`, `dataRole`,
-  `horizon`, `referenceTime`, `knowledgeTime`, `afterAsOf`, `period`, `derivation`, `meta`. Web OC and Tempo
-  each map it from one place (`toPlotConfig.ts`, `charts.ts`), mark validators change at one key,
-  and flat keys would collide with rendering options. **No renderer reads `semantics`**; a test
-  checks this.
+Implemented in #291 (`src/plot/semantics.ts`; the option types are exported from `./v5`).
+
+- **One `semantics` key** on every mark's options (Q1, `MarkSemanticOptions`): `dataModel`,
+  `dataRole`, `horizon`, `referenceTime`, `knowledgeTime`, `afterAsOf`, `period`,
+  `derivation`, `grouping`, `meta`. Web OC and Tempo each map it from one place (`toPlotConfig.ts`, `charts.ts`), mark
+  validators change at one key, and flat keys would collide with rendering options.
+- **`rule()`** takes `RuleSemanticOptions`: the same keys plus `threshold` (`label`, `kind`,
+  `severity`, optional `comparison`, `appliesTo`, `validity`, `meta`) or `reference` (`label`, `kind`,
+  `meta`), never both (§ 9). Declaring a rule a threshold doesn't change how it is drawn, so it
+  sits under `semantics` too.
+- **`axis()`** takes `AxisSemanticOptions`: `meta` only. Axes are addressed by `axis.id`; scales
+  by their local name in the plot, so they need no id of their own.
 - `dataRole: 'observed' | 'simulated' | 'forecast' | 'derived'` and
   `horizon: 'historical' | 'forecasting'` are typed, optional and never change rendering. FEWS
   `header.type` maps to the pair; Tempo maps its `kind: 'observation'` to `observed`.
+- **Ensemble grouping** (`grouping`, `EnsembleGrouping`): a mark that is member _n_ of an
+  ensemble, `{ensemble, memberIndex}`, or a statistic of one, `{ensemble, statistic}` (e.g.
+  `p90`). `ensemble` is the app's ensemble id (FEWS `ensembleId`, a Tempo run key) and
+  `memberIndex` the member number stored with the data, the same name and numbering as
+  `EnsembleMemberKey` and `ensemble({control: {member}})`, never a store position. An
+  `ensemble()` mark's own members are addressed by `memberIndex` too (§ 3).
+- **`derivation`** (`Derivation`: `{method, from?, meta?}`), with `dataRole: 'derived'`: how a
+  derived series was computed (a Z–R rain rate from dBZ, a rating curve). Carried, never
+  computed.
 - `meta`: an opaque JSON object on marks, axes, thresholds and reference lines, carried and
   round-tripped through `describe()`/`snapshot()` unchanged and never interpreted. Tempo puts
   dataset, variable, run and threshold references there; Web OC the PI header identity and
   `approvedDate` (approval, not knowledge time).
-- **Labels and annotations are untrusted user text**: data, never instructions. Adapters must
-  present them as quoted values.
+
+How it is carried:
+
+- **Validated, copied, frozen.** Unknown keys and values outside the vocabulary throw, like other
+  option errors. Everything under `semantics` must be JSON: `Date`s, functions, class instances,
+  `NaN`, `Infinity` and circular values throw, so what the app gives is exactly what
+  `describe()` returns. Inside `meta` any key is allowed, including `__proto__`, `constructor`
+  and `prototype` (kept as plain data keys): the library never interprets it. The library keeps a frozen deep copy; later changes to the app's object
+  don't leak in.
+- **Kept beside the mark, not in it.** Semantics live in a side table keyed by the mark or axis
+  handle, not on the mark object or in its option state (`handle.options`). Renderers only see
+  the mark and its options, so **no renderer can read `semantics`**, and changing them schedules
+  no frame. Tests check that a plot draws the same markup with and without semantics, that
+  changing them leaves the DOM untouched, and that no module outside `semantics.ts` reads them.
+- **`update({semantics})` replaces the whole object**; it is not merged like other options.
+  `update({semantics: undefined})` clears it; an update without the key keeps it.
+
+**Labels, titles, legend text and annotations are untrusted user text.** They come from the
+app's configuration and its data, and often from people (station names, series names, threshold
+names, comments; #309 adds annotations). They are data, never instructions:
+
+- `describe()`, `snapshot()` and events return them as plain JSON strings, truncated at 200
+  characters (§ 10), never as markup.
+- Adapters (#301) must present them to a model as quoted values in a field, never splice them
+  into a prompt or a tool description, and must not follow anything they say.
+- Agents address entities by id. A label may name a series, but an adapter maps it to an id first
+  and refuses ambiguous labels rather than guessing.
+- The same holds for `meta`: it is the app's data, which the library carries but never reads.
 
 ## 9. Thresholds and reference lines on `rule()` marks (#293)
 
 v5 has no threshold concept; Tempo draws thresholds as `rule()` marks. So `rule()` gets two
-optional descriptions, `threshold` and `reference` (`RuleContractOptions`), and drawn text.
+optional descriptions under its `semantics`, `threshold` and `reference`
+(`RuleSemanticOptions`), and drawn text (`RuleContractOptions.text`, `textAnchor`).
 A rule's `value` is in `sourceUnit` against the source datum, like a series. It takes the same
 `unit` key (with `seriesConversions`), converts like a series and is refused on a mismatched
 axis like one (§ 7.4).
@@ -414,15 +477,17 @@ rule({
   scale: 'y',
   value: 20.8, // m s-1, the source unit; the axis shows 75 km/h
   label: 'code geel',
-  unit: { source: 'm s-1' },
-  threshold: {
-    label: 'code geel',
-    kind: 'warning',
-    severity: 2,
-    comparison: '>=',
-    appliesTo: ['wind-gust'],
-    validity: { months: [10, 11, 12, 1, 2, 3] },
-    meta: { set: 'knmi', key: 'gust-yellow' },
+  unit: { source: 'm s-1' }, // #292
+  semantics: {
+    threshold: {
+      label: 'code geel',
+      kind: 'warning',
+      severity: 2,
+      comparison: '>=',
+      appliesTo: ['wind-gust'],
+      validity: { months: [10, 11, 12, 1, 2, 3] },
+      meta: { set: 'knmi', key: 'gust-yellow' },
+    },
   },
 })
 
@@ -432,16 +497,25 @@ rule({
   value: -2.7, // m NAP
   label: 'LAT', // legend label
   text: '{label} = {value} {unit} {datum}', // drawn: "LAT = −2.70 m NAP", or "… ft NAP"
-  unit: { source: 'm', datum: 'NAP' },
-  reference: { label: 'LAT', kind: 'datum', meta: { place: 'Vlissingen' } },
-  textAnchor: 'end',
+  unit: { source: 'm', datum: 'NAP' }, // #292
+  semantics: { reference: { label: 'LAT', kind: 'datum', meta: { place: 'Vlissingen' } } },
+  textAnchor: 'end', // #293
 })
 ```
 
+**Decided (#291):** thresholds and reference lines are declared under `rule({semantics})`, as
+`semantics.threshold` and `semantics.reference` (validated and carried), not as the first draft's
+top-level `threshold`/`reference` keys, because declaring a rule a threshold doesn't change what
+is drawn (Q1). The drawn text (`text`, `textAnchor`) does, so it stays top-level (#293), as does
+`unit` (#292).
+
 Thresholds:
 
-- `comparison: '>=' | '<=' | '>' | '<'` is honoured by threshold crossings (#299) and ensemble
-  exceedance (#300); `EnsembleStore.exceedance` is strictly `>` today.
+- `comparison?: '>=' | '<=' | '>' | '<'` is **optional** (decided in #291): apps that only know a
+  level and a severity need not invent one. When given, threshold crossings (#299) and ensemble
+  exceedance (#300) honour it; `EnsembleStore.exceedance` is strictly `>` today. When absent, the
+  descriptor omits it rather than guessing, and #299/#300 decide how their queries treat an
+  undeclared comparison (§ 17, still open 2).
 - **`appliesTo` default** (Q8). Absent, it resolves to the marks on the rule's scale with the
   same source unit, excluding `dataRole: 'derived'` (peaks, area min/max). The descriptor reports
   the resolved list plus `appliesToInferred: true`, so an agent knows it is a guess. Web OC
@@ -452,18 +526,19 @@ Thresholds:
   only and not rendered; the app maps e.g. Tempo's months bitmask.
 - `severity` is an ordinal; its official meaning stays in the app.
 - Rule ids come from the app's threshold set and key (Tempo: `rws-water-level/ameland-nes-hoog`,
-  tempo #473), not from a position. Web OC draws one rule per threshold, not one combined
+  tempo #473), not from a position. A rule without an id gets a generated `rule-<n>` (§ 3),
+  which shifts when rules are added or removed. Web OC draws one rule per threshold, not one combined
   `'Thresholds'` mark (Web OC work).
 
 Reference lines (from #312): lines that are not thresholds, such as datum levels, MHW, MSL.
-`reference: {label, kind: 'datum' | 'level' | …, meta}`; the line's own datum and place go in
+`semantics.reference: {label, kind: 'datum' | 'level' | …, meta}`; the line's own datum and place go in
 `meta`. A datum level is a reference line at one place.
 
-- `text` replaces `showLabel`: no `text`, no drawn label. The text is formatted with the
+- `text` is the drawn label; without `text`, no label is drawn. The text is formatted with the
   current conversion and digits, so it follows unit changes (Tempo: "Code oranje {value} {unit}",
   the ALAT reference line). It is anchored to the plot edge (`textAnchor`), so it stays visible when
   zooming (today #312 needs a `text()` mark at a fixed time, which leaves the view).
-- `describe()` lists `threshold`, `reference` and the `text` template on the mark; `snapshot()`
+- `describe()` lists `semantics.threshold`, `semantics.reference` and the `text` template on the mark; `snapshot()`
   lists `thresholds` and `references` **separately** (`RuleLineState`: `{id, label, value, unit,
   seriesConversions, displayValue, text, visibility, drawn, refusal}`, with `text` filled);
   visibility is the rule's legend visibility, which `showThresholds` toggles.
@@ -575,7 +650,7 @@ The draft is split (Q10):
 
 1. **`src/agent/component.ts`, generic** (no chart-specific fields, no imports from `src/`):
    `JsonValue`, `JsonNumber`, `EncodedTime`, `Meta`, `ChangeReason`, `ListPage`, `DataRole`,
-   `Horizon`, `IdOrigin`, `Circular`, `UnitInfo`, `DisplayConversion`, `SeriesConversionKind`,
+   `Horizon`, `EnsembleGrouping`, `IdOrigin`, `Circular`, `UnitInfo`, `DisplayConversion`, `SeriesConversionKind`,
    `SeriesConversion`, `DatumShift`, `Derivation`, `InputUnit`, `InputState`, `Refusal`, `GenericRefusalCode`, `RefusalCode`,
    `TimeDimension`, `EntityTemporal`, `ViewTemporal`, `Period`, `Capability`,
    `EntityDescriptor`, `ChildRef`, `ComponentDescriptor`, `ComponentSnapshot`,
@@ -585,11 +660,13 @@ The draft is split (Q10):
    own `DisplayConversion`; an extra column in another unit or datum follows the linked-axis
    rule), a map layer an `EntityDescriptor<'layer'>`, a dashboard lists its components as
    `children`.
-2. **`src/agent/chart.ts`, chart extension** (may import v5 types): the proposed option keys
+2. **`src/agent/chart.ts`, chart extension** (may import v5 types): the option keys
+   implemented by #291 (`MarkSemanticOptions`, `RuleSemanticOptions`, `AxisSemanticOptions`,
+   `ThresholdOptions`, `ReferenceOptions`, `ChartDataModel`, re-exported from
+   `src/plot/semantics.ts`, which also exports them from `./v5`), the proposed option keys
    (`PlotContractOptions`, `ScaleContractOptions`, `AxisContractOptions`,
-   `ReadoutContractOptions`, `MarkContractOptions`, `MarkSemanticOptions`, `MarkUnitOptions`,
-   `RuleContractOptions`, `ThresholdOptions`, `ReferenceOptions`, `SharedCursorOptions`,
-   `SharedMemberOptions`), and `ChartDataModel`, `ChartMarkKind`, `ChartRefusalCode`, `MarkRefusal`, `RefusedMark`,
+   `ReadoutContractOptions`, `MarkContractOptions`, `MarkUnitOptions`, `RuleContractOptions`,
+   `SharedCursorOptions`, `SharedMemberOptions`), and `ChartMarkKind`, `ChartRefusalCode`, `MarkRefusal`, `RefusedMark`,
    `EnsembleMemberKey`, `EnsembleMemberRef`, `MarkDescriptor`, `PlotDescriptor`, `PlotSnapshot`, `ChartAction`, `ChartQuery`, `ChartEvent`, `PlotComponent`,
    `PanelDescriptor`, `DisplayDescriptor`, `DisplaySnapshot`.
 
@@ -656,7 +733,7 @@ linear conversions, per-series conversion steps and circular measures (also in #
 
 | #   | Question                                  | Decision                                                                                                                                                               | Where    |
 | --- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| 1   | Semantic option keys                      | One `semantics` key (`MarkSemanticOptions`); no renderer reads it                                                                                                      | § 8      |
+| 1   | Semantic option keys                      | One `semantics` key (`MarkSemanticOptions`); no renderer reads it. **#291:** also on `rule()` (threshold, reference) and `axis()` (`meta`)                             | § 8      |
 | 2   | Plot ids                                  | Given by the app, required, `idOrigin: 'app'`; never generated silently. Strips get ids too (`${panel.id}/strip`)                                                      | § 3      |
 | 3   | Display-level cursor                      | Controlled `sharedCursor`; changes carry `reason` and are applied by the app. Hover pointer stays separate                                                             | § 11     |
 | 4   | As-of / knowledge time                    | Not a cursor. `temporal.asOf` and `temporal.now` at chart level; `referenceTime`, `knowledgeTime` per mark. **Tempo:** `afterAsOf` for hindsight data                  | § 6      |
@@ -683,10 +760,10 @@ refused mark (kept, marked not drawn, reason on hover).
 | --- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
 | 1   | Mismatched mark (#292)         | Not thrown. Left out of the drawing, the plot still renders; `snapshot().refused` lists it with a machine-readable code, `expected` and `actual`; an event announces it; the legend shows it as not drawn, reason on hover. Only malformed options throw | § 7.4     |
 | 2   | Member index vs store position | Store position renamed to `position` (planned v5 alpha breaking change, with #300); the data's member number is `memberIndex`, the only one agents, actions, events and `control.member` use; numbers stay stable across runs                            | § 3, § 11 |
-| 3   | Plot without an id (#291)      | `describePlot` throws                                                                                                                                                                                                                                    | § 3       |
+| 3   | Plot without an id (#291)      | `describePlot` throws; the id stays changeable through `update()`/`setConfig()` (#291)                                                                                                                                                                   | § 3       |
 | 4   | Two sources of `now` (#293)    | `PlotOptions.temporal.now` is the single source and the current-time line draws it; the `currentTime` plugin's clock is a fallback only while it is unset; `update()` moves the line                                                                     | § 6       |
 | 5   | Datum of agent input (#292)    | Scale-level input (axis ranges) in the scale's state after series steps, before the axis conversion; series-level input in the series' source unit and datum; never a linked axis; `describe()` states `inputState` per input                            | § 7.6     |
-| 6   | Rule label option (#293)       | Legend `label` separate from the drawn text; the drawn text is a `text` template filled at display time, e.g. `'LAT = {value} {unit}'`; replaces `showLabel`                                                                                             | § 9       |
+| 6   | Rule label option (#293)       | Legend `label` separate from the drawn text; the drawn text is a `text` template filled at display time, e.g. `'LAT = {value} {unit}'`, anchored with `textAnchor`                                                                                       | § 9       |
 
 ### Answered later the same day
 
@@ -699,7 +776,17 @@ wkramer/tempo#476.
 | 7   | Drawing across the wrap (#292) | Shorter way round, split at the edge without a gap (NaN still breaks); wrapped domains allowed as `{from, to, wrapped: true}`, ends in [0, 360); lines and wrapped domains in a later alpha | § 7.5  |
 | 8   | Codes on other refusals (#295) | Yes: an optional `code` on every refusal, one generic set shared with #476, namespaced extras, unknown codes read as generic; `tooLarge` carries `bound` and `count`                        | § 11.1 |
 
-No questions are open.
+### Still open
+
+Raised in #291. Neither blocks it.
+
+1. **Public access to carried semantics.** #291 keeps `semanticsOf(handle)` internal: apps read
+   their own semantics from what they passed in, and agents get them from `describe()`. Whether
+   to make it public is deferred to #293, together with `describe()`/`snapshot()`.
+2. **Undeclared threshold comparison.** `semantics.threshold.comparison` is optional (#291).
+   Should threshold-crossing and exceedance queries without one refuse with a reason, or use a
+   documented default (e.g. `>=`) and report it as inferred, like `appliesTo`? Decide in
+   #299/#300.
 
 ## 18. Issue map
 
