@@ -8,6 +8,8 @@ import {
   crossSectionSelect,
   direction,
   heatmap,
+  histogram,
+  createTable,
   createSeries,
   crosshair,
   ensemble,
@@ -900,5 +902,58 @@ describe('unit model (#292)', () => {
     )
     withSource('reset', () => level.update({}))
     expect(level.domain.get()).toEqual([1.2, 2.4])
+  })
+
+  test('a histogram unit describes the binned values on the bin axis (#292)', async () => {
+    const data = createTable({ row: [0, 1, 2, 3], level: [0.2, 0.4, 1.2, 1.6] })
+    const nap = linearScale({ unit: { source: 'm', datum: 'NAP', display: foot } })
+    const count = linearScale()
+    const current = plot({
+      directions: { nap: 'x', count: 'y' },
+      scales: { nap, count },
+      marks: [
+        histogram(data, {
+          id: 'levels',
+          x: 'level',
+          scales: { x: 'nap', y: 'count' },
+          bins: [0, 1, 2],
+          unit: {
+            source: 'm',
+            datum: 'gauge',
+            seriesConversions: [{ kind: 'datum', scale: 1, offset: 10, from: 'gauge', to: 'NAP' }],
+          },
+        }),
+      ],
+    })
+    await frame()
+    // The count axis declares no unit and is not compared; the bins are drawn after the step.
+    expect(refusedMarks(current)).toEqual([])
+    expect(nap.domain.get()).toEqual([10, 12])
+    // A display change moves labels, never bin membership.
+    const [mark] = current.options.get().resolved.marks as [ReturnType<typeof histogram>]
+    const before = mark.bins
+    nap.update({ unit: { source: 'm', datum: 'NAP', display: metre } })
+    await frame()
+    expect(mark.bins).toEqual(before)
+    // A histogram in another datum is refused as a datum mismatch.
+    current.update({
+      marks: [
+        histogram(data, {
+          id: 'gauge',
+          x: 'level',
+          scales: { x: 'nap', y: 'count' },
+          bins: [0, 1, 2],
+          unit: { source: 'm', datum: 'gauge' },
+        }),
+      ],
+    })
+    await frame()
+    expect(refusedMarks(current)).toMatchObject([{ markId: 'gauge', code: 'datumMismatch' }])
+    // A histogram without unit (e.g. a rank histogram) is drawn without a refusal.
+    current.update({
+      marks: [histogram(data, { x: 'level', scales: { x: 'nap', y: 'count' }, bins: [0, 1, 2] })],
+    })
+    await frame()
+    expect(refusedMarks(current)).toEqual([])
   })
 })

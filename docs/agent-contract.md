@@ -441,8 +441,13 @@ from °C to K drops the °C offset); the other `unit` keys merge like other scal
   (`formatValue(display, {source, …})`); `formatRange` gets `sourceRange`.
 
 **Which scale a mark's unit is compared with** (decided). Only the scale its value is plotted
-on: a rule's `scale`, the value axis of a bar or histogram (x when horizontal), and y for line,
-series, band, stacked area, ensemble and text marks. Direction, arrow, heatmap and progress
+on: a rule's `scale`, the value axis of a bar (x when horizontal), the bin axis of a histogram,
+and y for line, series, band, stacked area, ensemble and text marks. A histogram's plain `unit`
+describes the binned values: it is compared with the bin axis, and its steps and the display
+conversion apply to the bin edges; counts have no unit and the count axis is never compared
+([Tempo, #292](https://github.com/Deltares/fews-web-oc-charts/issues/292#issuecomment-7679589323)).
+Bins are counted on the stored values, so a display-unit change moves labels and edges, never bin
+membership. A histogram without `unit` is drawn as before. Direction, arrow, heatmap and progress
 values are not positional: their unit is carried (e.g. `circular` on a wind-direction strip
 under a y scale in m/s) and not compared with a position scale; a colour or value encoding that
 declares a unit is the place to compare them once one exists. Marks with a unit on both scales

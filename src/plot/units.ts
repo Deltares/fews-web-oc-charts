@@ -40,8 +40,8 @@ export interface MarkUnitInput {
   /**
    * Unit, datum and per-series conversion steps of the stored values. Rendering option: it is
    * compared with, and its steps apply to, the scale the mark's value is plotted on (y for line,
-   * series, band, area, ensemble and text; the value axis of a bar or histogram; a rule's
-   * scale). Direction, arrow and heatmap values are not positional and are only carried. Use
+   * series, band, area, ensemble and text; the value axis of a bar; the bin axis of a
+   * histogram; a rule's scale). Direction, arrow and heatmap values are not positional and are only carried. Use
    * `{x, y}` for marks with a unit on both scales (profiles, scatter plots). A mismatched mark is
    * not drawn (it is refused, not thrown). `update()` replaces it as a whole.
    */
@@ -138,16 +138,19 @@ function stringField(mark: object, key: string): string | undefined {
 
 /**
  * The role whose scale a mark's value is plotted on (decided with Tempo, #292): a rule's scale,
- * the value axis of a bar or histogram, y for other positional marks, and none for marks whose
- * value is not positional (direction, arrows, heatmap, progress).
+ * the value axis of a bar, the bin axis of a histogram (its stored values are the binned values;
+ * counts have no unit), y for other positional marks, and none for marks whose value is not
+ * positional (direction, arrows, heatmap, progress).
  */
 function valueScaleName(mark: object): string | undefined {
   const definition = findMarkDefinition(mark)
   switch (definition?.name) {
     case 'rule':
       return stringField(mark, 'scale')
-    case 'bar':
-    case 'histogram': {
+    case 'histogram':
+      // `x` is the bin axis in either orientation.
+      return stringField(mark, 'x')
+    case 'bar': {
       const options = (mark as { options?: { get(): { resolved: { orientation?: string } } } })
         .options
       const horizontal = options?.get().resolved.orientation === 'horizontal'
