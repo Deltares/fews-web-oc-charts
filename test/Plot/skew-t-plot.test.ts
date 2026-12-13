@@ -217,6 +217,47 @@ describe('supported skew-T coordinate system', () => {
     expect(Number(temperature.domain.get()[1])).toBeCloseTo(30 * Math.log(10))
   })
 
+  test('draws a sounding with a temperature factor step on the isotherms (#292)', async () => {
+    const temperature = linearScale({ domain: [-40, 50], unit: { source: '°C' } })
+    const pressure = logScale({ domain: [100, 1000], reverse: true, unit: { source: 'hPa' } })
+    const fahrenheit = {
+      source: '°F',
+      seriesConversions: [
+        { kind: 'unit' as const, scale: 5 / 9, offset: -160 / 9, from: '°F', to: '°C' },
+      ],
+    }
+    const pascal = {
+      source: 'Pa',
+      seriesConversions: [{ kind: 'unit' as const, scale: 0.01, offset: 0, from: 'Pa', to: 'hPa' }],
+    }
+    const current = plot({
+      scales: { t: temperature, p: pressure },
+      marks: [
+        line({
+          id: 'sounding',
+          x: 't',
+          y: 'p',
+          xValues: [68, -4],
+          yValues: [100000, 30000],
+          unit: { x: fahrenheit, y: pascal },
+        }),
+      ],
+    })
+    await frame()
+    const d = current.element.querySelector('[data-mark-id="sounding"][data-mark="line"]')!
+    const points = [...d.getAttribute('d')!.matchAll(/[ML]([\d.-]+),([\d.-]+)/g)].map((match) => [
+      Number(match[1]),
+      Number(match[2]),
+    ])
+    // 68 °F = 20 °C at 1000 hPa, -4 °F = -20 °C at 300 hPa.
+    const bottom = current.project(20, 1000)
+    const top = current.project(-20, 300)
+    expect(points[0][0]).toBeCloseTo(bottom.x, 3)
+    expect(points[0][1]).toBeCloseTo(bottom.y, 3)
+    expect(points[1][0]).toBeCloseTo(top.x, 3)
+    expect(points[1][1]).toBeCloseTo(top.y, 3)
+  })
+
   test('autoscales bottom-edge temperature extents with the shear, including visible windows', async () => {
     const temperature = linearScale()
     const pressure = logScale({ domain: [100, 1000], reverse: true })

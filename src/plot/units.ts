@@ -147,9 +147,14 @@ function valueScaleName(mark: object): string | undefined {
   switch (definition?.name) {
     case 'rule':
       return stringField(mark, 'scale')
-    case 'histogram':
-      // `x` is the bin axis in either orientation.
-      return stringField(mark, 'x')
+    case 'histogram': {
+      // The configured `scales.x` is the bin axis in either orientation (the mark's `x` getter is
+      // the physical x scale, which is the count axis when horizontal).
+      const options = (mark as { options?: { get(): { resolved: { scales?: { x?: string } } } } })
+        .options
+      const bins = options?.get().resolved.scales?.x
+      return typeof bins === 'string' && bins ? bins : undefined
+    }
     case 'bar': {
       const options = (mark as { options?: { get(): { resolved: { orientation?: string } } } })
         .options
@@ -244,7 +249,20 @@ function convertedBinding(base: ScaleBinding, step: { scale: number; offset: num
     },
   }
   cache.set(key, binding)
+  plainBindings.set(binding, base)
   return binding
+}
+
+const plainBindings = new WeakMap<ScaleBinding, ScaleBinding>()
+
+/**
+ * The plot's own binding behind one that applies a mark's steps, or the binding itself. For
+ * coordinate systems that combine coordinates before projecting (skew-T adds a pressure-dependent
+ * offset to the temperature): convert the values with `markValueInScale` first, then project
+ * with these.
+ */
+export function plainBinding(binding: ScaleBinding): ScaleBinding {
+  return plainBindings.get(binding) ?? binding
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { MarkPatch } from '../../units.js'
+import { markValueInScale, plainBinding, type MarkPatch } from '../../units.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import type { SeriesStore } from '../../../data-store/series.js'
 import { registerMark } from '../marks.js'
@@ -306,8 +306,16 @@ function createLineRenderer(): MarkRenderer<LineLikeMark> {
           mark.digits === undefined ? value : Number(value.toFixed(mark.digits))
         const angle = polar ? xScale.project(xValue) : 0
         const radius = polar ? yScale.project(yValue) : 0
+        // The skew offset is added in the scales' state, so the mark's steps are applied to the
+        // values first and the plot's own bindings project them (#292).
         const sounding = skewT
-          ? projectSkewTPoint(xScale, yScale, Number(xValue), Number(yValue), context.skew!)
+          ? projectSkewTPoint(
+              plainBinding(xScale),
+              plainBinding(yScale),
+              Number(markValueInScale(mark, mark.x, xValue)),
+              Number(markValueInScale(mark, mark.y, yValue)),
+              context.skew!,
+            )
           : undefined
         let unroundedX: number
         let unroundedY: number

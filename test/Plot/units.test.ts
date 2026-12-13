@@ -956,4 +956,58 @@ describe('unit model (#292)', () => {
     await frame()
     expect(refusedMarks(current)).toEqual([])
   })
+
+  test('a horizontal histogram compares its unit with the bin axis (#292)', async () => {
+    const data = createTable({ row: [0, 1, 2, 3], level: [0.2, 0.4, 1.2, 1.6] })
+    const nap = linearScale({ unit: { source: 'm', datum: 'NAP' } })
+    const count = linearScale()
+    const current = plot({
+      directions: { count: 'x', nap: 'y' },
+      scales: { nap, count },
+      marks: [
+        histogram(data, {
+          id: 'levels',
+          x: 'level',
+          orientation: 'horizontal',
+          scales: { x: 'nap', y: 'count' },
+          bins: [0, 1, 2],
+          unit: {
+            source: 'm',
+            datum: 'gauge',
+            seriesConversions: [{ kind: 'datum', scale: 1, offset: 10, from: 'gauge', to: 'NAP' }],
+          },
+        }),
+      ],
+    })
+    await frame()
+    expect(refusedMarks(current)).toEqual([])
+    expect(nap.domain.get()).toEqual([10, 12])
+    expect(count.domain.get()).toEqual([0, 2])
+  })
+
+  test('a negative step factor on the bin axis mirrors the bins (#292)', async () => {
+    const data = createTable({ row: [0, 1, 2, 3], level: [0.2, 0.4, 1.2, 1.6] })
+    const depth = linearScale({ unit: { source: 'm', datum: 'surface' } })
+    const current = plot({
+      directions: { depth: 'x', count: 'y' },
+      scales: { depth, count: linearScale() },
+      marks: [
+        histogram(data, {
+          x: 'level',
+          scales: { x: 'depth', y: 'count' },
+          bins: [0, 1, 2],
+          unit: {
+            source: 'm',
+            datum: 'gauge',
+            seriesConversions: [
+              { kind: 'datum', scale: -1, offset: 10, from: 'gauge', to: 'surface' },
+            ],
+          },
+        }),
+      ],
+    })
+    await frame()
+    expect(refusedMarks(current)).toEqual([])
+    expect(depth.domain.get()).toEqual([8, 10])
+  })
 })
