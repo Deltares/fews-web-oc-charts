@@ -13,7 +13,9 @@ import type { DomainChangeSource } from '../core/runtime.js'
 import type { BrushSelectionMode } from '../plot/plugins/brush/brush.js'
 import type { LegendActionSource, LegendVisibility } from '../plot/plugins/legend/legend.js'
 import type { ScaleKind } from '../scales/scale.js'
-import type { MarkUnitOptions, ScaleUnitOptions } from '../scales/units.js'
+import type { ScaleUnitOptions } from '../scales/units.js'
+export type { MarkUnitsByScale, MarkUnitSpec } from '../plot/units.js'
+import type { MarkUnitSpec } from '../plot/units.js'
 import type { SharedClock } from '../sync/shared-clock.js'
 import type {
   AxisSemanticOptions,
@@ -166,13 +168,15 @@ export interface ReadoutContractOptions {
 /**
  * The contract keys on every mark's options. `id` (exists, optional) is the mark's address; a
  * mark without one gets a generated `<kind>-<n>` id, reported as `idOrigin: 'generated'`.
- * `semantics` (#291) and `unit` (#292) are implemented. A mark's `unit` is compared with every
- * scale of the mark that declares a `unit`; its steps apply to those scales. A mark or scale
- * without `unit` is not compared (unknown is not wrong).
+ * `semantics` (#291) and `unit` (#292) are implemented. A mark's `unit` is compared only with
+ * the scale its value is plotted on (y for line-like marks, the value axis of bars, a rule's
+ * scale), or per scale with `{x, y}`; its steps apply to that scale only. Direction, arrow and
+ * heatmap values are carried, not compared with a position scale. On a scale without `unit`, a
+ * plain mark is drawn and one with a datum or steps is refused (decided on #292).
  */
 export interface MarkContractOptions {
   id?: string
-  unit?: MarkUnitOptions
+  unit?: MarkUnitSpec
   semantics?: MarkSemanticOptions
 }
 
@@ -487,7 +491,7 @@ export interface RuleLineState {
   readonly seriesConversions?: readonly SeriesConversion[]
   /** The value as people read it on the primary axis. */
   readonly displayValue?: JsonNumber
-  /** The drawn text, with its `text` template filled, e.g. `LAT = −2.70 m`. */
+  /** The drawn text, with its `text` template filled, e.g. `LAT = -2.70 m`. */
   readonly text?: string
   readonly visibility: LegendVisibility
   readonly drawn: boolean

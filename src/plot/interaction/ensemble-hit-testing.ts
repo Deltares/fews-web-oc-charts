@@ -231,7 +231,7 @@ export function ensembleHits(
   const statistics = ensembleStatistics(options, store)
   const reported = reportedStatistics(statistics, index)
   const parts = drawnParts(statistics, options, store, index)
-  const circular = markUnitOf(mark)?.circular
+  const circular = (markUnitOf(mark) ?? markUnitOf(mark, mark.y))?.circular
   if (circular) {
     // Directions (#292): the read-out mean is the circular mean of the members (350° and 10°
     // average to 0°, not 180°). The drawn mean line is unchanged until wrap drawing lands.

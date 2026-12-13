@@ -25,7 +25,12 @@ import { svgElement } from '../../rendering/svg.js'
 import { markerSymbolPath, markerSymbolRotation } from '../../marks/line/marker-symbol.js'
 import { resolveMarkColor } from '../../../theme/color-contrast.js'
 import { accent } from '../../marks/mark-definition.js'
-import { markScaleBindings, markValueInScale, readScaleText } from '../../units.js'
+import {
+  markDisplayValue,
+  markScaleBindings,
+  markValueInScale,
+  readScaleText,
+} from '../../units.js'
 import { applyFont } from '../../../theme/theme.js'
 
 interface CrossSectionValidationContext {
@@ -177,7 +182,7 @@ function drawable(
   if (xScale.scale.kind === 'log' && xValue <= 0) return false
   if (yScale.scale.kind === 'log' && yValue <= 0) return false
   const domain = yScale.scale.domain.get()
-  const state = markValueInScale(mark, yScale, yValue)
+  const state = markValueInScale(mark, mark.y, yValue)
   return state >= Number(domain[0]) && state <= Number(domain[1])
 }
 
@@ -192,12 +197,16 @@ function labelText(
   const interval = Math.abs(Number(domain[1]) - Number(domain[0])) / 100
   const digits =
     mark.digits ?? (interval > 0 ? Math.max(0, Math.min(15, precisionFixed(interval))) : 2)
-  // With a display conversion (#292) the sample reads like every other read-out.
+  // The sample is labelled in the scale's state (after the mark's steps), and with a display
+  // conversion (#292) like every other read-out.
+  const state = markValueInScale(mark, mark.y, sample.yValue)
   const defaultText = yScale.scale.options.get().resolved.unit?.display
-    ? readScaleText(markValueInScale(mark, yScale, sample.yValue), yScale.scale)
-    : sample.yValue.toFixed(digits)
+    ? readScaleText(state, yScale.scale)
+    : state.toFixed(digits)
   if (!formatValue) return defaultText
-  const text = formatValue(sample.yValue, {
+  const shown = markDisplayValue(mark, mark.y, yScale.scale, sample.yValue)
+  const text = formatValue(shown, {
+    source: sample.yValue,
     mark,
     x: sample.xValue,
     index: sample.index,

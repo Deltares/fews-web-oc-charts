@@ -117,13 +117,21 @@ function numericTicks(
     // Ticks nice in the display unit (#292), labelled with the display value.
     const values = binding.ticks(ticks).map(Number)
     const domain = binding.scale.domain.get().map((value) => toDisplay(Number(value), display))
-    const step = tickStep(Math.min(...domain), Math.max(...domain), ticks)
-    const precision = precisionFixed(step)
+    // Log ticks span decades, so one fixed precision would repeat labels: use significant digits.
+    const formatNumber =
+      binding.scale.kind === 'log'
+        ? numbers.format('~g')
+        : numbers.format(
+            `,.${precisionFixed(tickStep(Math.min(...domain), Math.max(...domain), ticks))}f`,
+          )
+    const span = Math.abs(domain[1] - domain[0])
+    const shown = (value: number) => {
+      const converted = toDisplay(value, display)
+      return Math.abs(converted) <= span * 1e-12 ? 0 : converted
+    }
     renderer.tickValues(values)
     renderer.tickFormat(
-      (value) =>
-        options.format?.(toDisplay(Number(value), display)) ??
-        numbers.format(`,.${precision}f`)(toDisplay(Number(value), display)),
+      (value) => options.format?.(shown(Number(value))) ?? formatNumber(shown(Number(value))),
     )
     return
   }

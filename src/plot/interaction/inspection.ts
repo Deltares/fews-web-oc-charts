@@ -32,14 +32,13 @@ function layerCoordinates(
   scaleName: string,
   snap: CrosshairSnapOptions | undefined,
   layers: readonly CrosshairLayerGuide[],
-  binding: ScaleBinding | undefined,
 ) {
   if (axis !== 'y' || !layers.length) return undefined
   if (scaleName !== snap?.mark.y) return []
   return layers.map(({ hit, py }) => ({
     axis,
     scale: scaleName,
-    value: markValueInScale(snap.mark, binding, hit.upper),
+    value: markValueInScale(snap.mark, scaleName, hit.upper),
     digits: 2,
     position: py,
     layerId: hit.layerId,
@@ -56,7 +55,8 @@ function coordinateValue(
   resolved: { readonly x: number; readonly y: number },
 ) {
   // Coordinates are in the scale's state: a snapped hit's stored value goes through its steps.
-  if (hit && snap?.mark[axis] === scaleName) return markValueInScale(snap.mark, binding, hit[axis])
+  if (hit && snap?.mark[axis] === scaleName)
+    return markValueInScale(snap.mark, scaleName, hit[axis])
   if (binding.scale.kind !== 'band') return binding.invert(resolved[axis])
   return domain.reduce((closest, value) =>
     Math.abs(binding.project(value) - resolved[axis]) <
@@ -101,13 +101,7 @@ function coordinatesForAxis(
   if (!visible) return []
   const scaleName = options.labels?.[axis]
   if (!scaleName) return []
-  const layerValues = layerCoordinates(
-    axis,
-    scaleName,
-    options.snap,
-    layers,
-    context.scales[scaleName],
-  )
+  const layerValues = layerCoordinates(axis, scaleName, options.snap, layers)
   if (layerValues) return layerValues
   if (!axes.includes(axis)) return []
   const binding = context.scales[scaleName]

@@ -39,6 +39,13 @@ export interface TooltipFormatContext {
   readonly digits: number | undefined
   /** Text before this hook; range defaults use formatted endpoints without units. */
   readonly defaultText: string
+  /**
+   * `formatValue`: the stored value. The hook's first argument is the value as people read it,
+   * after the mark's conversion steps and the scale's display conversion (#292).
+   */
+  readonly source?: ScaleValue
+  /** `formatRange`: the stored bounds; the hook's arguments are the displayed ones (#292). */
+  readonly sourceRange?: readonly [ScaleValue, ScaleValue]
 }
 
 export type TooltipValueFormatter = (value: ScaleValue, context: TooltipFormatContext) => string

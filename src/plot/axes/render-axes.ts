@@ -21,8 +21,18 @@ export function tickFormatter(
   if (display) {
     // Ticks read in the display unit (#292); `format` then receives the display value.
     const formatter = new Intl.NumberFormat(config.locale, { maximumSignificantDigits: 6 })
-    const shown = (value: ScaleValue) =>
-      typeof value === 'number' ? toDisplay(value, display) : value
+    // Mapping a tick back and forth leaves float drift; a tick that is zero in display reads 0.
+    const span = Math.abs(
+      binding.scale.domain
+        .get()
+        .map((value) => toDisplay(Number(value), display))
+        .reduce((a, b) => b - a),
+    )
+    const shown = (value: ScaleValue) => {
+      if (typeof value !== 'number') return value
+      const converted = toDisplay(value, display)
+      return Math.abs(converted) <= span * 1e-12 ? 0 : converted
+    }
     return options.format
       ? (value) => options.format!(shown(value))
       : (value) => {

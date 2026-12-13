@@ -415,39 +415,62 @@ mark kinds accept it and `update({unit})` on updatable marks replaces it as a wh
 **Scale conversion.** `unit: {source, quantity?, datum?, difference?, circular?, display?}`
 with `display: {unit, scale, offset?, digits, origin?}` (`offset` default 0, `origin` default
 `app`). Time and band scales take no `unit`. `display` is allowed on linear, log and radial
-scales; on log and radial scales only a positive factor (an offset throws). A zero or non-finite
-`scale`, a non-finite `offset`, `digits` outside 0–15 or an unknown key throw.
-`scale.update({unit: {display}})` merges like other scale options.
+scales; on log and radial scales only a positive factor (an offset or a negative factor throws).
+A zero or non-finite `scale`, a non-finite `offset`, `digits` outside 0–15 or an unknown key
+throw. `scale.update({unit: {display}})` replaces the display conversion as a whole (a switch
+from °C to K drops the °C offset); the other `unit` keys merge like other scale options.
 
 - Autoscale widening, `includeZero`, `symmetric`, `padding` and `nice` are applied in display
   space and mapped back; ends that shaping did not move map back to the exact stored value.
 - Ticks are computed in display space (default and classic axes); tick labels show the display
   value, and `axis.format` then receives the display value.
 - A change that only touches `unit` holds an explicit or zoomed domain exactly (it is not
-  re-niced in the new unit); zoom, `update({domain})` and reset release it. An autoscaled domain
-  stays the same unless `nice`, `includeZero` or `symmetric` make it different in the new unit.
+  re-niced in the new unit); any other scale update (`domain`, `nice`, `padding`,
+  `includeZero`, …), zoom and reset release it. An autoscaled domain is recomputed in the new
+  unit, so `nice`, `includeZero` and `symmetric` give round values there (decided).
 - An axis without its own `unit` text shows the display unit and the scale's datum in its
   caption (`Water level (ft NAP)`).
 - Read-outs use one formatter: tooltip, crosshair, cross-section labels, the legend label and
   the rule text show `{value} {unit}` with the conversion's `digits` (which win over a mark's
   `digits`), e.g. `8.20 ft`. Differences use the factor only and at least one decimal.
+- The hooks see what people read (decided): `axis.format` receives the display value, and the
+  tooltip's and cross-section's `formatValue` receive the display value (after the mark's steps
+  and the display conversion) with the stored value as `{source}` in their context
+  (`formatValue(display, {source, …})`); `formatRange` gets `sourceRange`.
+
+**Which scale a mark's unit is compared with** (decided). Only the scale its value is plotted
+on: a rule's `scale`, the value axis of a bar or histogram (x when horizontal), and y for line,
+series, band, stacked area, ensemble and text marks. Direction, arrow, heatmap and progress
+values are not positional: their unit is carried (e.g. `circular` on a wind-direction strip
+under a y scale in m/s) and not compared with a position scale; a colour or value encoding that
+declares a unit is the place to compare them once one exists. Marks with a unit on both scales
+(vertical profiles, scatter plots) declare it per scale: `unit: {x: {...}, y: {...}}`.
 
 **Series steps.** A `datum` step moves the datum; any other kind moves the unit. Steps must
 chain (`from` equals the state before the step), else the option is malformed and throws. A
-difference mark (`difference: true`) applies the steps' factors only. The steps apply to the
-mark's scales that declare a `unit`; drawing, hit-testing, highlight, crosshair snapping and
-autoscale all see the converted values, the stores are never touched.
+difference mark (`difference: true`) applies the steps' factors only. The steps apply only to
+the scale the unit is compared with; drawing, hit-testing, highlight, crosshair snapping,
+cross-section samples and autoscale all see the converted values, the stores are never
+touched.
 
-**Refusals.** Only a mark and a scale that both declare a `unit` are compared: an undeclared
-unit is unknown, not wrong, so plots without units draw everything as before. Codes, in this
-order: `chart.circularMismatch` (circular or period differs), `unitMismatch` (no unit step and
-another unit), `conversionMismatch` (unit steps that end in another unit, or a difference mark
-on an absolute scale and vice versa), `datumMismatch` (another datum, including a datum on one
-side only). Each refusal has `reason`, `expected` and `actual` (`m NAP`). The mark is left out
-of drawing, hit-testing and autoscale; the plot renders the rest. `refusedMarks(plot)`
-(internal, for #293) lists `{markId, code, reason, expected, actual}`. The legend keeps the
-entry with `drawn: false` and the `refusal`; it is drawn faded and struck through, with the
-reason in its `<title>`.
+**Refusals** (decided). A mark without `unit` is never compared. On a scale without `unit`, a
+plain mark is drawn as before, but a mark that declares a datum or any `seriesConversions` is
+refused with `conversionMismatch`: a conversion that silently doesn't happen is what this model
+prevents. Otherwise the checks run in this order: `chart.circularMismatch` (circular or period
+differs), `unitMismatch` (no unit step and another unit) or `conversionMismatch` (unit steps
+that end in another unit), `datumMismatch` (another datum, including a datum on one side only),
+`conversionMismatch` (a difference mark on an absolute scale and vice versa), and on a log scale
+`conversionMismatch` for steps with an offset or a negative factor, which could move values to
+zero or below (refused up front rather than failing the render). Each refusal has `reason`,
+`expected` and `actual`, which show the `difference` flag (`m NAP`, `K (difference)`). The mark
+is left out of drawing, hit-testing and autoscale; the plot renders the rest.
+`refusedMarks(plot)` (internal, for #293) lists `{markId, code, reason, expected, actual}`. The
+legend keeps the entry with `drawn: false` and the `refusal`; it is drawn faded and struck
+through, with the reason in its `<title>`.
+
+The decisions marked "decided" were answered by Tempo on #292
+([comment](https://github.com/Deltares/fews-web-oc-charts/issues/292#issuecomment-7679016965));
+`includeZero` and `symmetric` act in display space (0 °C, not 0 K), also decided there.
 
 **Reverse path.** `fromDisplayValue(value, {seriesConversions, display, difference})` undoes the
 display conversion, then the steps in reverse; `toDisplayValue` is its inverse. Both are
@@ -557,7 +580,7 @@ rule({
   scale: 'nap',
   value: -2.7, // m NAP
   label: 'LAT', // legend label
-  text: '{label} = {value} {unit} {datum}', // drawn: "LAT = −2.70 m NAP", or "… ft NAP"
+  text: '{label} = {value} {unit} {datum}', // drawn: "LAT = -2.70 m NAP", or "… ft NAP"
   unit: { source: 'm', datum: 'NAP' }, // #292
   semantics: { reference: { label: 'LAT', kind: 'datum', meta: { place: 'Vlissingen' } } },
   textAnchor: 'end', // #293

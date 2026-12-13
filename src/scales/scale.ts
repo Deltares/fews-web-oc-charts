@@ -329,7 +329,28 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     'unit',
   ]
   validateKeys(initial, keys, 'scale')
-  const state = createOptionState<ScaleOptions>(initial, { defaults, validate })
+  // `unit.display` is replaced as a whole on update (#292), never merged: a conversion to K after
+  // one to °C must not keep the °C offset. It is held as an atomic, frozen option value.
+  const displays = new WeakSet<object>()
+  const atomicDisplay = (patch: OptionPatch<ScaleOptions>): OptionPatch<ScaleOptions> => {
+    const unit = patch.unit as Record<string, unknown> | undefined
+    const display = unit?.display
+    if (!unit || typeof unit !== 'object' || !display || typeof display !== 'object') return patch
+    if (Array.isArray(display) || displays.has(display)) return patch
+    const current = reactive.untracked(() => holder.state?.getSnapshot().explicit.unit?.display)
+    const same =
+      current && JSON.stringify(Object.entries(current)) === JSON.stringify(Object.entries(display))
+    const value = same ? current : Object.freeze({ ...display })
+    displays.add(value)
+    return { ...patch, unit: { ...unit, display: value } }
+  }
+  const holder: { state?: ReturnType<typeof createOptionState<ScaleOptions>> } = {}
+  const state = createOptionState<ScaleOptions>(atomicDisplay(initial), {
+    defaults,
+    validate,
+    isAtomicReference: (value) => displays.has(value),
+  })
+  holder.state = state
   const optionState = optionSignal(state)
   const options = optionState.snapshot
   const followingState = reactive.signal(options.get().resolved.follow !== undefined)
@@ -431,8 +452,11 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
   >(undefined)
   const pausedDomain = reactive.signal<readonly ScaleValue[] | undefined>(undefined)
   const pausedAutoscaleDomain = reactive.signal<readonly ScaleValue[] | undefined>(undefined)
+  // An explicit domain held across a unit-only update (#292), released by any later change to
+  // the domain or its shaping.
+  const unitHeldDomain = reactive.signal<readonly ScaleValue[] | undefined>(undefined)
   function automaticDomain(config: Readonly<ScaleOptions>, policy = config.autoscale) {
-    const held = pausedAutoscaleDomain.get()
+    const held = pausedAutoscaleDomain.get() ?? unitHeldDomain.get()
     if (held !== undefined) return held
     if (config.follow !== undefined && !followingState.get()) {
       const paused = pausedDomain.get()
@@ -502,8 +526,11 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
           ? domain.get()
           : undefined,
       )
-      const changed = state.update(patch)
-      if (held && changed) pausedAutoscaleDomain.set(held)
+      const changed = state.update(atomicDisplay(patch))
+      if (held && changed && reactive.untracked(() => unitHeldDomain.get()) === undefined) {
+        unitHeldDomain.set(held)
+      }
+      if (!unitOnly && patchKeys.length > 0) unitHeldDomain.set(undefined)
       const configuredFollow = options.get().resolved.follow
       if (Object.hasOwn(patch, 'domain') || configuredFollow === undefined || source === 'reset') {
         pausedDomain.set(undefined)
@@ -515,6 +542,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
         source === 'reset'
       ) {
         pausedAutoscaleDomain.set(undefined)
+        unitHeldDomain.set(undefined)
       }
       let followChanged = false
       const setFollowing = (value: boolean) => {

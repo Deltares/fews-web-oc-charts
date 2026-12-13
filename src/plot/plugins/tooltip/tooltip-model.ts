@@ -32,7 +32,7 @@ import type { MarkHit, MarkLegend } from '../../marks/mark-definition.js'
 import type { SymbolSpec } from '../legend/legend.js'
 import { lineLegendSymbol } from '../../marks/mark-styles.js'
 import type { ScaleValue } from '../../../scales/scale.js'
-import { markValueInScale } from '../../units.js'
+import { markDisplayValue, markValueInScale } from '../../units.js'
 
 type TooltipHit = MarkHit
 type TooltipContext = Pick<PlotContext, 'scales' | 'inspectCrosshair' | 'theme'>
@@ -109,12 +109,20 @@ function tooltipFormatter(
     // (#292); a heatmap cell value is not on a scale and is shown as stored.
     const scaleName = info.scale ?? mark.y
     const onScale = info.axis !== 'value'
-    const shown = onScale ? markValueInScale(mark, context.scales[scaleName], value) : value
+    const shown = onScale ? markValueInScale(mark, scaleName, value) : value
     const defaultText = displayValue(shown, context, scaleName, info.digits, onScale)
     return options.formatValue
-      ? formatterText(options.formatValue(value, { ...info, defaultText }), 'formatValue')
+      ? formatterText(
+          options.formatValue(shownValue(value, info), { ...info, defaultText, source: value }),
+          'formatValue',
+        )
       : defaultText
   }
+  /** The value as people read it, for the hooks: after the steps and display conversion. */
+  const shownValue = (value: ScaleValue, info: TooltipFormatContext) =>
+    info.axis === 'value'
+      ? value
+      : markDisplayValue(mark, info.scale!, context.scales[info.scale!]?.scale, value)
   const withUnit = (text: string, info: TooltipFormatContext) => {
     const unit = options.formatUnit
       ? formatterText(options.formatUnit({ ...info, defaultText: text }), 'formatUnit')
@@ -130,7 +138,14 @@ function tooltipFormatter(
       const info = formatContext(axis, digits, '')
       const defaultText = `${valueText(lower, info)}–${valueText(upper, info)}`
       const text = options.formatRange
-        ? formatterText(options.formatRange(lower, upper, { ...info, defaultText }), 'formatRange')
+        ? formatterText(
+            options.formatRange(shownValue(lower, info), shownValue(upper, info), {
+              ...info,
+              defaultText,
+              sourceRange: [lower, upper],
+            }),
+            'formatRange',
+          )
         : defaultText
       return withUnit(text, info)
     },
@@ -319,7 +334,7 @@ function coordinateDetails(
     const text = format.value(hit[axis], axis, axis === 'y' ? digits : undefined)
     const detail = coordinate(axis, text)
     accessibleDetails.push(detail)
-    const stateValue = markValueInScale(mark, context.scales[mark[axis]], hit[axis])
+    const stateValue = markValueInScale(mark, mark[axis], hit[axis])
     const redundant = inspection?.coordinates.some(
       (shown) =>
         shown.axis === axis &&

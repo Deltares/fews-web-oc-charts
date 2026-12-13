@@ -54,7 +54,7 @@ export type {
   SeriesConversionOptions,
   ValueConversion,
 } from './scales/units.js'
-export type { MarkUnitInput } from './plot/units.js'
+export type { MarkUnitInput, MarkUnitsByScale, MarkUnitSpec } from './plot/units.js'
 export { zoom } from './plot/plugins/zoom/zoom-plugin.js'
 export type {
   ZoomHandle,

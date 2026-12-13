@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 import {
   axis,
+  colorScale,
   createEnsemble,
+  createGrid,
   createPlot,
+  crossSectionSelect,
+  direction,
+  heatmap,
   createSeries,
   crosshair,
   ensemble,
@@ -10,7 +15,9 @@ import {
   line,
   linearScale,
   logScale,
+  radialScale,
   rule,
+  timeScale,
   series,
   tooltip,
   type Plot,
@@ -522,5 +529,282 @@ describe('unit model (#292)', () => {
       (part) => part.part === 'mean',
     )
     expect(mean?.value).toBeCloseTo(0, 9)
+  })
+
+  test('a display update replaces the conversion as a whole', () => {
+    const temperature = linearScale({
+      unit: {
+        source: 'K',
+        display: { unit: '°C', scale: 1, offset: -273.15, digits: 1, origin: 'user' },
+      },
+    })
+    temperature.update({ unit: { display: { unit: 'K', scale: 1, digits: 1 } } })
+    expect(temperature.options.get().resolved.unit).toEqual({
+      source: 'K',
+      display: { unit: 'K', scale: 1, digits: 1 },
+    })
+    // Other unit keys still merge.
+    temperature.update({ unit: { quantity: 'temperature' } })
+    expect(temperature.options.get().resolved.unit?.display).toEqual({
+      unit: 'K',
+      scale: 1,
+      digits: 1,
+    })
+    expect(temperature.options.get().resolved.unit?.quantity).toBe('temperature')
+  })
+
+  test('a held domain is released by a later shaping change', () => {
+    const level = linearScale({ domain: [0.1, 2.9], nice: true, unit: { source: 'm' } })
+    expect(level.domain.get()).toEqual([0, 3])
+    level.update({ unit: { display: foot } })
+    expect(level.domain.get()).toEqual([0, 3])
+    level.update({ nice: false })
+    expect(level.domain.get()).toEqual([0.1, 2.9])
+    level.update({ unit: { display: metre } })
+    expect(level.domain.get()).toEqual([0.1, 2.9])
+    level.update({ padding: 0.1 })
+    expect(level.domain.get()[0]).toBeCloseTo(-0.18, 9)
+  })
+
+  test('cross-section labels show the value after the series steps', async () => {
+    const level = linearScale({ domain: [0, 10], unit: { source: 'm', datum: 'NAP' } })
+    const mark = line({
+      id: 'gauge',
+      x: 't',
+      y: 'level',
+      xValues: [0, 5, 10],
+      yValues: [1, 1, 1],
+      digits: 1,
+      unit: {
+        source: 'm',
+        datum: 'gauge',
+        seriesConversions: [{ kind: 'datum', scale: 1, offset: 2, from: 'gauge', to: 'NAP' }],
+      },
+    })
+    const formatValue = vi.fn((value: number) => `${value}`)
+    const select = crossSectionSelect(5, undefined, { x: 't' })
+    const current = plot({
+      directions: { t: 'x', level: 'y' },
+      scales: { t: linearScale({ domain: [0, 10] }), level },
+      marks: [mark],
+      plugins: [select],
+    })
+    await frame()
+    expect(current.element.querySelector('[data-cross-section-label]')?.textContent).toBe('3.0')
+    select.update({ formatValue })
+    await frame()
+    expect(formatValue).toHaveBeenCalledWith(3, expect.objectContaining({ source: 1 }))
+  })
+
+  test('tooltip formatValue receives the display value and the stored value', async () => {
+    const level = linearScale({ domain: [0, 4], unit: { source: 'm', display: foot } })
+    const water = line({
+      id: 'water',
+      x: 't',
+      y: 'level',
+      xValues: [0, 5, 10],
+      yValues: [1, 2.5, 3],
+    })
+    const formatValue = vi.fn((_value: unknown, info: { defaultText: string }) => info.defaultText)
+    const current = plot({
+      directions: { t: 'x', level: 'y' },
+      scales: { t: linearScale({ domain: [0, 10] }), level },
+      marks: [water],
+      plugins: [tooltip({ marks: [water], showY: true, formatValue })],
+    })
+    await frame()
+    vi.spyOn(current.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 300))
+    current.element.dispatchEvent(
+      new PointerEvent('pointermove', {
+        clientX: current.scales.t.project(5),
+        clientY: current.scales.level.project(2.5),
+        isPrimary: true,
+      }),
+    )
+    await frame()
+    expect(formatValue).toHaveBeenCalledWith(
+      expect.closeTo(2.5 / 0.3048, 9),
+      expect.objectContaining({ axis: 'y', source: 2.5, defaultText: '8.20 ft' }),
+    )
+  })
+
+  test('steps that could reach zero on a log scale refuse the mark, not the render', async () => {
+    const rain = logScale({ domain: [0.1, 100], unit: { source: 'mm' } })
+    const shifted = line({
+      id: 'shifted',
+      x: 't',
+      y: 'rain',
+      xValues: [0, 1],
+      yValues: [1, 10],
+      unit: {
+        source: 'm',
+        seriesConversions: [{ kind: 'scale', scale: 1000, offset: -5, from: 'm', to: 'mm' }],
+      },
+    })
+    const plain = line({ id: 'plain', x: 't', y: 'rain', xValues: [0, 1], yValues: [1, 10] })
+    const current = plot({
+      directions: { t: 'x', rain: 'y' },
+      scales: { t: linearScale({ domain: [0, 1] }), rain },
+      marks: [shifted, plain],
+    })
+    await frame()
+    expect(refusedMarks(current)).toMatchObject([{ markId: 'shifted', code: 'conversionMismatch' }])
+    expect(current.element.querySelector('[data-mark-id="plain"]')).not.toBeNull()
+  })
+
+  test('radial scales need a positive display factor', () => {
+    expect(() =>
+      radialScale({ unit: { source: 'm s-1', display: { unit: 'x', scale: -1, digits: 1 } } }),
+    ).toThrow(/positive on a radial scale/)
+  })
+
+  test('classic log axes label every decade differently', async () => {
+    const rain = logScale({
+      domain: [0.01, 100],
+      unit: { source: 'mm', display: { unit: 'cm', scale: 0.1, digits: 1 } },
+    })
+    const current = plot({
+      directions: { t: 'x', rain: 'y' },
+      scales: { t: linearScale({ domain: [0, 1] }), rain },
+      axes: [axis('rain', { position: 'left', style: 'classic' })],
+    })
+    await frame()
+    const labels = [
+      ...current.element.querySelectorAll('[data-scale="rain"] [data-axis-ticks] .tick text'),
+    ]
+      .map((node) => node.textContent)
+      .filter(Boolean)
+    expect(new Set(labels).size).toBe(labels.length)
+  })
+
+  test('a tick at display zero reads 0, without float drift', async () => {
+    const level = linearScale({
+      domain: [-20, 0],
+      unit: { source: 'ft', display: { unit: 'm', scale: 0.3048, offset: 3, digits: 2 } },
+    })
+    const current = plot({
+      directions: { t: 'x', level: 'y' },
+      scales: { t: linearScale({ domain: [0, 1] }), level },
+      axes: [axis('level', { position: 'left' })],
+    })
+    await frame()
+    const labels = tickLabels(current, 'level')
+    expect(labels).toContain('0')
+    expect(labels.every((label) => String(label).length < 8)).toBe(true)
+  })
+
+  test('a direction strip with a circular unit is drawn on a speed scale', async () => {
+    const speed = linearScale({ domain: [0, 20], unit: { source: 'm s-1' } })
+    const current = plot({
+      directions: { t: 'x', speed: 'y' },
+      scales: { t: timeScale({ domain: [0, 10] }), speed },
+      marks: [
+        direction({
+          id: 'wind-direction',
+          x: 't',
+          y: 'speed',
+          xValues: [2, 5],
+          yValues: [10, 10],
+          directionValues: [350, 10],
+          unit: { source: 'deg', circular: { period: 360, convention: 'from' } },
+        }),
+      ],
+    })
+    await frame()
+    expect(refusedMarks(current)).toEqual([])
+    expect(current.element.querySelector('[data-mark-id="wind-direction"]')).not.toBeNull()
+  })
+
+  test('a heatmap value unit is not compared with its position scales', async () => {
+    const grid = createGrid({ xEdges: [0, 1, 2], yEdges: [0, 5, 10], values: [1, 2, 3, 4] })
+    const current = plot({
+      directions: { x: 'x', y: 'y' },
+      scales: {
+        x: linearScale({ unit: { source: 'km' } }),
+        y: linearScale({ unit: { source: 'm' } }),
+      },
+      marks: [
+        heatmap(grid, {
+          id: 'temperature',
+          scales: { x: 'x', y: 'y' },
+          color: colorScale({ colors: ['black', 'white'] }),
+          unit: { source: '°C' },
+        }),
+      ],
+    })
+    await frame()
+    expect(refusedMarks(current)).toEqual([])
+  })
+
+  test('a profile declares a unit per scale and converts only that scale', async () => {
+    const temperature = linearScale({ domain: [0, 30], unit: { source: '°C' } })
+    const depth = linearScale({ domain: [0, 100], unit: { source: 'm' } })
+    const profile = line({
+      id: 'profile',
+      x: 'temperature',
+      y: 'depth',
+      xValues: [283.15, 293.15],
+      yValues: [0, 50],
+      unit: {
+        x: {
+          source: 'K',
+          seriesConversions: [{ kind: 'unit', scale: 1, offset: -273.15, from: 'K', to: '°C' }],
+        },
+        y: { source: 'm' },
+      },
+    })
+    const current = plot({
+      directions: { temperature: 'x', depth: 'y' },
+      scales: { temperature, depth },
+      marks: [profile],
+    })
+    await frame()
+    expect(refusedMarks(current)).toEqual([])
+    const d = current.element.querySelector('[data-mark-id="profile"][data-mark="line"]')!
+    const [first] = [...d.getAttribute('d')!.matchAll(/M([\d.-]+),([\d.-]+)/g)]
+    expect(Number(first[1])).toBeCloseTo(current.scales.temperature.project(10), 6)
+    expect(Number(first[2])).toBeCloseTo(current.scales.depth.project(0), 6)
+    // The x unit is compared with x only: a K series on a °C scale without steps is refused.
+    const wrong = line({
+      id: 'wrong',
+      x: 'temperature',
+      y: 'depth',
+      xValues: [283.15],
+      yValues: [0],
+      unit: { x: { source: 'K' } },
+    })
+    current.update({ marks: [profile, wrong] })
+    await frame()
+    expect(refusedMarks(current)).toMatchObject([{ markId: 'wrong', code: 'unitMismatch' }])
+  })
+
+  test('a datum or steps on a scale without a unit are refused, a plain mark is drawn', async () => {
+    const current = plot({
+      directions: { t: 'x', y: 'y' },
+      scales: { t: linearScale({ domain: [0, 1] }), y: linearScale({ domain: [0, 10] }) },
+      marks: [
+        line({ id: 'plain', x: 't', y: 'y', xValues: [0], yValues: [1], unit: { source: 'm' } }),
+        line({
+          id: 'datum',
+          x: 't',
+          y: 'y',
+          xValues: [0],
+          yValues: [1],
+          unit: { source: 'm', datum: 'NAP' },
+        }),
+      ],
+    })
+    await frame()
+    expect(refusedMarks(current)).toMatchObject([
+      { markId: 'datum', code: 'conversionMismatch', expected: '(no unit declared)' },
+    ])
+  })
+
+  test('refusals show the difference flag in expected and actual', () => {
+    expect(unitRefusal({ source: 'K', difference: true }, { source: 'K' })).toMatchObject({
+      code: 'conversionMismatch',
+      expected: 'K',
+      actual: 'K (difference)',
+    })
   })
 })

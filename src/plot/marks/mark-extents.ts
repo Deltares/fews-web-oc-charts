@@ -22,7 +22,7 @@ export function markExtents(
     // A refused mark (#292) is not drawn, so it does not stretch the domain either. A mark with
     // conversion steps contributes its values in the scale's state.
     if (markRefusal(mark, scales)) continue
-    const step = markStateStep(mark, scales[name])
+    const step = markStateStep(mark, name)
     const context = {
       scale: name,
       scales,

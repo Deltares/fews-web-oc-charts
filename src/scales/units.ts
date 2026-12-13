@@ -225,6 +225,9 @@ export function validateScaleUnit(value: unknown, kind: string, path = 'scale.un
   if (kind === 'radial' && (unit.display.offset ?? 0) !== 0) {
     throw new Error(`${path}.display.offset is not allowed on a radial scale.`)
   }
+  if (kind === 'radial' && unit.display.scale < 0) {
+    throw new Error(`${path}.display.scale must be positive on a radial scale.`)
+  }
 }
 
 function validateStep(value: unknown, path: string): SeriesConversionOptions {
@@ -246,8 +249,14 @@ function validateStep(value: unknown, path: string): SeriesConversionOptions {
 }
 
 /** A unit and datum as people read it, e.g. `m NAP`; `(none)` for a dimensionless value. */
-export function describeState(unit: string | null | undefined, datum?: string): string {
-  return [unit ?? '(none)', datum].filter(Boolean).join(' ')
+export function describeState(
+  unit: string | null | undefined,
+  datum?: string,
+  difference?: boolean,
+): string {
+  return [unit ?? '(none)', datum, difference ? '(difference)' : undefined]
+    .filter(Boolean)
+    .join(' ')
 }
 
 /** The unit and datum a mark ends in after its steps, and whether a unit step got it there. */
@@ -317,17 +326,32 @@ export function normalizeMarkUnit(
 }
 
 /**
- * Compares a mark's end state with its scale's. Marks or scales that declare no `unit` are not
- * compared: an undeclared unit is unknown, not wrong, so existing plots keep drawing everything.
+ * Compares a mark's end state with the scale its value is plotted on (decided with Tempo,
+ * #292). A mark without `unit` is not compared. On a scale without `unit`, a plain mark is drawn
+ * as before, but one that declares a datum or steps is refused (`conversionMismatch`). Checks, in
+ * order: circular, unit (or conversion steps), datum, difference, then on a log scale the steps.
  */
 export function unitRefusal(
   mark: Readonly<MarkUnitOptions> | undefined,
   scale: Readonly<ScaleUnitOptions> | undefined,
+  kind?: string,
 ): UnitRefusal | undefined {
-  if (!mark || !scale) return undefined
+  if (!mark) return undefined
   const end = markEndState(mark)
-  const expected = describeState(scale.source, scale.datum)
-  const actual = describeState(end.unit, end.datum)
+  const actual = describeState(end.unit, end.datum, mark.difference)
+  if (!scale) {
+    // A plain mark on an undeclared scale is drawn as before, but a mark that asks for a datum or
+    // a conversion is refused: the conversion can't be checked, and must not silently not happen.
+    if (mark.datum === undefined && !mark.seriesConversions?.length) return undefined
+    return Object.freeze({
+      code: 'conversionMismatch' as const,
+      reason:
+        'The series declares a datum or conversion steps, but its scale declares no unit, so the conversion cannot be checked.',
+      expected: '(no unit declared)',
+      actual,
+    })
+  }
+  const expected = describeState(scale.source, scale.datum, scale.difference)
   const refuse = (code: UnitRefusalCode, reason: string): UnitRefusal =>
     Object.freeze({ code, reason, expected, actual })
   const markPeriod = mark.circular?.period
@@ -364,6 +388,16 @@ export function unitRefusal(
         ? 'The series holds differences, which convert by the factor only, but its scale holds absolute values.'
         : 'The series holds absolute values, but its scale holds differences, which convert by the factor only.',
     )
+  }
+  if (kind === 'log') {
+    // On a log scale only a positive factor converts every positive value to a positive one.
+    const step = composeSteps(mark.seriesConversions, mark.difference)
+    if (step.offset !== 0 || step.scale < 0) {
+      return refuse(
+        'conversionMismatch',
+        'On a log scale the series steps may only multiply by a positive factor; an offset or a negative factor could move values to zero or below.',
+      )
+    }
   }
   return undefined
 }

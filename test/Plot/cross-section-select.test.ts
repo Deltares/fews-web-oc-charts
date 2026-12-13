@@ -241,12 +241,14 @@ describe('cross-section select plugin', () => {
       x: 5,
       index: 1,
       defaultText: '20.0',
+      source: 20,
     })
     expect(formatValue).toHaveBeenCalledWith(6, {
       mark: second,
       x: 10,
       index: 2,
       defaultText: '6.0',
+      source: 6,
     })
 
     // Interpolated samples report the selection as x and the index of the point before it.

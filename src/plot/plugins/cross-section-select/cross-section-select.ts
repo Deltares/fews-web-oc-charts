@@ -41,6 +41,11 @@ export interface CrossSectionValueContext {
   readonly index: number
   /** The default text: the value with the mark's `digits`, or the y-axis precision. */
   readonly defaultText: string
+  /**
+   * The stored value. The formatter's first argument is the value as people read it: after the
+   * mark's conversion steps and the scale's display conversion (#292).
+   */
+  readonly source: number
 }
 
 export type CrossSectionValueFormatter = (

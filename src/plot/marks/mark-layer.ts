@@ -13,7 +13,7 @@ import type {
 import { markDefinition, type PlotMark } from './marks.js'
 import { direction, markValidationContext } from '../plot-validation.js'
 import type { PlotOptions } from '../create-plot.js'
-import { markRefusal, markScaleBindings, markUnitOf } from '../units.js'
+import { markRefusal, markScaleBindings, trackMarkUnit } from '../units.js'
 
 export interface MarkLayerContext {
   readonly scope: ReactiveScope
@@ -69,7 +69,7 @@ export function createMarkLayer(context: MarkLayerContext): MarkLayer {
       reactive.effect(() => {
         definition.track?.(mark)
         // A mark's `unit` (#292) moves it or refuses it from its scale.
-        markUnitOf(mark)
+        trackMarkUnit(mark)
         if (first) first = false
         else invalidateMark(mark)
       })
