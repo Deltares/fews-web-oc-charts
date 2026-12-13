@@ -170,6 +170,27 @@ function cartesianGeometry(position: string, band: PlotLayout['plot']): Cartesia
   return { horizontal, sign, baseline, textAnchor, dominantBaseline }
 }
 
+/**
+ * The axis band. Inset layouts reserve no bands, so the axis draws in the margin beside
+ * the plot edge, like a classic inset axis.
+ */
+function axisBand(regions: PlotLayout, index: number, position: string): PlotLayout['plot'] {
+  const band = regions.axes[index]
+  if (band) return band
+  const { plot, margins, title } = regions
+  if (position === 'top') {
+    const height = Math.max(0, margins.top - title.height)
+    return { x: plot.x, y: plot.y - height, width: plot.width, height }
+  }
+  if (position === 'bottom') {
+    return { x: plot.x, y: plot.y + plot.height, width: plot.width, height: margins.bottom }
+  }
+  if (position === 'left') {
+    return { x: plot.x - margins.left, y: plot.y, width: margins.left, height: plot.height }
+  }
+  return { x: plot.x + plot.width, y: plot.y, width: margins.right, height: plot.height }
+}
+
 function rotatedText(
   text: string,
   x: number,
@@ -286,7 +307,7 @@ function renderCartesianAxis(
 ) {
   const options = axis.options.get().resolved
   const plot = regions.plot
-  const band = regions.axes[index]
+  const band = axisBand(regions, index, options.position)
   const geometry = cartesianGeometry(options.position, band)
   if (options.crossAt) {
     geometry.baseline = bindings[options.crossAt.scale].project(options.crossAt.value)
