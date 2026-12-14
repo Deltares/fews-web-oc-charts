@@ -508,11 +508,15 @@ one, which on a reversed scale is the smallest value.
   use the default number format in that locale (`2,5`). Time labels are the zoned primary label
   (`12:00`). `format` receives the display value, as on other axes. Default and classic axes
   keep their tick-step precision.
-- Collisions: labels never move off their tick. The first is left-aligned and the last
-  right-aligned at their ticks; inner labels that would come within 2 px of a kept label are
-  dropped, so the ends win; if the two ends overlap, the last is dropped. Widths are measured in
-  the labels' computed font (family, weight, stretch, letter spacing) and cached per font and
-  text.
+- Collisions: labels never move off their tick. Each label is centred on its tick unless that
+  would cross the plot's left or right edge; then it is left- or right-aligned at its tick (so
+  labels at the domain ends sit flush with the plot edges). Inner labels whose anchored box would
+  come within 2 px of a kept label are dropped, so the ends win; if the two ends overlap, the
+  last is dropped. Widths are measured in the labels' computed font (family, weight, stretch,
+  letter spacing) and cached per font and text; nothing is cached while `document.fonts` is
+  loading, and `loadingdone` clears the cache and redraws plots with compact axes.
+- Without a display conversion, `-0` and values within 1e-12 of the domain's span of zero read
+  `0`, as default axes do with one.
 - Theming: strokes and fills are `currentColor`; `fews-chart-compact-axis` (and its `__baseline`,
   `__tick` and `__label` elements) is the hook for an app's muted colour. Only the font size is
   set; the font family is inherited.

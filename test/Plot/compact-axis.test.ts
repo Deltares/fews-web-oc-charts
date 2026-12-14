@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'vite-plus/test'
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 import {
   alignGroup,
   axis,
@@ -10,7 +10,11 @@ import {
   timeScale,
   type Plot,
 } from '../../src/index.js'
-import { compactTextLayouts, placeCompactLabels } from '../../src/plot/axes/compact-axis.js'
+import {
+  compactFontWatchers,
+  compactTextLayouts,
+  placeCompactLabels,
+} from '../../src/plot/axes/compact-axis.js'
 import type { DisplayConversionOptions } from '../../src/scales/units.js'
 
 const plots: Plot[] = []
@@ -688,5 +692,129 @@ describe('compact axis coverage (#318 review)', () => {
     expect(texts[0].startsWith('02:00')).toBe(true)
     expect(texts[1].startsWith('02:00')).toBe(true)
     expect(texts[0]).not.toBe(texts[1])
+  })
+})
+
+describe('compact labels and web fonts (#318 second review)', () => {
+  /** Shadows `document.fonts.status` until `restore()`. */
+  function fontStatus(status: FontFaceSetLoadStatus) {
+    Object.defineProperty(document.fonts, 'status', { configurable: true, get: () => status })
+    return () => {
+      delete (document.fonts as unknown as Record<string, unknown>).status
+    }
+  }
+
+  test('widths measured while fonts load are not cached', async () => {
+    const restore = fontStatus('loading')
+    try {
+      // Texts no earlier test measured, so nothing is cached for them yet.
+      const { current } = lens({
+        axis: { labelValues: edges, format: (value) => `loading ${String(value)}` },
+      })
+      await frame()
+      const before = compactTextLayouts()
+      current.update({ width: 230 })
+      await frame()
+      expect(compactTextLayouts()).toBeGreaterThan(before)
+    } finally {
+      restore()
+    }
+  })
+
+  test('loadingdone clears the width cache and redraws compact axes', async () => {
+    const { current } = lens({ axis: { labelValues: edges } })
+    await frame()
+    const before = compactTextLayouts()
+    const label = labels(current)[0]
+    document.fonts.dispatchEvent(new Event('loadingdone'))
+    await frame()
+    expect(compactTextLayouts()).toBeGreaterThan(before)
+    // Redrawn: the label elements were replaced.
+    expect(labels(current)[0]).not.toBe(label)
+  })
+
+  test('one shared listener, removed with the last compact plot', async () => {
+    const add = vi.spyOn(document.fonts, 'addEventListener')
+    const remove = vi.spyOn(document.fonts, 'removeEventListener')
+    const first = lens().current
+    const second = lens()
+    await frame()
+    expect(compactFontWatchers()).toBe(2)
+    expect(add.mock.calls.filter(([type]) => type === 'loadingdone')).toHaveLength(1)
+    // An axis that stops being compact stops watching.
+    second.valueAxis.update({ style: 'default', tickValues: undefined, labelValues: undefined })
+    await frame()
+    expect(compactFontWatchers()).toBe(1)
+    first.destroy()
+    expect(compactFontWatchers()).toBe(0)
+    expect(remove.mock.calls.filter(([type]) => type === 'loadingdone')).toHaveLength(1)
+    add.mockRestore()
+    remove.mockRestore()
+  })
+})
+
+describe('compact label anchors (#318 second review)', () => {
+  test('ends away from the plot edges are centred on their ticks', async () => {
+    const current = plot({
+      width: 400,
+      height: 40,
+      margins: zero,
+      directions: { x: 'x', y: 'y' },
+      scales: { x: linearScale({ domain: [0, 4] }), y: linearScale({ domain: [0, 1] }) },
+      axes: [axis('x', { position: 'bottom', style: 'compact', labelValues: [1, 2, 3] })],
+    })
+    await frame()
+    const shown = labels(current)
+    expect(shown.map((label) => label.getAttribute('text-anchor'))).toEqual([
+      'middle',
+      'middle',
+      'middle',
+    ])
+    expect(shown.map((label) => attribute(label, 'x'))).toEqual([100, 200, 300])
+  })
+
+  test('ends at the domain ends are still edge-aligned', async () => {
+    const { current } = lens()
+    await frame()
+    expect(labels(current).map((label) => label.getAttribute('text-anchor'))).toEqual([
+      'start',
+      'end',
+    ])
+  })
+
+  test('collisions use the anchored boxes', () => {
+    const measure = (text: string) => text.length * 5
+    const region = { x: 0, y: 0, width: 100, height: 10 }
+    const at = (xs: number[]) => xs.map((x) => ({ value: x, text: `${x}`.padStart(2, '0'), x }))
+    // "20" centred at 20 spans 15–25; "10" centred at 10 spans 5–15: 2 px gap needed, dropped.
+    const placed = placeCompactLabels(at([10, 20, 30, 50, 90]), '', measure, region)
+    expect(placed.map((label) => [label.x, label.anchor])).toEqual([
+      [10, 'middle'],
+      [30, 'middle'],
+      [50, 'middle'],
+      [90, 'middle'],
+    ])
+    // A label crossing the left edge is start-anchored, so its neighbour at 12 overlaps it.
+    const edge = placeCompactLabels(at([2, 12, 50]), '', measure, region)
+    expect(edge.map((label) => [label.x, label.anchor])).toEqual([
+      [2, 'start'],
+      [50, 'middle'],
+    ])
+  })
+})
+
+describe('compact labels near zero (#318 second review)', () => {
+  test('-0 and float drift read 0 without a display unit', async () => {
+    const negativeZero = lens({
+      scale: { unit: undefined },
+      axis: { tickValues: [-0, 3.5], labelValues: [-0, 3.5] },
+    }).current
+    const drift = lens({
+      scale: { unit: undefined },
+      axis: { tickValues: [-1e-12, 3.5], labelValues: [-1e-12, 3.5] },
+    }).current
+    await frame()
+    expect(labels(negativeZero).map((label) => label.textContent)).toEqual(['0', '3.5'])
+    expect(labels(drift).map((label) => label.textContent)).toEqual(['0', '3.5'])
   })
 })
