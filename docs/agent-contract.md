@@ -487,6 +487,36 @@ exported from `./v5` with `circularMean`.
 must match between them. An ensemble's tooltip mean is the circular mean of its members; the
 drawn mean line is unchanged until wrap drawing.
 
+**Compact axes and explicit ticks (#318).** `axis()` takes `style: 'compact'` for small plots
+(Tempo's map lens): a 13 px band outside the top or bottom of the plot with 8 px labels whose
+baseline sits 1 px inside the band's outer edge, 2.5 px × 0.75 px ticks and a 0.75 px baseline
+along the band's inner edge. Left, right, polar and skew-T positions, `crossAt` and a nonzero
+`labelAngle` are refused. In an outside layout a compact axis stacks in its own band like any
+axis; in an inset layout it draws from the plot edge and must be the only axis on its side.
+It draws no caption. `unitPosition: 'after-last'` (compact only, default `hidden`) appends the
+axis's `unit`, else the scale's display unit and datum, to the last label, i.e. the rightmost
+one, which on a reversed scale is the smallest value.
+
+- `tickValues` (where tick lines go) and `labelValues` (which values get text) are given in the
+  scale's state, before the display conversion, so a display-unit change moves labels, not
+  ticks. They are independent sets: `labelValues` defaults to the tick values, `tickValues` to
+  the computed ticks. Values outside the current (zoomed) domain are neither drawn nor measured.
+  Default and compact cartesian axes take them; classic, polar and skew-T axes refuse them.
+  They must be strings on band scales and finite numbers otherwise.
+- Compact labels show the display value with exactly `digits` decimals (`2.50 ft`) in the
+  axis's, else the scale's, locale (`2,50` under `nl-NL`); without a display conversion they
+  use the default number format in that locale (`2,5`). Time labels are the zoned primary label
+  (`12:00`). `format` receives the display value, as on other axes. Default and classic axes
+  keep their tick-step precision.
+- Collisions: labels never move off their tick. The first is left-aligned and the last
+  right-aligned at their ticks; inner labels that would come within 2 px of a kept label are
+  dropped, so the ends win; if the two ends overlap, the last is dropped. Widths are measured in
+  the labels' computed font (family, weight, stretch, letter spacing) and cached per font and
+  text.
+- Theming: strokes and fills are `currentColor`; `fews-chart-compact-axis` (and its `__baseline`,
+  `__tick` and `__label` elements) is the hook for an app's muted colour. Only the font size is
+  set; the font family is inherited.
+
 ## 8. Typed vocabulary, `semantics` and opaque `meta` (#291)
 
 Implemented in #291 (`src/plot/semantics.ts`; the option types are exported from `./v5`).

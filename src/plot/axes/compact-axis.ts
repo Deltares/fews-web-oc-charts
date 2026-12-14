@@ -2,7 +2,7 @@ import type { AxisHandle, AxisOptions } from './axis.js'
 import type { PlotLayout } from '../../layout/layout.js'
 import { createTextMeasurer } from '../../layout/layout.js'
 import type { ScaleBinding, ScaleValue } from '../../scales/scale.js'
-import { formatDisplayNumber, resolveDisplay, toDisplay } from '../../scales/units.js'
+import { resolveDisplay, toDisplay } from '../../scales/units.js'
 import type { ThemeTokens } from '../../theme/theme.js'
 import { formatZonedTickLabels } from '../../time/zoned-time.js'
 import { svgElement } from '../rendering/svg.js'
@@ -36,19 +36,24 @@ interface Candidate {
   readonly x: number
 }
 
-/** Label text: the display conversion with its `digits` (#292), or the zoned time label. */
+/**
+ * Label text (#318): on a scale with a display conversion (#292) the display value with exactly
+ * `digits` decimals, in the axis's (else the scale's) locale; else the default number format;
+ * on time scales the zoned primary label. `format` receives the display value.
+ */
 function labelTexts(
   binding: ScaleBinding,
   options: Readonly<AxisOptions>,
   values: readonly ScaleValue[],
 ): string[] {
   const config = binding.scale.options.get().resolved
+  const locale = options.locale ?? config.locale
   const format = options.format
   if (binding.scale.kind === 'time') {
     if (format) return values.map((value) => format(value))
     const labels = formatZonedTickLabels(
       options.timeZone ?? config.timeZone,
-      options.locale ?? config.locale,
+      locale,
       values.map(Number),
       binding.scale.domain.get().map(Number),
       options.tickCount,
@@ -57,14 +62,21 @@ function labelTexts(
   }
   const display = resolveDisplay(config.unit)
   if (display) {
+    const number = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: display.digits,
+      maximumFractionDigits: display.digits,
+    })
     return values.map((value) => {
       if (typeof value !== 'number') return format ? format(value) : value
       const shown = toDisplay(value, display)
-      return format ? format(shown) : formatDisplayNumber(shown, display.digits)
+      if (format) return format(shown)
+      // A value that rounds to zero reads 0, never -0.
+      const rounded = Number(shown.toFixed(display.digits))
+      return number.format(rounded === 0 ? 0 : shown)
     })
   }
   if (format) return values.map((value) => format(value))
-  const number = new Intl.NumberFormat(config.locale, { maximumSignificantDigits: 6 })
+  const number = new Intl.NumberFormat(locale, { maximumSignificantDigits: 6 })
   return values.map((value) => (typeof value === 'string' ? value : number.format(value)))
 }
 
@@ -132,7 +144,61 @@ export function placeCompactLabels(
   }
 }
 
-const measurer = createTextMeasurer()
+const fallbackMeasurer = createTextMeasurer()
+/** Label widths per computed font and text; cleared when it grows past 512 entries. */
+const widths = new Map<string, number>()
+
+/**
+ * Measures label text in the font CSS gives the labels (family, weight, style, stretch, letter
+ * and word spacing, inherited or set on the `fews-chart-compact-axis` classes), with a probe
+ * label in the connected axis group. Widths are cached per font and text, so a redraw with the
+ * same labels does no text layout. A detached group falls back to the theme font.
+ */
+let textLayouts = 0
+
+/** How many label widths needed text layout so far; for tests of the width cache. */
+export function compactTextLayouts() {
+  return textLayouts
+}
+
+function labelMeasurer(
+  group: SVGGElement,
+  theme: ThemeTokens,
+): { measure: (text: string) => number; dispose: () => void } {
+  const fallbackFont = `normal ${LABEL_SIZE}px ${theme.fontFamily}`
+  const fallback = (text: string) => fallbackMeasurer.measure(text, fallbackFont)
+  if (!group.isConnected) return { measure: fallback, dispose: () => undefined }
+  const probe = svgElement('text', {
+    class: 'fews-chart-compact-axis__label',
+    visibility: 'hidden',
+  })
+  group.append(probe)
+  const style = getComputedStyle(probe)
+  const font = [
+    style.fontFamily,
+    style.fontWeight,
+    style.fontStyle,
+    style.fontStretch,
+    style.fontSize,
+    style.fontVariantNumeric,
+    style.letterSpacing,
+    style.wordSpacing,
+  ].join('|')
+  const measure = (text: string) => {
+    const key = `${font}\0${text}`
+    const cached = widths.get(key)
+    if (cached !== undefined) return cached
+    probe.textContent = text
+    textLayouts += 1
+    const width = probe.getComputedTextLength()
+    // Not rendered (e.g. a hidden host): measure in the theme font, uncached.
+    if (text && width === 0) return fallback(text)
+    if (widths.size >= 512) widths.clear()
+    widths.set(key, width)
+    return width
+  }
+  return { measure, dispose: () => probe.remove() }
+}
 
 function inside(pixel: number, plot: Plot) {
   return pixel >= plot.x - 0.5 && pixel <= plot.x + plot.width + 0.5
@@ -157,13 +223,15 @@ export function renderCompactAxis(
   axis: AxisHandle,
   binding: ScaleBinding,
   plot: Plot,
+  band: Plot,
   theme: ThemeTokens,
   input: CompactAxisInput,
 ) {
   const options = axis.options.get().resolved
   const top = options.position === 'top'
   const sign = top ? -1 : 1
-  const edge = top ? plot.y : plot.y + plot.height
+  // The band's inner edge: the plot edge, or the outer edge of an axis drawn inside this one.
+  const edge = top ? band.y + band.height : band.y
   group.setAttribute('class', 'fews-chart-compact-axis')
   group.dataset.axisStyle = 'compact'
   group.setAttribute('font-size', String(LABEL_SIZE))
@@ -210,15 +278,12 @@ export function renderCompactAxis(
   const candidates = input.labels
     .map((value, index) => ({ value, text: texts[index], x: pixelOf(value) }))
     .filter((candidate) => candidate.text && inside(candidate.x, plot))
-  const font = `normal ${LABEL_SIZE}px ${theme.fontFamily}`
   const unit = options.unitPosition === 'after-last' ? input.unit : ''
   const y = edge + sign * (COMPACT_AXIS_BAND - LABEL_INSET)
-  for (const label of placeCompactLabels(
-    candidates,
-    unit,
-    (text) => measurer.measure(text, font),
-    plot,
-  )) {
+  const { measure, dispose } = labelMeasurer(group, theme)
+  const placed = placeCompactLabels(candidates, unit, measure, plot)
+  dispose()
+  for (const label of placed) {
     const text = svgElement('text', {
       class: 'fews-chart-compact-axis__label',
       x: label.x,

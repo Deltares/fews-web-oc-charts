@@ -95,6 +95,7 @@ import {
   direction,
   marginKeys,
   validateAxisAppearance,
+  validateInsetCompactAxes,
   validateClassicPolarAxes,
   validatePatch,
   validatePlotOptions,
@@ -648,11 +649,11 @@ function createPlotInternal(
         const check = (candidate: Readonly<AxisOptions>) => {
           const config = options.get().resolved
           validateAxisAppearance(candidate, axis.scale, config, coordinateSystem)
-          if (coordinateSystem === 'polar') {
-            validateClassicPolarAxes(
-              config.axes.map((item) => (item === axis ? candidate : item.options.get().resolved)),
-            )
-          }
+          const candidates = config.axes.map((item) =>
+            item === axis ? candidate : item.options.get().resolved,
+          )
+          if (coordinateSystem === 'polar') validateClassicPolarAxes(candidates)
+          validateInsetCompactAxes(candidates, config.axisLayout)
           direction(options.get().resolved, axis.scale, axis, candidate.position, coordinateSystem)
         }
         axisValidators.set(
