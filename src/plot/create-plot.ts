@@ -74,7 +74,7 @@ import {
   type SoundingPoint,
 } from './coordinates/skew-t-geometry.js'
 import { renderSkewTAxes } from './axes/render-skew-t-axes.js'
-import { COMPACT_AXIS_BAND } from './axes/compact-axis.js'
+import { COMPACT_AXIS_BAND, watchCompactFonts } from './axes/compact-axis.js'
 import { createScaleBindings } from './scales/scale-bindings.js'
 import { createMarkLayer } from './marks/mark-layer.js'
 import { createPointerHub, type PlotPointer } from './interaction/pointer-hub.js'
@@ -926,7 +926,20 @@ function createPlotInternal(
     )
   }
 
+  let stopFontWatch: (() => void) | undefined
+  /** Compact axes (#318) measure their labels: redraw them once web fonts have loaded. */
+  function watchFontsForCompactAxes(current: PlotOptions) {
+    const compact = current.axes.some((axis) => axis.options.get().resolved.style === 'compact')
+    if (compact && !stopFontWatch) {
+      stopFontWatch = watchCompactFonts(() => requestRender(DirtyLayer.axes))
+    } else if (!compact && stopFontWatch) {
+      stopFontWatch()
+      stopFontWatch = undefined
+    }
+  }
+
   function renderAxesForCurrent(current: PlotOptions, tokens: ThemeTokens) {
+    watchFontsForCompactAxes(current)
     if (coordinateSystem === 'skewT') {
       renderSkewTAxes(
         axesLayer,
@@ -1222,6 +1235,8 @@ function createPlotInternal(
       element.removeEventListener('brush', forwardBrush)
       for (const dispose of axisValidators.values()) dispose()
       axisValidators.clear()
+      stopFontWatch?.()
+      stopFontWatch = undefined
       cancelRender(render)
       deferredDirty = 0
       axisWidths.clear()

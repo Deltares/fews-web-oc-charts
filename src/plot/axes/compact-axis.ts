@@ -77,7 +77,14 @@ function labelTexts(
   }
   if (format) return values.map((value) => format(value))
   const number = new Intl.NumberFormat(locale, { maximumSignificantDigits: 6 })
-  return values.map((value) => (typeof value === 'string' ? value : number.format(value)))
+  // As on default axes with a display unit (#292): a value within float drift of zero, relative
+  // to the domain's span, and -0 read 0.
+  const ends = binding.scale.domain.get().map(Number)
+  const drift = Math.abs((ends.at(-1) ?? 0) - (ends[0] ?? 0)) * 1e-12
+  return values.map((value) => {
+    if (typeof value === 'string') return value
+    return number.format(Math.abs(value) <= drift ? 0 : value)
+  })
 }
 
 function span({ x, width, anchor }: Omit<CompactLabel, 'value' | 'text'>): [number, number] {
@@ -91,8 +98,8 @@ function overlaps(left: CompactLabel, right: CompactLabel) {
 }
 
 /**
- * The first label is left-aligned and the last right-aligned at their ticks, so ends at the
- * plot edges stay inside the plot; a single label is centred unless that would cross an edge.
+ * Every label is centred on its tick unless that would cross the plot's left or right edge;
+ * then it is left- or right-aligned at its tick, so labels stay inside the plot width.
  */
 function anchorLabels(
   candidates: readonly Candidate[],
@@ -105,18 +112,15 @@ function anchorLabels(
     const text = last && unit ? `${candidate.text} ${unit}` : candidate.text
     const width = measure(text)
     let anchor: Anchor = 'middle'
-    if (candidates.length === 1) {
-      if (candidate.x - width / 2 < plot.x) anchor = 'start'
-      else if (candidate.x + width / 2 > plot.x + plot.width) anchor = 'end'
-    } else if (index === 0) anchor = 'start'
-    else if (last) anchor = 'end'
+    if (candidate.x - width / 2 < plot.x) anchor = 'start'
+    else if (candidate.x + width / 2 > plot.x + plot.width) anchor = 'end'
     return { value: candidate.value, text, x: candidate.x, width, anchor }
   })
 }
 
 /**
- * Places compact labels (#318): end labels win, inner labels that would overlap a kept label are
- * dropped, and no label moves off its tick. If the two ends overlap, the last one is dropped and
+ * Places compact labels (#318): end labels win, inner labels whose anchored box would overlap a
+ * kept label are dropped, and no label moves off its tick (only its anchor changes at an edge). If the two ends overlap, the last one is dropped and
  * the next one becomes the end (and carries the unit).
  */
 export function placeCompactLabels(
@@ -156,6 +160,37 @@ const widths = new Map<string, number>()
  */
 let textLayouts = 0
 
+/** The page's font set, where the environment has one. */
+const fontSet = () => (typeof document === 'undefined' ? undefined : document.fonts)
+
+const fontRedraws = new Set<() => void>()
+function fontsLoaded() {
+  // Widths measured in a fallback font are stale once a web font arrives.
+  widths.clear()
+  for (const redraw of fontRedraws) redraw()
+}
+
+/**
+ * Redraws a plot with compact axes when web fonts finish loading (`document.fonts`
+ * `loadingdone`), after clearing the width cache. One listener is shared by all plots and
+ * removed when the last one stops watching. Returns the stop function.
+ */
+export function watchCompactFonts(redraw: () => void): () => void {
+  const fonts = fontSet()
+  if (!fonts) return () => undefined
+  if (fontRedraws.size === 0) fonts.addEventListener('loadingdone', fontsLoaded)
+  fontRedraws.add(redraw)
+  return () => {
+    if (!fontRedraws.delete(redraw) || fontRedraws.size > 0) return
+    fonts.removeEventListener('loadingdone', fontsLoaded)
+  }
+}
+
+/** How many plots watch font loading; for tests of the shared listener. */
+export function compactFontWatchers() {
+  return fontRedraws.size
+}
+
 /** How many label widths needed text layout so far; for tests of the width cache. */
 export function compactTextLayouts() {
   return textLayouts
@@ -193,6 +228,8 @@ function labelMeasurer(
     const width = probe.getComputedTextLength()
     // Not rendered (e.g. a hidden host): measure in the theme font, uncached.
     if (text && width === 0) return fallback(text)
+    // While web fonts load, the computed font may still render in a fallback: don't keep it.
+    if (fontSet()?.status === 'loading') return width
     if (widths.size >= 512) widths.clear()
     widths.set(key, width)
     return width
