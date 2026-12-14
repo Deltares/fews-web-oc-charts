@@ -74,6 +74,7 @@ import {
   type SoundingPoint,
 } from './coordinates/skew-t-geometry.js'
 import { renderSkewTAxes } from './axes/render-skew-t-axes.js'
+import { COMPACT_AXIS_BAND, watchCompactFonts } from './axes/compact-axis.js'
 import { createScaleBindings } from './scales/scale-bindings.js'
 import { createMarkLayer } from './marks/mark-layer.js'
 import { createPointerHub, type PlotPointer } from './interaction/pointer-hub.js'
@@ -94,6 +95,7 @@ import {
   direction,
   marginKeys,
   validateAxisAppearance,
+  validateInsetCompactAxes,
   validateClassicPolarAxes,
   validatePatch,
   validatePlotOptions,
@@ -292,6 +294,28 @@ function identicalLayout(left: PlotLayout, right: PlotLayout) {
     left.axes.length === right.axes.length &&
     left.axes.every((region, index) => equalRegion(region, right.axes[index]))
   )
+}
+
+/** Whether an inset axis draws upward from the plot's top edge. */
+function topInsetAxis(axes: readonly AxisHandle[]) {
+  return axes.some((axis) => {
+    const { position, crossAt } = axis.options.get().resolved
+    return position === 'top' && !crossAt
+  })
+}
+
+/**
+ * `layout()` puts the title directly above the plot, below the top margin. An inset top
+ * axis draws in that margin from the plot edge up, so the title moves above the margin.
+ */
+function titleAboveAxis(regions: PlotLayout, topAxis: boolean): PlotLayout {
+  if (!topAxis || !regions.title.height) return regions
+  const axisRoom = regions.margins.top - regions.title.height
+  const title = Object.freeze({
+    ...regions.title,
+    y: regions.plot.y - axisRoom - regions.title.height,
+  })
+  return Object.freeze({ ...regions, title })
 }
 
 function equalSize(left: Readonly<Size>, right: Readonly<Size>) {
@@ -625,11 +649,11 @@ function createPlotInternal(
         const check = (candidate: Readonly<AxisOptions>) => {
           const config = options.get().resolved
           validateAxisAppearance(candidate, axis.scale, config, coordinateSystem)
-          if (coordinateSystem === 'polar') {
-            validateClassicPolarAxes(
-              config.axes.map((item) => (item === axis ? candidate : item.options.get().resolved)),
-            )
-          }
+          const candidates = config.axes.map((item) =>
+            item === axis ? candidate : item.options.get().resolved,
+          )
+          if (coordinateSystem === 'polar') validateClassicPolarAxes(candidates)
+          validateInsetCompactAxes(candidates, config.axisLayout)
           direction(options.get().resolved, axis.scale, axis, candidate.position, coordinateSystem)
         }
         axisValidators.set(
@@ -647,6 +671,10 @@ function createPlotInternal(
 
   function measureAxis(axis: AxisHandle, tokens: ThemeTokens) {
     const axisOptions = axis.options.get().resolved
+    if (axisOptions.style === 'compact') {
+      // A compact axis (#318) has a fixed band: 8 px labels and no caption.
+      return { position: axisOptions.position as CartesianSide, thickness: COMPACT_AXIS_BAND }
+    }
     const binding = scaleBindings.scales[axis.scale]
     const labels = axisTickLabels(binding, axis)
     const tick = tokens.fonts.tick
@@ -676,7 +704,14 @@ function createPlotInternal(
     return { position: axisOptions.position as CartesianSide, thickness: stable }
   }
 
-  function layoutMargins(current: PlotOptions, tokens: ThemeTokens, cartesianAxes: AxisHandle[]) {
+  const insetThickness = (axis: AxisHandle) => axisWidths.get(axis)?.thickness ?? 0
+
+  function layoutMargins(
+    current: PlotOptions,
+    tokens: ThemeTokens,
+    cartesianAxes: AxisHandle[],
+    measured: readonly { thickness: number }[],
+  ) {
     // Polar plots reserve room for the captions above the outer ring.
     const polarRoom = tokens.fonts.axisLabel.size * 2
     const margins =
@@ -690,10 +725,15 @@ function createPlotInternal(
         : current.margins
     const insetMargins = { ...margins }
     if (current.axisLayout === 'inset' && current.autoMargins) {
-      for (const axis of cartesianAxes) {
-        const position = axis.options.get().resolved.position as CartesianSide
-        insetMargins[position] = Math.max(insetMargins[position], insetWidths.get(axis) ?? 0)
-      }
+      cartesianAxes.forEach((axis, index) => {
+        const { position, style, crossAt } = axis.options.get().resolved
+        // Axes crossing the plot interior need no margin, as in `updateInsetMargin`.
+        if (crossAt) return
+        // Classic axes are measured from their rendered ticks; default axes from their labels.
+        const width = style === 'classic' ? (insetWidths.get(axis) ?? 0) : measured[index].thickness
+        const side = position as CartesianSide
+        insetMargins[side] = Math.max(insetMargins[side], width)
+      })
     }
     return { margins, insetMargins }
   }
@@ -774,10 +814,14 @@ function createPlotInternal(
     // Measuring also updates each axis's stable width, so it runs for inset axes too.
     const measured = cartesianAxes.map((axis) => measureAxis(axis, tokens))
     const measures = inset ? [] : measured
-    const { margins, insetMargins } = layoutMargins(current, tokens, cartesianAxes)
+    const { margins, insetMargins } = layoutMargins(current, tokens, cartesianAxes, measured)
     const baseMargins = inset ? insetMargins : margins
     const titleHeight = current.title ? tokens.fonts.title.size * 2 : 0
-    const naturalRegions = layout(actualSize, measures, baseMargins, titleHeight)
+    const topAxis = inset && topInsetAxis(cartesianAxes)
+    const naturalRegions = titleAboveAxis(
+      layout(actualSize, measures, baseMargins, titleHeight),
+      topAxis,
+    )
     alignment?.member.report(
       actualSize.width,
       naturalRegions.margins.left,
@@ -785,17 +829,20 @@ function createPlotInternal(
     )
     const aligned = alignment?.group.bounds.get()
     if (!aligned) return naturalRegions
-    return layout(
-      actualSize,
-      measures,
-      {
-        ...baseMargins,
-        left: baseMargins.left + Math.max(0, aligned.left - naturalRegions.margins.left),
-        right:
-          baseMargins.right +
-          Math.max(0, actualSize.width - naturalRegions.margins.right - aligned.right),
-      },
-      titleHeight,
+    return titleAboveAxis(
+      layout(
+        actualSize,
+        measures,
+        {
+          ...baseMargins,
+          left: baseMargins.left + Math.max(0, aligned.left - naturalRegions.margins.left),
+          right:
+            baseMargins.right +
+            Math.max(0, actualSize.width - naturalRegions.margins.right - aligned.right),
+        },
+        titleHeight,
+      ),
+      topAxis,
     )
   }
 
@@ -868,10 +915,31 @@ function createPlotInternal(
     })
     if (!changed) return
     renderLayout(current, tokens)
-    renderAxes(axesLayer, gridLayer, current.axes, scaleBindings.scales, regions.get(), tokens)
+    renderAxes(
+      axesLayer,
+      gridLayer,
+      current.axes,
+      scaleBindings.scales,
+      regions.get(),
+      tokens,
+      insetThickness,
+    )
+  }
+
+  let stopFontWatch: (() => void) | undefined
+  /** Compact axes (#318) measure their labels: redraw them once web fonts have loaded. */
+  function watchFontsForCompactAxes(current: PlotOptions) {
+    const compact = current.axes.some((axis) => axis.options.get().resolved.style === 'compact')
+    if (compact && !stopFontWatch) {
+      stopFontWatch = watchCompactFonts(() => requestRender(DirtyLayer.axes))
+    } else if (!compact && stopFontWatch) {
+      stopFontWatch()
+      stopFontWatch = undefined
+    }
   }
 
   function renderAxesForCurrent(current: PlotOptions, tokens: ThemeTokens) {
+    watchFontsForCompactAxes(current)
     if (coordinateSystem === 'skewT') {
       renderSkewTAxes(
         axesLayer,
@@ -896,7 +964,15 @@ function createPlotInternal(
       return
     }
 
-    renderAxes(axesLayer, gridLayer, current.axes, scaleBindings.scales, regions.get(), tokens)
+    renderAxes(
+      axesLayer,
+      gridLayer,
+      current.axes,
+      scaleBindings.scales,
+      regions.get(),
+      tokens,
+      insetThickness,
+    )
     adjustInsetMargins(current, tokens)
   }
 
@@ -1159,6 +1235,8 @@ function createPlotInternal(
       element.removeEventListener('brush', forwardBrush)
       for (const dispose of axisValidators.values()) dispose()
       axisValidators.clear()
+      stopFontWatch?.()
+      stopFontWatch = undefined
       cancelRender(render)
       deferredDirty = 0
       axisWidths.clear()

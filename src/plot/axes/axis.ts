@@ -10,8 +10,16 @@ import type { ScaleValue } from '../../scales/scale.js'
 import { setSemantics, splitSemantics, type AxisSemanticOptions } from '../semantics.js'
 
 export type AxisSide = 'top' | 'right' | 'bottom' | 'left' | 'angular' | 'radial'
+export type AxisStyle = 'default' | 'classic' | 'compact'
+
 export interface AxisOptions {
-  style: 'default' | 'classic'
+  /**
+   * `default` and `classic` axes, or `compact` (#318): a 13 px band outside the top or bottom of
+   * the plot with 8 px labels, 2.5 px ticks and a 0.75 px baseline along the plot edge, for small
+   * plots such as a map lens. Compact axes draw no caption; colours follow `currentColor` and the
+   * `fews-chart-compact-axis` class, the font family is inherited.
+   */
+  style: AxisStyle
   crossAt?: { scale: string; value: ScaleValue }
   id?: string
   position: AxisSide
@@ -33,6 +41,23 @@ export interface AxisOptions {
    * receives the display value, not the scale value.
    */
   format?: (value: ScaleValue) => string
+  /**
+   * Where tick lines are drawn, in the scale's state (before the display conversion, #292), e.g.
+   * every bin edge. Replaces the computed ticks; values outside the (zoomed) domain are skipped.
+   * Default and compact cartesian axes only.
+   */
+  tickValues?: readonly ScaleValue[]
+  /**
+   * Which values get a label, in the scale's state; a value need not have a tick line. Defaults
+   * to the tick values. Default and compact cartesian axes only.
+   */
+  labelValues?: readonly ScaleValue[]
+  /**
+   * Compact axes only: `after-last` appends the unit (the axis's `unit`, else the scale's display
+   * unit and datum) to the last label, e.g. `2.5 m`. The last label is the rightmost one, so on a
+   * reversed scale it is the smallest value. Default `hidden`.
+   */
+  unitPosition?: 'hidden' | 'after-last'
 }
 
 /**
@@ -89,6 +114,44 @@ function validateTimeFormat(options: Readonly<AxisOptions>) {
   }
 }
 
+function validateValues(values: readonly ScaleValue[] | undefined, name: string) {
+  if (values === undefined) return
+  if (!Array.isArray(values)) throw new TypeError(`axis.${name} must be an array.`)
+  for (const value of values) {
+    if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value))) {
+      throw new TypeError(`axis.${name} must contain finite numbers or strings.`)
+    }
+  }
+}
+
+function validateExplicitTicks(options: Readonly<AxisOptions>) {
+  validateValues(options.tickValues, 'tickValues')
+  validateValues(options.labelValues, 'labelValues')
+  if (options.tickValues === undefined && options.labelValues === undefined) return
+  if (options.style === 'classic') {
+    throw new Error('axis.tickValues and axis.labelValues require style default or compact.')
+  }
+  if (options.position === 'angular' || options.position === 'radial') {
+    throw new Error('axis.tickValues and axis.labelValues require a cartesian position.')
+  }
+}
+
+function validateCompact(options: Readonly<AxisOptions>) {
+  if (options.position !== 'top' && options.position !== 'bottom') {
+    throw new Error(
+      'axis.style compact requires position top or bottom; a compact y axis is not available.',
+    )
+  }
+  if (options.crossAt) throw new Error('axis.style compact does not support crossAt.')
+  if (options.labelAngle !== 0) throw new Error('axis.style compact requires labelAngle 0.')
+  if (
+    options.unitPosition !== undefined &&
+    !['hidden', 'after-last'].includes(options.unitPosition)
+  ) {
+    throw new Error('axis.unitPosition must be hidden or after-last.')
+  }
+}
+
 export function axis(
   scale: string,
   input: OptionPatch<AxisOptions> & AxisSemanticsInput = {},
@@ -108,6 +171,9 @@ export function axis(
     'locale',
     'timeZone',
     'format',
+    'tickValues',
+    'labelValues',
+    'unitPosition',
   ]
   const consumers = new Set<(options: Readonly<AxisOptions>) => void>()
   const { options: initial, semantics } = splitSemantics(input, 'axis', 'axis')
@@ -123,8 +189,8 @@ export function axis(
       labelAngle: 0,
     }),
     validate(options) {
-      if (!['default', 'classic'].includes(options.style)) {
-        throw new Error('axis.style must be default or classic.')
+      if (!['default', 'classic', 'compact'].includes(options.style)) {
+        throw new Error('axis.style must be default, classic or compact.')
       }
       validateCrossAt(options.crossAt)
       if (!['top', 'right', 'bottom', 'left', 'angular', 'radial'].includes(options.position)) {
@@ -152,6 +218,11 @@ export function axis(
         throw new Error('axis.format must be a function.')
       }
       validateTimeFormat(options)
+      validateExplicitTicks(options)
+      if (options.style === 'compact') validateCompact(options)
+      else if (options.unitPosition !== undefined) {
+        throw new Error('axis.unitPosition requires style compact.')
+      }
       for (const validate of consumers) validate(options)
     },
   })

@@ -130,6 +130,29 @@ function validatePlotAxes(options: PlotOptions, coordinateSystem: CoordinateSyst
   if (coordinateSystem === 'polar') {
     validateClassicPolarAxes(options.axes.map((axis) => axis.options.get().resolved))
   }
+  validateInsetCompactAxes(
+    options.axes.map((axis) => axis.options.get().resolved),
+    options.axisLayout,
+  )
+}
+
+/**
+ * Inset layouts draw every axis from the plot edge rather than in stacked bands, so a compact
+ * axis (#318) there must be the only axis on its side; outside layouts stack it in its band.
+ */
+export function validateInsetCompactAxes(
+  axes: readonly Readonly<AxisOptions>[],
+  axisLayout: PlotOptions['axisLayout'],
+) {
+  if (axisLayout !== 'inset') return
+  for (const axis of axes) {
+    if (axis.style !== 'compact') continue
+    if (axes.some((other) => other !== axis && other.position === axis.position)) {
+      throw new Error(
+        `In an inset layout a compact axis must be the only axis on its side (${axis.position}).`,
+      )
+    }
+  }
 }
 
 export function validateClassicPolarAxes(axes: readonly Readonly<AxisOptions>[]) {
@@ -138,6 +161,27 @@ export function validateClassicPolarAxes(axes: readonly Readonly<AxisOptions>[])
     (axes.length !== 2 || axes.some((axis) => axis.style !== 'classic'))
   ) {
     throw new Error('Classic polar plots require both angular and radial classic axes.')
+  }
+}
+
+/** Explicit tick and label values (#318) are scale values: strings on band scales, else numbers. */
+function validateExplicitTickKinds(
+  axis: Readonly<AxisOptions>,
+  scale: string,
+  options: PlotOptions,
+  coordinateSystem: CoordinateSystem,
+) {
+  if (axis.tickValues === undefined && axis.labelValues === undefined) return
+  if (coordinateSystem !== 'cartesian') {
+    throw new Error('axis.tickValues and axis.labelValues require cartesian plots.')
+  }
+  const band = options.scales[scale]?.kind === 'band'
+  for (const value of [...(axis.tickValues ?? []), ...(axis.labelValues ?? [])]) {
+    if ((typeof value === 'string') !== band) {
+      throw new TypeError(
+        `axis.tickValues and axis.labelValues must be ${band ? 'strings' : 'numbers'} on scale "${scale}".`,
+      )
+    }
   }
 }
 
@@ -153,6 +197,7 @@ export function validateAxisAppearance(
   if (coordinateSystem === 'polar' && axis.crossAt) {
     throw new Error('Crossing axes require cartesian plots.')
   }
+  validateExplicitTickKinds(axis, scale, options, coordinateSystem)
   if (!axis.crossAt) return
   const crossed = options.scales[axis.crossAt.scale]
   if (!crossed) throw new Error(`axis.crossAt references missing scale "${axis.crossAt.scale}".`)

@@ -5,6 +5,7 @@ import { applyFont, type FontTokens, type ThemeTokens } from '../../theme/theme.
 import { formatZonedTickLabels } from '../../time/zoned-time.js'
 import { renderClassicAxis } from './classic-axis.js'
 import { renderClassicPolarAxes } from './classic-polar-axis.js'
+import { COMPACT_AXIS_BAND, renderCompactAxis } from './compact-axis.js'
 import { resolveDisplay, toDisplay } from '../../scales/units.js'
 import { scaleUnitCaption } from '../units.js'
 
@@ -67,11 +68,44 @@ export interface AxisTickLabel {
   secondary: string
 }
 
+/**
+ * Explicit values (#318) inside the scale's current (zoomed) domain; others are neither drawn
+ * nor measured. Checked in value space, so it holds before the scale's range is laid out.
+ */
+function visibleValues(binding: ScaleBinding, values: readonly ScaleValue[]): ScaleValue[] {
+  const domain = binding.scale.domain.get()
+  if (binding.scale.kind === 'band') return values.filter((value) => domain.includes(value))
+  const ends = domain.map(Number)
+  const low = Math.min(...ends)
+  const high = Math.max(...ends)
+  const slack = (high - low) * 1e-9
+  return values.filter(
+    (value) => typeof value === 'number' && value >= low - slack && value <= high + slack,
+  )
+}
+
+/**
+ * Where tick lines are drawn: the axis's `tickValues` (#318) inside the scale's range, else the
+ * scale's computed ticks.
+ */
+export function axisTickValues(binding: ScaleBinding, axis: AxisHandle): readonly ScaleValue[] {
+  const options = axis.options.get().resolved
+  if (options.tickValues) return visibleValues(binding, options.tickValues)
+  const timeZone = options.timeZone ?? binding.scale.options.get().resolved.timeZone
+  return binding.ticks(options.tickCount, timeZone)
+}
+
+/** The labelled values: the axis's visible `labelValues` (#318), else the tick values. */
+export function axisLabelValues(binding: ScaleBinding, axis: AxisHandle): readonly ScaleValue[] {
+  const labelValues = axis.options.get().resolved.labelValues
+  return labelValues ? visibleValues(binding, labelValues) : axisTickValues(binding, axis)
+}
+
 export function axisTickLabels(binding: ScaleBinding, axis: AxisHandle): readonly AxisTickLabel[] {
   const options = axis.options.get().resolved
   const config = binding.scale.options.get().resolved
   const timeZone = options.timeZone ?? config.timeZone
-  const ticks = binding.ticks(options.tickCount, timeZone)
+  const ticks = axisLabelValues(binding, axis)
   const horizontal = options.position === 'top' || options.position === 'bottom'
   if (binding.scale.kind === 'time' && !options.format && horizontal) {
     const labels = formatZonedTickLabels(
@@ -98,6 +132,8 @@ export function renderAxes(
   bindings: Readonly<Record<string, ScaleBinding>>,
   regions: PlotLayout,
   theme: ThemeTokens,
+  /** The measured thickness of an axis; used where the layout reserves no band (inset). */
+  thickness: (axis: AxisHandle) => number = () => 0,
 ) {
   axesLayer.replaceChildren()
   gridLayer.replaceChildren()
@@ -107,15 +143,26 @@ export function renderAxes(
       'data-position': axis.options.get().resolved.position,
       fill: 'currentColor',
     })
-    if (axis.options.get().resolved.style === 'classic') {
+    const style = axis.options.get().resolved.style
+    if (style === 'classic') {
       renderClassicAxis(group, gridLayer, axis, bindings[axis.scale], regions, bindings, theme)
+    } else if (style === 'compact') {
+      const binding = bindings[axis.scale]
+      // Connected first, so the labels are measured in the font CSS gives them.
+      axesLayer.append(group)
+      const band = regions.axes[index] ?? insetBand(regions.plot, axis, COMPACT_AXIS_BAND)
+      renderCompactAxis({ group, gridLayer }, axis, binding, regions.plot, band, theme, {
+        ticks: axisTickValues(binding, axis),
+        labels: axisLabelValues(binding, axis),
+        unit: axisUnitText(axis, binding),
+      })
     } else {
       renderCartesianAxis(
         { group: group, gridLayer: gridLayer },
         axis,
         bindings[axis.scale],
         regions,
-        index,
+        regions.axes[index] ?? insetBand(regions.plot, axis, thickness(axis)),
         theme,
         bindings,
       )
@@ -148,6 +195,20 @@ function cartesianGeometry(position: string, band: PlotLayout['plot']): Cartesia
   return { horizontal, sign, baseline, textAnchor, dominantBaseline }
 }
 
+/**
+ * Inset layouts reserve no bands: the axis draws in the margin, in a band of its measured
+ * thickness beside the plot edge, so the caption sits just outside the tick labels.
+ */
+function insetBand(plot: PlotLayout['plot'], axis: AxisHandle, thickness: number) {
+  const position = axis.options.get().resolved.position
+  if (position === 'top' || position === 'bottom') {
+    const y = position === 'top' ? plot.y - thickness : plot.y + plot.height
+    return { x: plot.x, y, width: plot.width, height: thickness }
+  }
+  const x = position === 'left' ? plot.x - thickness : plot.x + plot.width
+  return { x, y: plot.y, width: thickness, height: plot.height }
+}
+
 function rotatedText(
   text: string,
   x: number,
@@ -161,13 +222,10 @@ function rotatedText(
   return element
 }
 
-function renderCartesianTick(
+function renderCartesianTickLine(
   group: SVGGElement,
-  { primary, secondary }: AxisTickLabel,
   pixel: number,
-  options: Readonly<AxisOptions>,
-  { horizontal, sign, baseline, textAnchor, dominantBaseline }: CartesianAxisGeometry,
-  font: FontTokens,
+  { horizontal, sign, baseline }: CartesianAxisGeometry,
 ) {
   const x = horizontal ? pixel : baseline
   const y = horizontal ? baseline : pixel
@@ -180,6 +238,18 @@ function renderCartesianTick(
       stroke: 'currentColor',
     }),
   )
+}
+
+function renderCartesianTickLabel(
+  group: SVGGElement,
+  { primary, secondary }: AxisTickLabel,
+  pixel: number,
+  options: Readonly<AxisOptions>,
+  { horizontal, sign, baseline, textAnchor, dominantBaseline }: CartesianAxisGeometry,
+  font: FontTokens,
+) {
+  const x = horizontal ? pixel : baseline
+  const y = horizontal ? baseline : pixel
   const labelX = x + (horizontal ? 0 : sign * 9)
   const labelY = y + (horizontal ? sign * 9 : 0)
   const textAttributes = { 'text-anchor': textAnchor, 'dominant-baseline': dominantBaseline }
@@ -244,18 +314,42 @@ function renderCartesianCaption(
   group.append(text)
 }
 
+/**
+ * Explicit tick lines and labels (#318) are independent sets; both are already limited to the
+ * scale's range by `axisTickValues` and `axisLabelValues`.
+ */
+function renderExplicitTicks(
+  { group, gridLayer }: { readonly group: SVGGElement; readonly gridLayer: SVGGElement },
+  axis: AxisHandle,
+  binding: ScaleBinding,
+  plot: PlotLayout['plot'],
+  geometry: CartesianAxisGeometry,
+  theme: ThemeTokens,
+  labels: readonly AxisTickLabel[],
+) {
+  const options = axis.options.get().resolved
+  const pixelOf = (value: ScaleValue) => binding.project(value) + binding.bandwidth / 2
+  for (const value of axisTickValues(binding, axis)) {
+    const pixel = pixelOf(value)
+    renderCartesianTickLine(group, pixel, geometry)
+    if (options.grid) renderCartesianGridLine(gridLayer, pixel, plot, geometry.horizontal, options)
+  }
+  for (const tick of labels) {
+    renderCartesianTickLabel(group, tick, pixelOf(tick.value), options, geometry, theme.fonts.tick)
+  }
+}
+
 function renderCartesianAxis(
   { group, gridLayer }: { readonly group: SVGGElement; readonly gridLayer: SVGGElement },
   axis: AxisHandle,
   binding: ScaleBinding,
   regions: PlotLayout,
-  index: number,
+  band: PlotLayout['plot'],
   theme: ThemeTokens,
   bindings: Readonly<Record<string, ScaleBinding>>,
 ) {
   const options = axis.options.get().resolved
   const plot = regions.plot
-  const band = regions.axes[index]
   const geometry = cartesianGeometry(options.position, band)
   if (options.crossAt) {
     geometry.baseline = bindings[options.crossAt.scale].project(options.crossAt.value)
@@ -270,11 +364,18 @@ function renderCartesianAxis(
       stroke: 'currentColor',
     }),
   )
-  for (const tick of axisTickLabels(binding, axis)) {
-    const pixel = binding.project(tick.value) + binding.bandwidth / 2
-    renderCartesianTick(group, tick, pixel, options, geometry, theme.fonts.tick)
-    if (options.grid) {
-      renderCartesianGridLine(gridLayer, pixel, plot, horizontal, options)
+  const pixelOf = (value: ScaleValue) => binding.project(value) + binding.bandwidth / 2
+  const labels = axisTickLabels(binding, axis)
+  if (options.tickValues || options.labelValues) {
+    renderExplicitTicks({ group, gridLayer }, axis, binding, plot, geometry, theme, labels)
+  } else {
+    for (const tick of labels) {
+      const pixel = pixelOf(tick.value)
+      renderCartesianTickLine(group, pixel, geometry)
+      renderCartesianTickLabel(group, tick, pixel, options, geometry, theme.fonts.tick)
+      if (options.grid) {
+        renderCartesianGridLine(gridLayer, pixel, plot, horizontal, options)
+      }
     }
   }
   renderCartesianCaption(
