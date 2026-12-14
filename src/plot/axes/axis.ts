@@ -43,7 +43,8 @@ export interface AxisOptions {
   format?: (value: ScaleValue) => string
   /**
    * Where tick lines are drawn, in the scale's state (before the display conversion, #292), e.g.
-   * every bin edge. Replaces the computed ticks. Default and compact cartesian axes only.
+   * every bin edge. Replaces the computed ticks; values outside the (zoomed) domain are skipped.
+   * Default and compact cartesian axes only.
    */
   tickValues?: readonly ScaleValue[]
   /**
@@ -53,7 +54,8 @@ export interface AxisOptions {
   labelValues?: readonly ScaleValue[]
   /**
    * Compact axes only: `after-last` appends the unit (the axis's `unit`, else the scale's display
-   * unit and datum) to the last label, e.g. `2.5 m`. Default `hidden`.
+   * unit and datum) to the last label, e.g. `2.5 m`. The last label is the rightmost one, so on a
+   * reversed scale it is the smallest value. Default `hidden`.
    */
   unitPosition?: 'hidden' | 'after-last'
 }

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'vite-plus/test'
 import {
+  alignGroup,
   axis,
+  bandScale,
   createPlot,
   createTable,
   histogram,
@@ -8,7 +10,7 @@ import {
   timeScale,
   type Plot,
 } from '../../src/index.js'
-import { placeCompactLabels } from '../../src/plot/axes/compact-axis.js'
+import { compactTextLayouts, placeCompactLabels } from '../../src/plot/axes/compact-axis.js'
 import type { DisplayConversionOptions } from '../../src/scales/units.js'
 
 const plots: Plot[] = []
@@ -47,10 +49,19 @@ afterEach(() => {
 const edges = Array.from({ length: 15 }, (_, index) => index * 0.25)
 const members = [0.3, 0.6, 0.7, 1.1, 1.2, 1.25, 1.6, 2.1, 2.2, 2.9, 3.3]
 
-function lens(options: { height?: number; axis?: Parameters<typeof axis>[1]; unit?: object } = {}) {
+function lens(
+  options: {
+    height?: number
+    axis?: Parameters<typeof axis>[1]
+    unit?: object
+    scale?: object
+    plot?: Partial<Parameters<typeof createPlot>[1]>
+  } = {},
+) {
   const value = linearScale({
     domain: [edges[0], edges.at(-1)!],
     unit: options.unit ?? { source: 'm', display: metre },
+    ...options.scale,
   })
   const count = linearScale({ nice: true })
   const valueAxis = axis('value', {
@@ -74,6 +85,7 @@ function lens(options: { height?: number; axis?: Parameters<typeof axis>[1]; uni
         bins: edges,
       }),
     ],
+    ...options.plot,
   })
   return { current, value, valueAxis }
 }
@@ -326,5 +338,355 @@ describe('compact axis validation (#318)', () => {
         axes: [axis('x', { position: 'bottom', style: 'compact', tickValues: ['a'] })],
       }),
     ).toThrow(/must be numbers on scale "x"/)
+  })
+})
+
+/** Bounding boxes of the kept compact labels, in SVG coordinates. */
+const boxes = (current: Plot) => labels(current).map((label) => label.getBBox())
+
+function expectNoOverlap(current: Plot) {
+  const shown = boxes(current)
+  for (let index = 1; index < shown.length; index += 1) {
+    expect(shown[index].x).toBeGreaterThanOrEqual(shown[index - 1].x + shown[index - 1].width)
+  }
+}
+
+describe('explicit ticks outside the domain (#318 review)', () => {
+  function defaultPlot(extra: Parameters<typeof axis>[1] = {}) {
+    const x = linearScale({ domain: [0, 10] })
+    const current = plot({
+      width: 400,
+      height: 200,
+      directions: { x: 'x', y: 'y' },
+      scales: { x, y: linearScale({ domain: [0, 1] }) },
+      axes: [axis('x', { position: 'bottom', grid: true, ...extra })],
+    })
+    return { current, x }
+  }
+  const axisLines = (current: Plot) => current.element.querySelectorAll('[data-scale="x"] line')
+  const gridLines = (current: Plot) => current.element.querySelectorAll('[data-layer="grid"] line')
+  const axisTexts = (current: Plot) =>
+    [...current.element.querySelectorAll('[data-scale="x"] text:not([data-axis-caption])')].map(
+      (node) => node.textContent,
+    )
+
+  test('default axes skip tick lines, labels and gridlines outside the domain', async () => {
+    const { current } = defaultPlot({ tickValues: [-50, 5, 50], labelValues: [-50, 5, 50] })
+    await frame()
+    // The baseline plus the one tick inside the domain.
+    expect(axisLines(current)).toHaveLength(2)
+    expect(gridLines(current)).toHaveLength(1)
+    expect(axisTexts(current)).toEqual(['5'])
+    const { plot: region } = current.regions.get()
+    for (const line of [...axisLines(current), ...gridLines(current)]) {
+      expect(attribute(line, 'x1')).toBeGreaterThanOrEqual(region.x)
+      expect(attribute(line, 'x1')).toBeLessThanOrEqual(region.x + region.width)
+    }
+  })
+
+  test('out-of-domain labels are not measured', async () => {
+    const make = (labelValues: number[]) =>
+      plot({
+        width: 400,
+        height: 200,
+        directions: { x: 'x', y: 'y' },
+        scales: { x: linearScale({ domain: [0, 1] }), y: linearScale({ domain: [0, 10] }) },
+        axes: [axis('y', { position: 'left', tickValues: [5], labelValues })],
+      })
+    const inside = make([5])
+    const outside = make([5, 123_456_789])
+    await frame()
+    expect(outside.regions.get().plot.x).toBe(inside.regions.get().plot.x)
+  })
+
+  test('zoom and pan move explicit ticks in and out of view', async () => {
+    const { current, x } = defaultPlot({ tickValues: [1, 5, 9], labelValues: [1, 5, 9] })
+    await frame()
+    expect(axisTexts(current)).toEqual(['1', '5', '9'])
+    x.domain.set([4, 6])
+    await frame()
+    expect(axisTexts(current)).toEqual(['5'])
+    expect(gridLines(current)).toHaveLength(1)
+    x.domain.set([6, 8])
+    await frame()
+    expect(axisTexts(current)).toEqual([])
+    expect(axisLines(current)).toHaveLength(1)
+  })
+
+  test('compact axes follow zoom and pan', async () => {
+    const { current, value } = lens({ axis: { labelValues: [0.5, 1, 1.5] } })
+    await frame()
+    value.domain.set([0.75, 1.75])
+    await frame()
+    expect(ticks(current)).toHaveLength(5)
+    expect(labels(current).map((label) => label.textContent)).toEqual(['1.00', '1.50'])
+    value.domain.set([2, 3])
+    await frame()
+    expect(labels(current)).toHaveLength(0)
+  })
+})
+
+describe('compact axes in inset layout (#318 review)', () => {
+  function expectInBand(current: Plot) {
+    const { plot: region } = current.regions.get()
+    const height = Number(current.element.getAttribute('height'))
+    expect(labels(current).length).toBeGreaterThan(0)
+    for (const label of labels(current)) {
+      // The text baseline sits 1 px above the SVG's bottom edge, the glyphs below the plot.
+      expect(attribute(label, 'y')).toBe(height - 1)
+      expect(label.getBBox().y).toBeGreaterThanOrEqual(region.y + region.height)
+    }
+  }
+
+  test('autoMargins reserves the 13 px band', async () => {
+    const { current } = lens({ plot: { axisLayout: 'inset', autoMargins: true } })
+    await frame()
+    await frame()
+    expect(current.regions.get().plot.height).toBe(56)
+    expectInBand(current)
+  })
+
+  test('without autoMargins the band sits in the given margin', async () => {
+    const { current } = lens({
+      plot: { axisLayout: 'inset', autoMargins: false, margins: { ...zero, bottom: 13 } },
+    })
+    await frame()
+    expect(current.regions.get().plot.height).toBe(56)
+    expectInBand(current)
+  })
+
+  test('a compact axis must be the only axis on its side', () => {
+    const second = axis('value', { position: 'bottom' })
+    expect(() =>
+      lens({
+        plot: {
+          axisLayout: 'inset',
+          axes: [axis('value', { position: 'bottom', style: 'compact' }), second],
+        },
+      }),
+    ).toThrow(/only axis on its side/)
+    const { valueAxis } = lens({
+      plot: { axisLayout: 'inset' },
+    })
+    expect(valueAxis.options.get().resolved.style).toBe('compact')
+  })
+
+  test('an axis update that would stack a compact axis is refused', () => {
+    const other = axis('second', { position: 'top' })
+    const value = axis('value', { position: 'bottom', style: 'compact' })
+    const current = plot({
+      width: 220,
+      height: 69,
+      axisLayout: 'inset',
+      directions: { value: 'x', second: 'x', y: 'y' },
+      scales: { value: linearScale(), second: linearScale(), y: linearScale() },
+      axes: [value, other],
+    })
+    expect(() => other.update({ position: 'bottom' })).toThrow(/only axis on its side/)
+    expect(() => current.update({ axisLayout: 'outside' })).not.toThrow()
+    expect(() => other.update({ position: 'bottom' })).not.toThrow()
+    expect(() => current.update({ axisLayout: 'inset' })).toThrow(/only axis on its side/)
+  })
+})
+
+describe('stacked compact axes (#318 review)', () => {
+  test('a compact axis outside a default axis draws in its own band', async () => {
+    const x = linearScale({ domain: [0, 10] })
+    const x2 = linearScale({ domain: [0, 100] })
+    const current = plot({
+      width: 300,
+      height: 160,
+      directions: { x: 'x', x2: 'x', y: 'y' },
+      scales: { x, x2, y: linearScale({ domain: [0, 1] }) },
+      axes: [
+        axis('x', { position: 'bottom' }),
+        axis('x2', { position: 'bottom', style: 'compact', labelValues: [0, 50, 100] }),
+      ],
+    })
+    await frame()
+    const [inner, outer] = current.regions.get().axes
+    expect(outer.height).toBe(13)
+    expect(outer.y).toBe(inner.y + inner.height)
+    const baseline = current.element.querySelector('.fews-chart-compact-axis__baseline')!
+    expect(attribute(baseline, 'y1')).toBe(outer.y + 0.5)
+    const innerLabels = [
+      ...current.element.querySelectorAll<SVGTextElement>('[data-scale="x"] text'),
+    ].map((text) => text.getBBox())
+    const innerBottom = Math.max(...innerLabels.map((box) => box.y + box.height))
+    for (const box of boxes(current)) {
+      expect(box.y).toBeGreaterThanOrEqual(innerBottom)
+      expect(box.y + box.height).toBeLessThanOrEqual(160)
+    }
+  })
+})
+
+describe('compact label font (#318 review)', () => {
+  function style(css: string) {
+    const element = document.createElement('style')
+    element.textContent = css
+    document.head.append(element)
+    styles.push(element)
+  }
+
+  /** Ten-digit labels 45 px apart: they fit in a proportional 8 px font, not in monospace. */
+  function wideLabels() {
+    const values = Array.from({ length: 11 }, (_, index) => index * 10)
+    return plot({
+      width: 450,
+      height: 40,
+      margins: zero,
+      directions: { x: 'x', y: 'y' },
+      scales: { x: linearScale({ domain: [0, 100] }), y: linearScale({ domain: [0, 1] }) },
+      axes: [
+        axis('x', {
+          position: 'bottom',
+          style: 'compact',
+          tickValues: values,
+          format: (value) => String(value).padStart(10, '0'),
+        }),
+      ],
+    })
+  }
+
+  test('measures labels in a monospace font set by CSS', async () => {
+    style('.fews-chart-compact-axis { font-family: monospace; }')
+    const current = wideLabels()
+    await frame()
+    expect(getComputedStyle(labels(current)[0]).fontFamily).toBe('monospace')
+    expectNoOverlap(current)
+  })
+
+  test('measures labels with letter-spacing on the host', async () => {
+    const element = host()
+    element.style.letterSpacing = '1.5px'
+    const current = wideLabels()
+    element.append(current.element)
+    current.update({ width: 451 })
+    await frame()
+    expect(getComputedStyle(labels(current)[0]).letterSpacing).toBe('1.5px')
+    expectNoOverlap(current)
+  })
+
+  test('caches widths: a redraw with the same labels does no text layout', async () => {
+    const { current } = lens({ axis: { labelValues: edges } })
+    await frame()
+    const before = compactTextLayouts()
+    current.update({ width: 230 })
+    await frame()
+    expect(compactTextLayouts()).toBe(before)
+  })
+})
+
+describe('compact label formatting (#318 review)', () => {
+  test('formats with the locale and fixed digits, with or without a display unit', async () => {
+    const withUnit = lens({ axis: { locale: 'nl-NL' } }).current
+    await frame()
+    expect(labels(withUnit).map((label) => label.textContent)).toEqual(['0,00', '3,50'])
+    const plain = lens({ axis: { locale: 'nl-NL' }, scale: { unit: undefined } }).current
+    await frame()
+    expect(labels(plain).map((label) => label.textContent)).toEqual(['0', '3,5'])
+  })
+
+  test('on a reversed scale the unit goes after the rightmost, smallest label', async () => {
+    const { current } = lens({ axis: { unitPosition: 'after-last' }, scale: { reverse: true } })
+    await frame()
+    const shown = labels(current)
+    expect(shown.map((label) => label.textContent)).toEqual(['3.50', '0.00 m'])
+    expect(attribute(shown[1], 'x')).toBe(220)
+    expect(shown[1].getAttribute('text-anchor')).toBe('end')
+  })
+})
+
+describe('compact axis coverage (#318 review)', () => {
+  test('a top compact axis sits between the title and the plot', async () => {
+    const { current } = lens({ axis: { position: 'top' }, plot: { title: 'Lens', height: 100 } })
+    await frame()
+    const { plot: region, axes, title } = current.regions.get()
+    expect(axes[0]).toEqual({ x: 0, y: region.y - 13, width: 220, height: 13 })
+    expect(title.y + title.height).toBeLessThanOrEqual(axes[0].y)
+    for (const label of labels(current)) {
+      expect(attribute(label, 'y')).toBe(axes[0].y + 1)
+      const box = label.getBBox()
+      expect(box.y).toBeGreaterThanOrEqual(title.y + title.height - 1)
+      expect(box.y + box.height).toBeLessThanOrEqual(region.y)
+    }
+  })
+
+  test('works on a band scale', async () => {
+    const category = bandScale({ domain: ['a', 'b', 'c'] })
+    const current = plot({
+      width: 220,
+      height: 60,
+      margins: zero,
+      directions: { category: 'x', y: 'y' },
+      scales: { category, y: linearScale({ domain: [0, 1] }) },
+      axes: [axis('category', { position: 'bottom', style: 'compact', labelValues: ['b'] })],
+    })
+    await frame()
+    const binding = current.scales.category
+    expect(ticks(current).map((tick) => attribute(tick, 'x1'))).toEqual(
+      ['a', 'b', 'c'].map((value) => binding.project(value) + binding.bandwidth / 2),
+    )
+    expect(labels(current).map((label) => label.textContent)).toEqual(['b'])
+  })
+
+  test('refuses values of the wrong kind at update() time', async () => {
+    const { valueAxis } = lens()
+    await frame()
+    expect(() => valueAxis.update({ tickValues: ['a'] })).toThrow(/must be numbers/)
+    expect(valueAxis.options.get().resolved.tickValues).toEqual(edges)
+  })
+
+  test('aligns with default-axis plots in an alignGroup', async () => {
+    const alignment = alignGroup()
+    const { current } = lens({ plot: { align: alignment, width: 300 } })
+    const other = plot({
+      align: alignment,
+      width: 300,
+      height: 200,
+      directions: { x: 'x', y: 'y' },
+      scales: { x: linearScale({ domain: [0, 1] }), y: linearScale({ domain: [0, 1000] }) },
+      axes: [axis('x', { position: 'bottom' }), axis('y', { position: 'left' })],
+    })
+    for (let index = 0; index < 4; index += 1) await frame()
+    const lensPlot = current.regions.get().plot
+    const otherPlot = other.regions.get().plot
+    expect(lensPlot.x).toBe(otherPlot.x)
+    expect(lensPlot.width).toBe(otherPlot.width)
+    expect(attribute(labels(current)[0], 'x')).toBe(lensPlot.x)
+    expect(current.regions.get().axes[0].height).toBe(13)
+  })
+
+  test('labels the repeated hour at the DST change in Europe/Amsterdam', async () => {
+    const hour = 3_600_000
+    // 2026-10-25 01:00 UTC: 03:00 CEST becomes 02:00 CET, so 02:00 occurs twice.
+    const start = Date.UTC(2026, 9, 24, 23)
+    const hours = Array.from({ length: 4 }, (_, index) => start + index * hour)
+    const current = plot({
+      width: 600,
+      height: 40,
+      margins: zero,
+      directions: { t: 'x', y: 'y' },
+      scales: {
+        t: timeScale({ domain: [hours[0], hours.at(-1)!], timeZone: 'Europe/Amsterdam' }),
+        y: linearScale({ domain: [0, 1] }),
+      },
+      axes: [
+        axis('t', {
+          position: 'bottom',
+          style: 'compact',
+          tickValues: hours,
+          labelValues: [hours[1], hours[2]],
+          locale: 'en-GB',
+        }),
+      ],
+    })
+    await frame()
+    expect(ticks(current)).toHaveLength(4)
+    const texts = labels(current).map((label) => label.textContent ?? '')
+    expect(texts).toHaveLength(2)
+    expect(texts[0].startsWith('02:00')).toBe(true)
+    expect(texts[1].startsWith('02:00')).toBe(true)
+    expect(texts[0]).not.toBe(texts[1])
   })
 })

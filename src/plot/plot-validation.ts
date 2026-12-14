@@ -130,6 +130,29 @@ function validatePlotAxes(options: PlotOptions, coordinateSystem: CoordinateSyst
   if (coordinateSystem === 'polar') {
     validateClassicPolarAxes(options.axes.map((axis) => axis.options.get().resolved))
   }
+  validateInsetCompactAxes(
+    options.axes.map((axis) => axis.options.get().resolved),
+    options.axisLayout,
+  )
+}
+
+/**
+ * Inset layouts draw every axis from the plot edge rather than in stacked bands, so a compact
+ * axis (#318) there must be the only axis on its side; outside layouts stack it in its band.
+ */
+export function validateInsetCompactAxes(
+  axes: readonly Readonly<AxisOptions>[],
+  axisLayout: PlotOptions['axisLayout'],
+) {
+  if (axisLayout !== 'inset') return
+  for (const axis of axes) {
+    if (axis.style !== 'compact') continue
+    if (axes.some((other) => other !== axis && other.position === axis.position)) {
+      throw new Error(
+        `In an inset layout a compact axis must be the only axis on its side (${axis.position}).`,
+      )
+    }
+  }
 }
 
 export function validateClassicPolarAxes(axes: readonly Readonly<AxisOptions>[]) {
