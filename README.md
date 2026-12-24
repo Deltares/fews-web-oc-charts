@@ -102,14 +102,17 @@ const plot = createPlot(host, {
 `colorContrast` defaults to `'none'`, preserving exact configured colors. Opting
 into `'auto'` adjusts OKLCH lightness only when contrast is insufficient, preserving
 hue and reducing chroma only when needed to fit sRGB. It targets **3:1 for mark
-colors** and **4.5:1 for colored text**. The original mark configuration is never
+colors**, both on the plot background and on the tooltip background, and **4.5:1 for
+colored text** on the background it is drawn on. The original mark configuration is never
 modified; switching themes recalculates from the original colors rather than
 repeatedly modifying an adjusted color.
 
 Adjustment applies to lines, markers, fills, rules, text and vector marks, including
 composite layers and their SVG/canvas renderers, legend swatches and highlights.
-All adjusted colors, including tooltip symbols, tooltip names and cross-section
-sample labels, use only the tooltip background as their contrast reference.
+A mark color must reach its target against the plot background, where the mark is drawn,
+and against the tooltip background, where its symbol is repeated, so both show the same
+color. Text marks also use both. Tooltip names and cross-section sample labels are only
+drawn on the tooltip background, so they use only that one.
 Heatmap color-scale mappings and
 their swatches remain unchanged because their colors encode values. Ensemble spread
 bands are translucent context areas and also keep their configured fill, so they do
@@ -117,12 +120,13 @@ not darken behind the median and control lines drawn over them; give those lines
 `halo` (e.g. `median: { halo: 2 }`, a background-coloured outline of that many pixels
 on each side) to keep them legible where bands overlap.
 
-The comparison uses `--fews-chart-tooltip-background` (or its theme default),
-never `--fews-chart-background`, transparent outer margins or an external legend's
-host background. Changing only the canvas background leaves adjusted colors
-unchanged; changing the tooltip background recalculates them. Translucent tooltip
-backgrounds are rejected
-by automatic adjustment. CSS color variables and `currentColor` resolve in the
+The comparison uses `--fews-chart-background` and `--fews-chart-tooltip-background` (or
+their theme defaults), never transparent outer margins, an external legend's host
+background or the tint of `currentTime`. Changing either one recalculates the colors.
+A translucent plot background is left out of the comparison, because what is behind it is
+unknown; translucent tooltip backgrounds are rejected by automatic adjustment. If no
+lightness reaches the target on both backgrounds, such as a mid-gray plot with a white
+tooltip, the plot background decides. CSS color variables and `currentColor` resolve in the
 plot host/theme context. Observe live host class/style changes with `themeElement`.
 SVG paint servers such as gradients, `none` and context paints are left intact.
 
@@ -132,6 +136,11 @@ uses the highest attainable contrast. Separate fill opacity is not increased or
 included in the target, so shaded areas retain their intended transparency.
 This improves visibility, but does not guarantee accessibility for translucent
 fills, thin lines, overlapping marks, or distinguishability between series.
+Colors of the same hue that are all too dark (or too light) move to about the same
+lightness, so they can end up nearly equal. On a `#383838` plot, for example, `blue`,
+`mediumblue`, `navy` and `royalblue` become almost the same blue, `black`, `dimgray` and
+`gray` the same gray, and `maroon`, `darkred` and `brown` the same red. Use different hues,
+dashes or markers for series that must be told apart.
 
 Use `plot.update({ colorContrast: 'none' })` to disable adjustment, or
 `plot.update({ colorContrast: undefined })` to restore the default.
@@ -328,6 +337,40 @@ crossSectionSelect(now, (time) => loadMap(time), {
   onDrag: (time) => previewMap(time),
 })
 ```
+
+### Series without a value at the selection
+
+By default a series without a value at the selection falls back to its last valid point,
+and shows that value as if it were current. Set `missing` to tell the difference:
+
+| `missing` | Series that ended before the selection                                         | Gap, or not started yet  |
+| --------- | ------------------------------------------------------------------------------ | ------------------------ |
+| `last`    | Marker and label of the last valid point, like a current value (the default)   | Last valid point, if any |
+| `ended`   | Open marker at the last valid point, and a muted label with its value and time | Nothing                  |
+| `hide`    | Nothing                                                                        | Nothing                  |
+
+```ts
+crossSectionSelect(selectedTime, onChange, {
+  x: 'time',
+  missing: 'ended',
+  formatEndedAt: (time) => formatShortTime(time), // "0.27 · 01:00"
+  labelColor: 'neutral',
+})
+```
+
+With `ended` and `hide`, a value is current when a valid point lies less than one time step
+from the selection. The step is that of the series itself around the selection, so it also
+works for non-equidistant series, and missing rows are recognized as a gap. Set `tolerance`
+to use a fixed distance instead, in x units (milliseconds on a time scale) and inclusive.
+With `interpolate: true` a value also needs a valid point on both sides, so a series ends
+at its last valid point.
+
+Ended series with the same value and time at the same place share one label. Labels of ended
+series give way to current values: they are left out when there is no room near their marker,
+but the marker stays. Ended points are in `currentData` too, with `ended: true`.
+
+`labelColor: 'neutral'` shows the values in the tooltip text color, with a small mark in the
+series color, instead of in the series color (`'series'`, the default).
 
 ## Listening to changes
 
@@ -673,16 +716,30 @@ createPlot(host, {
 })
 ```
 
-| Option   | Default | Meaning                                                                       |
-| -------- | ------- | ----------------------------------------------------------------------------- |
-| `x`      | -       | Time scale to mark. Required only if the plot has more than one x time scale. |
-| `clock`  | -       | `sharedClock` to follow. The application starts and stops it.                 |
-| `label`  | `hover` | When to show the time: `hover`, `always` or `none`.                           |
-| `format` | -       | Formats the label. By default it uses the time zone and locale of the scale.  |
+| Option       | Default | Meaning                                                                       |
+| ------------ | ------- | ----------------------------------------------------------------------------- |
+| `x`          | -       | Time scale to mark. Required only if the plot has more than one x time scale. |
+| `clock`      | -       | `sharedClock` to follow. The application starts and stops it.                 |
+| `label`      | `hover` | When to show the time: `hover`, `always` or `none`.                           |
+| `text`       | -       | Fixed text such as `Now`, always visible in a badge on top of the line.       |
+| `futureTint` | `false` | Tints the plot area after the current time, behind the grid and the marks.    |
+| `format`     | -       | Formats the label. By default it uses the time zone and locale of the scale.  |
+
+```ts
+currentTime({ clock, text: t('now'), label: 'none', futureTint: true })
+```
+
+The badge sits above the plot, or inside its top edge when it would cover an axis label or
+the plot title, or when there is no room above. When `label` shows the time as well, the
+badge holds both: `Now · 12:00`. Value labels of `crossSectionSelect` stay clear of it.
+The badge and the line use `--fews-chart-accent`. Set the tint with
+`--fews-chart-future-tint` (default: the accent color) and `--fews-chart-future-tint-opacity`
+(default `0.08`). When the whole domain is after the current time, all of it is tinted.
 
 Without a `clock`, the plugin updates every 10 seconds on a private clock, which pauses
 while the plot is off-screen. Share one clock when several plots show the current time,
-so their lines always agree. The line is hidden while the time is outside the domain.
+so their lines always agree. The line and its label are hidden while the time is outside the
+domain.
 
 ## Rebuilding configurations
 
