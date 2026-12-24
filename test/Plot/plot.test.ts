@@ -49,6 +49,7 @@ async function frame() {
 afterEach(() => {
   for (const current of plots.splice(0)) current.destroy()
   for (const element of hosts.splice(0)) element.remove()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -163,6 +164,81 @@ describe('createPlot named scales', () => {
     expect(first.regions.get().plot).toMatchObject({ x: 40, width: 440 })
     first.destroy()
     expect(alignment.bounds.get()).toBeUndefined()
+  })
+
+  test('ignores a plot while its container has no width, even when visibility pauses it late', async () => {
+    let active = true
+    const Native = window.IntersectionObserver
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class extends Native {
+        constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+          super(async (entries, observer) => {
+            for (let i = 0; i < 8; i += 1) await new Promise(requestAnimationFrame)
+            if (active) callback(entries, observer)
+          }, options)
+        }
+      },
+    )
+    try {
+      const alignment = alignGroup()
+      const firstHost = host(500, 200)
+      const secondHost = host(500, 200)
+      const first = plot(firstHost, {
+        align: alignment,
+        axisLayout: 'inset',
+        margins: { left: 40, right: 20, top: 10, bottom: 20 },
+        directions: { x: 'x', y: 'y' },
+        scales: { x: linearScale({ domain: [0, 2] }), y: linearScale({ domain: [0, 1] }) },
+        marks: [line({ x: 'x', y: 'y', xValues: [0, 1, 2], yValues: [0, 1, 0] })],
+      })
+      const second = plot(secondHost, {
+        align: alignment,
+        axisLayout: 'inset',
+        margins: { left: 80, right: 20, top: 10, bottom: 20 },
+        directions: { x: 'x', y: 'y' },
+        scales: { x: linearScale({ domain: [0, 2] }), y: linearScale({ domain: [0, 1] }) },
+        marks: [line({ x: 'x', y: 'y', xValues: [0, 1, 2], yValues: [0, 1, 0] })],
+      })
+      for (let i = 0; i < 12; i += 1) await new Promise(requestAnimationFrame)
+      expect(first.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+      expect(second.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+
+      secondHost.style.display = 'none'
+      // Wait for the late render before the delayed IntersectionObserver pauses the hidden plot,
+      // and then wait until after it has paused.
+      for (let i = 0; i < 14; i += 1) await new Promise(requestAnimationFrame)
+      expect(second.paused).toBe(true)
+      expect(first.regions.get().plot).toMatchObject({ x: 40, width: 440 })
+      const path = first.element.querySelector('[data-mark="line"]')?.getAttribute('d') ?? ''
+      expect(path).not.toBe('M0,170L0,0L0,170')
+      expect(path).toContain('440')
+
+      secondHost.style.display = ''
+      for (let i = 0; i < 14; i += 1) await new Promise(requestAnimationFrame)
+      expect(second.paused).toBe(false)
+      expect(first.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+      expect(second.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+
+      // Also works for a plot created in an initially hidden container that later gets a width.
+      const thirdHost = host(500, 200)
+      thirdHost.style.display = 'none'
+      const third = plot(thirdHost, {
+        align: alignment,
+        axisLayout: 'inset',
+        margins: { left: 120, right: 20, top: 10, bottom: 20 },
+      })
+      for (let i = 0; i < 14; i += 1) await new Promise(requestAnimationFrame)
+      expect(first.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+
+      thirdHost.style.display = ''
+      for (let i = 0; i < 14; i += 1) await new Promise(requestAnimationFrame)
+      expect(third.paused).toBe(false)
+      expect(first.regions.get().plot).toMatchObject({ x: 120, width: 360 })
+      expect(third.regions.get().plot).toMatchObject({ x: 120, width: 360 })
+    } finally {
+      active = false
+    }
   })
 
   test('aligns measured outside axes with inset plots after axis label changes', async () => {
