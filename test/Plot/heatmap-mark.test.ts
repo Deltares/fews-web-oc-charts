@@ -4,11 +4,13 @@ import {
   bandScale,
   colorScale,
   createGrid,
+  crosshair,
   createPlot,
   createPolarPlot,
   heatmap,
   linearScale,
   timeScale,
+  tooltip,
   type GridInput,
   type Plot,
 } from '../../src/index.js'
@@ -385,6 +387,46 @@ test('draws categorical rows on a band scale with their own time steps', async (
   })
   // The padding between rows is not part of either row.
   expect(hitAt(region.height / 2)).toEqual([])
+})
+
+test('hits a clipped cell, and names the row in the tooltip and crosshair', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  hosts.push(host)
+  const color = colors()
+  const marks = ['a', 'b'].map((category) =>
+    heatmap(createGrid({ xEdges: [0, 10], yCategories: [category], values: [1] }), {
+      scales: { x: 'x', y: 'y' },
+      color,
+    }),
+  )
+  const guide = crosshair({ mode: 'xy', labels: { y: 'y' } })
+  const plot = createPlot(host, {
+    width: 400,
+    height: 300,
+    scales: { x: linearScale({ domain: [0, 4] }), y: bandScale({ paddingInner: 0.2 }) },
+    axes: [axis('x', { position: 'bottom' }), axis('y', { position: 'left' })],
+    marks,
+    plugins: [guide, tooltip({ crosshair: guide, showY: false })],
+  })
+  plots.push(plot)
+  await frame()
+  const region = plot.regions.get().plot
+  const svg = host.querySelector('svg')!.getBoundingClientRect()
+  // The lower part of the upper row "b", closer to the top edge of "a" than to that of "b".
+  const point = {
+    clientX: svg.left + region.x + region.width / 4,
+    clientY: svg.top + region.y + (region.height / 1.8) * 0.75,
+  }
+  expect(plot.hitTest(point)[0]?.hit).toMatchObject({
+    y: 'b',
+    x: expect.closeTo(2),
+    px: expect.closeTo(region.x + region.width / 2),
+  })
+  plot.element.dispatchEvent(new PointerEvent('pointermove', { ...point, isPrimary: true }))
+  await frame()
+  expect(document.querySelector('[data-tooltip-entry]')?.textContent).toBe('b · value: 1')
+  expect(plot.element.querySelector('[data-crosshair-label="y"]')?.textContent).toBe('b')
 })
 
 test('matches the grid rows to the y scale kind, also when replacing data', () => {

@@ -55,12 +55,9 @@ function coordinateValue(
 ) {
   if (hit && snap?.mark[axis] === scaleName) return hit[axis]
   if (binding.scale.kind !== 'band') return binding.invert(resolved[axis])
-  return domain.reduce((closest, value) =>
-    Math.abs(binding.project(value) - resolved[axis]) <
-    Math.abs(binding.project(closest) - resolved[axis])
-      ? value
-      : closest,
-  )
+  const distance = (value: ScaleValue) =>
+    Math.abs(binding.project(value) + binding.bandwidth / 2 - resolved[axis])
+  return domain.reduce((closest, value) => (distance(value) < distance(closest) ? value : closest))
 }
 
 function coordinateDigits(

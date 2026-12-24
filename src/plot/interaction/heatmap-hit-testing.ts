@@ -6,7 +6,7 @@ import type { HeatmapMark } from '../marks/heatmap/heatmap.js'
 export interface HeatmapHit {
   readonly index: number
   readonly x: number
-  /** The row centre, or the row category on a band y scale. */
+  /** The centre of the visible part of the row, or the row category on a band y scale. */
   readonly y: number | string
   readonly xStart: number
   readonly xEnd: number
@@ -48,20 +48,29 @@ export function heatmapHit(
   const category = grid.yCategories?.[row]
   const yStart = category ?? grid.yEdges[row]
   const yEnd = category ?? grid.yEdges[row + 1]
-  const hitX = xStart + (xEnd - xStart) / 2
-  const hitY = category ?? grid.yEdges[row] + (grid.yEdges[row + 1] - grid.yEdges[row]) / 2
-  const px = xScale.project(hitX)
-  const py = yScale.project(hitY) + (category === undefined ? 0 : yScale.bandwidth / 2)
-  if (
-    !Number.isFinite(px) ||
-    !Number.isFinite(py) ||
-    px < plot.x ||
-    px > plot.x + plot.width ||
-    py < plot.y ||
-    py > plot.y + plot.height
-  ) {
-    return undefined
-  }
+  // Snap to the centre of the visible part: a long cell can extend well beyond a zoomed plot.
+  const spanX = visibleSpan(
+    xScale.project(xStart),
+    xScale.project(xEnd),
+    plot.x,
+    plot.x + plot.width,
+  )
+  const top = yScale.project(yStart)
+  const spanY = visibleSpan(
+    top,
+    category === undefined ? yScale.project(yEnd) : top + yScale.bandwidth,
+    plot.y,
+    plot.y + plot.height,
+  )
+  if (!spanX || !spanY) return undefined
+  const px = spanX.centre
+  const py = spanY.centre
+  const hitX = spanX.clipped ? xScale.invert(px) : xStart + (xEnd - xStart) / 2
+  const hitY =
+    category ??
+    (spanY.clipped
+      ? yScale.invert(py)
+      : grid.yEdges[row] + (grid.yEdges[row + 1] - grid.yEdges[row]) / 2)
   return Object.freeze({
     index,
     x: hitX,
@@ -75,6 +84,18 @@ export function heatmapHit(
     distance: Math.hypot(px - point.x, py - point.y),
     value,
   })
+}
+
+function visibleSpan(from: number, to: number, start: number, end: number) {
+  const low = Math.min(from, to)
+  const high = Math.max(from, to)
+  const visibleLow = Math.max(low, start)
+  const visibleHigh = Math.min(high, end)
+  if (!(visibleLow <= visibleHigh)) return undefined
+  return {
+    centre: (visibleLow + visibleHigh) / 2,
+    clipped: visibleLow > low || visibleHigh < high,
+  }
 }
 
 function containingRow(grid: GridView, scale: ScaleBinding, pixel: number) {
