@@ -11,6 +11,7 @@ import type { HighlightHandle } from './highlight/highlight.js'
 import type { LegendHandle } from './legend/legend-plugin.js'
 import type { CrossSectionSelectHandle } from './cross-section-select/cross-section-select.js'
 import type { CurrentTimeHandle } from './current-time/current-time.js'
+import type { TimeMarkersHandle } from './time-markers/time-markers.js'
 
 export type PlotPlugin =
   | ZoomHandle
@@ -22,6 +23,7 @@ export type PlotPlugin =
   | LegendHandle
   | CrossSectionSelectHandle
   | CurrentTimeHandle
+  | TimeMarkersHandle
 
 const pluginNames = [
   'zoom',
@@ -33,6 +35,7 @@ const pluginNames = [
   'legend',
   'crossSectionSelect',
   'currentTime',
+  'timeMarkers',
 ]
 
 const names = pluginNames.map((name) => `${name}()`)
@@ -185,7 +188,7 @@ export function createPluginHost(
       const crosshair = shared.element.querySelector(':scope > [data-layer="crosshair"]')
       if (crosshair) {
         for (const section of shared.element.querySelectorAll(
-          ':scope > [data-layer="cross-section-select"], :scope > [data-layer="current-time"]',
+          ':scope > [data-layer="cross-section-select"], :scope > [data-layer="current-time"], :scope > [data-layer="time-markers"]',
         )) {
           if (crosshair.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING) {
             shared.element.insertBefore(section, crosshair)
