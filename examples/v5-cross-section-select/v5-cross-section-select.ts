@@ -1,5 +1,13 @@
 import '../shared/v5.css'
-import { axis, createPlot, crossSectionSelect, line, linearScale, timeScale } from '@lib'
+import {
+  axis,
+  createPlot,
+  crossSectionSelect,
+  line,
+  linearScale,
+  timeScale,
+  type CrossSectionMissing,
+} from '@lib'
 
 function required<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector)
@@ -10,6 +18,8 @@ function required<T extends Element>(selector: string): T {
 const host = required<HTMLElement>('#chart')
 const draggable = required<HTMLInputElement>('#draggable')
 const traces = required<HTMLSelectElement>('#traces')
+const missing = required<HTMLSelectElement>('#missing')
+const neutral = required<HTMLInputElement>('#neutral')
 const status = required<HTMLElement>('#status')
 const start = Date.UTC(2026, 0, 1)
 const hour = 3_600_000
@@ -41,12 +51,17 @@ const forecast = line({
   stroke: '#d55e00',
   strokeWidth: 2,
 })
+const shortTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'UTC',
+  hour: '2-digit',
+  minute: '2-digit',
+})
 const selection = crossSectionSelect(
   start + 24 * hour,
   (value) => {
     status.textContent = `Released at ${new Date(value).toISOString()}`
   },
-  { x: 'time', draggable: true },
+  { x: 'time', draggable: true, formatEndedAt: (value) => shortTime.format(value) },
 )
 const plot = createPlot(host, {
   title: 'Observed and forecast levels',
@@ -68,6 +83,12 @@ function updateStatus() {
 }
 
 draggable.addEventListener('change', () => selection.update({ draggable: draggable.checked }))
+missing.addEventListener('change', () =>
+  selection.update({ missing: missing.value as CrossSectionMissing }),
+)
+neutral.addEventListener('change', () =>
+  selection.update({ labelColor: neutral.checked ? 'neutral' : 'series' }),
+)
 traces.addEventListener('change', () => {
   if (traces.value === 'all') selection.update({ marks: 'all' })
   else if (traces.value === 'observed') selection.update({ marks: [observed] })

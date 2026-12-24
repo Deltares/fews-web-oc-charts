@@ -485,6 +485,169 @@ describe('cross-section select plugin', () => {
     })
   })
 
+  describe('missing', () => {
+    const entries = (plot: Plot) => [
+      ...plot.element.querySelectorAll<SVGGElement>('[data-cross-section-entry]'),
+    ]
+    const markers = (plot: Plot) => [...plot.element.querySelectorAll('[data-cross-section-point]')]
+    const ended = (plot: Plot) => plot.element.querySelectorAll('[data-cross-section-ended]')
+    const hourly = (id: string, from: number, values: number[], x = 't') =>
+      line({
+        id,
+        x,
+        y: 'q',
+        xValues: values.map((_, index) => from + index),
+        yValues: values,
+        digits: 1,
+        stroke: id === 'b' ? '#d55e00' : '#1677a6',
+      })
+    const summary = (interaction: ReturnType<typeof crossSectionSelect>) =>
+      interaction.currentData.get().map(({ id, data, ended }) => [id, data.x, data.y, !!ended])
+
+    test('falls back to the last value by default, and marks a series as ended on request', async () => {
+      const interaction = crossSectionSelect(7, undefined, { x: 't' })
+      const marks = [hourly('a', 0, [10, 11, 12]), hourly('b', 5, [30, 31, 32, 33])]
+      const { plot } = await setup(interaction, { marks })
+      expect(summary(interaction)).toEqual([
+        ['a', 2, 12, false],
+        ['b', 7, 32, false],
+      ])
+      expect(ended(plot)).toHaveLength(0)
+
+      const formatEndedAt = vi.fn((value: number) => `at ${value}`)
+      interaction.update({ missing: 'ended', formatEndedAt })
+      await frame()
+      expect(summary(interaction)).toEqual([
+        ['a', 2, 12, true],
+        ['b', 7, 32, false],
+      ])
+      expect(formatEndedAt).toHaveBeenCalledWith(2, { mark: marks[0], defaultText: '2' })
+      expect(entries(plot).map((entry) => entry.textContent)).toEqual(['32.0', '12.0 · at 2'])
+      expect(ended(plot)).toHaveLength(1)
+      expect(ended(plot)[0].getAttribute('stroke')).toBe('#1677a6')
+      expect(ended(plot)[0].getAttribute('fill')).toContain('--fews-chart-background')
+      const [current, old] = entries(plot).map((entry) => entry.querySelector('text')!)
+      expect(current.getAttribute('fill')).toBe('#d55e00')
+      expect(old.getAttribute('fill')).toBe(plot.theme.get().foreground)
+
+      interaction.update({ missing: 'hide' })
+      await frame()
+      expect(summary(interaction)).toEqual([['b', 7, 32, false]])
+      expect(markers(plot)).toHaveLength(1)
+
+      // Series b has not started yet.
+      interaction.update({ missing: 'ended' })
+      interaction.setValue(1)
+      await frame()
+      expect(summary(interaction)).toEqual([['a', 1, 11, false]])
+    })
+
+    test('shows nothing in a gap, and uses the tolerance when it is set', async () => {
+      const interaction = crossSectionSelect(2, undefined, { x: 't', missing: 'ended' })
+      const marks = [hourly('a', 0, [10, 11, NaN, NaN, 14, 15, NaN, NaN])]
+      await setup(interaction, { marks })
+      expect(summary(interaction)).toEqual([])
+      interaction.setValue(7)
+      await frame()
+      expect(summary(interaction)).toEqual([['a', 5, 15, true]])
+      interaction.update({ tolerance: 2 })
+      await frame()
+      expect(summary(interaction)).toEqual([['a', 5, 15, false]])
+      interaction.setValue(2)
+      await frame()
+      expect(summary(interaction)).toEqual([['a', 4, 14, false]])
+    })
+
+    test('keeps interpolating between valid points only', async () => {
+      const interaction = crossSectionSelect(0.5, undefined, {
+        x: 't',
+        missing: 'ended',
+        interpolate: true,
+      })
+      const marks = [hourly('a', 0, [10, 12, NaN, 14, 16])]
+      await setup(interaction, { marks })
+      expect(summary(interaction)).toEqual([['a', 0.5, 11, false]])
+      interaction.setValue(1.5)
+      await frame()
+      expect(summary(interaction)).toEqual([])
+      interaction.setValue(4)
+      await frame()
+      expect(summary(interaction)).toEqual([['a', 4, 16, false]])
+      interaction.setValue(4.5)
+      await frame()
+      expect(summary(interaction)).toEqual([['a', 4, 16, true]])
+    })
+
+    test('merges equal labels and leaves out crowded ones, keeping every marker', async () => {
+      const interaction = crossSectionSelect(8, undefined, {
+        x: 't',
+        missing: 'ended',
+        labelColor: 'neutral',
+      })
+      const { plot } = await setup(interaction, {
+        marks: [hourly('a', 0, [1, 2, 20, 20]), hourly('b', 0, [3, 4, 20, 20])],
+      })
+      expect(entries(plot)).toHaveLength(1)
+      expect(entries(plot)[0].querySelectorAll('[data-cross-section-swatch]')).toHaveLength(2)
+      expect(ended(plot)).toHaveLength(2)
+      expect(plot.element.querySelectorAll('[data-cross-section-stem]')).toHaveLength(1)
+
+      plot.update({
+        marks: Array.from({ length: 20 }, (_, k) => hourly(`s${k}`, 0, [1, 2, 3, 20 + k * 0.2])),
+      })
+      await frame()
+      expect(ended(plot)).toHaveLength(20)
+      const boxes = entries(plot).map((entry) => entry.getBoundingClientRect())
+      expect(boxes.length).toBeGreaterThan(1)
+      expect(boxes.length).toBeLessThan(20)
+      expect(plot.element.querySelectorAll('[data-cross-section-stem]')).toHaveLength(boxes.length)
+      for (const [index, box] of boxes.entries()) {
+        for (const other of boxes.slice(index + 1)) {
+          expect(
+            box.left < other.right &&
+              other.left < box.right &&
+              box.top < other.bottom &&
+              other.top < box.bottom,
+          ).toBe(false)
+        }
+      }
+    })
+
+    test('shows no ended marker outside a zoomed domain', async () => {
+      const interaction = crossSectionSelect(8, undefined, { x: 't', missing: 'ended' })
+      const { plot } = await setup(interaction, {
+        marks: [hourly('a', 0, [10, 11, 12])],
+        scales: { t: linearScale({ domain: [5, 10] }), q: linearScale({ domain: [0, 40] }) },
+      })
+      expect(markers(plot)).toHaveLength(0)
+      expect(interaction.currentData.get()).toEqual([])
+    })
+  })
+
+  test('shows values in neutral text with a mark in the series color', async () => {
+    const interaction = crossSectionSelect(5, undefined, { x: 't', labelColor: 'neutral' })
+    const { plot } = await setup(interaction)
+    const labels = [...plot.element.querySelectorAll('[data-cross-section-entry]')]
+    expect(labels).toHaveLength(2)
+    const colors = labels.map((label) => {
+      expect(label.querySelector('text')!.getAttribute('fill')).toBe(plot.theme.get().tooltipColor)
+      return label.querySelector('[data-cross-section-swatch]')!.getAttribute('fill')
+    })
+    expect(new Set(colors)).toEqual(new Set(['#1677a6', '#d55e00']))
+    interaction.update({ labelColor: 'series' })
+    await frame()
+    expect(plot.element.querySelector('[data-cross-section-swatch]')).toBeNull()
+  })
+
+  test('rejects unknown modes, tolerances and label colors', () => {
+    const create = (options: object) => () => crossSectionSelect(5, undefined, options)
+    expect(create({ missing: 'other' })).toThrow('crossSectionSelect.missing')
+    expect(create({ tolerance: -1 })).toThrow('crossSectionSelect.tolerance')
+    expect(create({ tolerance: Infinity })).toThrow('crossSectionSelect.tolerance')
+    expect(create({ labelColor: 'red' })).toThrow('crossSectionSelect.labelColor')
+    expect(create({ formatEndedAt: 'x' })).toThrow('crossSectionSelect.formatEndedAt')
+  })
+
   test('rejects invalid options and incompatible plot targets atomically', async () => {
     const interaction = crossSectionSelect(5, undefined, { x: 't' })
     const { first } = await setup(interaction)
