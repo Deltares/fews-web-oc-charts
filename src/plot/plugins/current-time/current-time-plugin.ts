@@ -23,6 +23,15 @@ import { configuredTimeScales, liveTimeScales, resolveTimeScale } from '../time-
 const REFRESH_INTERVAL = 10_000
 const FUTURE_TINT_OPACITY = 0.08
 
+/**
+ * Resolves a custom property on the plot element and keeps its current value as the `var()`
+ * fallback, like the theme tokens, so it survives in an exported SVG without page styles.
+ */
+function exportedVariable(style: CSSStyleDeclaration, name: string, fallback: string | number) {
+  const value = style.getPropertyValue(name).trim()
+  return `var(${name}, ${value || fallback})`
+}
+
 function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
   const guide = svgElement('g', {
     'data-layer': 'current-time',
@@ -77,14 +86,15 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     const clamp = (x: number) => Math.max(plot.x, Math.min(plot.x + plot.width, x))
     const from = clamp(binding.project(Math.max(value, start)))
     const to = clamp(binding.project(end))
+    const style = getComputedStyle(context.element)
     tint.setAttribute('x', String(Math.min(from, to)))
     tint.setAttribute('y', String(plot.y))
     tint.setAttribute('width', String(Math.abs(to - from)))
     tint.setAttribute('height', String(plot.height))
-    tint.setAttribute('fill', `var(--fews-chart-future-tint, ${theme.accent})`)
+    tint.setAttribute('fill', exportedVariable(style, '--fews-chart-future-tint', theme.accent))
     tint.setAttribute(
       'fill-opacity',
-      `var(--fews-chart-future-tint-opacity, ${FUTURE_TINT_OPACITY})`,
+      exportedVariable(style, '--fews-chart-future-tint-opacity', FUTURE_TINT_OPACITY),
     )
     tint.removeAttribute('display')
   }
