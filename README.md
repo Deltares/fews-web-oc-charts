@@ -742,10 +742,11 @@ share a horizontal origin; alignment is in local SVG coordinates, not page coord
 The group uses the largest natural left inset and smallest natural right boundary,
 so narrower plots constrain the common plotting width. Top and bottom margins remain
 independent. Each plot reports its unaligned requirements, avoiding margin feedback
-loops as axes, labels, themes or sizes change. Empty plot areas remain valid.
+loops as axes, labels, themes or sizes change. Empty plot areas remain valid; plots
+without a width (`0`, such as a hidden container) are ignored until they have a width.
 
 `alignment.bounds` exposes the coordinated `{ left, right }` coordinates as a signal,
-or `undefined` when no members have reported layout. Removing `align` (including via
+or `undefined` when no members have a positive width. Removing `align` (including via
 `setConfig()`) or destroying a plot releases its contribution and lets peers shrink
 their padding again. No separate group cleanup is required.
 

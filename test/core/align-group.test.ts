@@ -24,19 +24,33 @@ test('aligns natural bounds, handles different widths and shrinks after changes 
   expect(() => first.report(500, 40, 20)).toThrow(/disposed/)
 })
 
-test('validates measurements without publishing and supports empty plot areas', () => {
+test('ignores zero-width members until they have a width, validates inputs and supports empty plot areas', () => {
   const group = alignGroup()
-  const member = connectAlignGroup(group)
+  const first = connectAlignGroup(group)
+  const second = connectAlignGroup(group)
   try {
-    member.report(0, 10, 20)
-    expect(group.bounds.get()).toEqual({ left: 0, right: 0 })
+    first.report(0, 10, 20)
+    expect(group.bounds.get()).toBeUndefined()
     const version = group.bounds.version
-    expect(() => member.report(NaN, 10, 20)).toThrow()
-    expect(() => member.report(100, -1, 20)).toThrow()
+    expect(() => first.report(NaN, 10, 20)).toThrow()
+    expect(() => first.report(100, -1, 20)).toThrow()
     expect(group.bounds.version).toBe(version)
-    member.report(500, 10, 20)
-    expect(group.bounds.get()).toEqual({ left: 10, right: 480 })
+
+    first.report(500, 40, 20)
+    second.report(500, 80, 30)
+    expect(group.bounds.get()).toEqual({ left: 80, right: 470 })
+
+    second.report(0, 80, 30)
+    expect(group.bounds.get()).toEqual({ left: 40, right: 480 })
+
+    second.report(500, 80, 30)
+    expect(group.bounds.get()).toEqual({ left: 80, right: 470 })
+
+    second.dispose()
+    first.report(20, 15, 15)
+    expect(group.bounds.get()).toEqual({ left: 15, right: 15 })
   } finally {
-    member.dispose()
+    first.dispose()
+    second.dispose()
   }
 })
