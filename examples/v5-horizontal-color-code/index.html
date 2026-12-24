@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>v5: horizontal color code</title>
+  </head>
+  <body>
+    <nav aria-label="Examples"><a href="/">All examples</a></nav>
+    <h1>v5: horizontal color code</h1>
+    <p>
+      One row per series on a band scale, coloured by class breaks. Each series is its own
+      <code>heatmap</code> with its own time steps; a block ends where the value changes, and
+      missing values leave a gap. The band scale's <code>paddingInner</code> separates the rows.
+    </p>
+    <figure>
+      <div id="chart" class="plot-host"></div>
+      <figcaption>Status per station</figcaption>
+    </figure>
+    <h2>Public API</h2>
+    <pre><code>const color = colorScale({ breaks: [0, 1, 2], colors: ['#1a9850', '#fee08b', '#d73027'] })
+const row = createGrid({ xEdges: [t0, t1, t2], yCategories: ['Lobith'], values: [0, 2] })
+createPlot(host, {
+  scales: { time: timeScale(), station: bandScale({ paddingInner: 0.2 }) },
+  marks: [heatmap(row, { scales: { x: 'time', y: 'station' }, color })],
+})</code></pre>
+    <script type="module" src="./v5-horizontal-color-code.ts"></script>
+  </body>
+</html>
