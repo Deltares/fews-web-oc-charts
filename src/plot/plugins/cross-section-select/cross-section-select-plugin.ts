@@ -22,7 +22,7 @@ import { isSeriesMark } from '../../marks/line/series.js'
 import { displayInspectionValue } from '../../interaction/inspection.js'
 import { svgElement } from '../../rendering/svg.js'
 import { applyFont } from '../../../theme/theme.js'
-import { nowLabelBox } from '../now-label-box.js'
+import { plotLabelBoxes } from '../label-boxes.js'
 import { renderCrossSectionLabels } from './cross-section-labels.js'
 import { nearbySample } from './missing-values.js'
 
@@ -349,7 +349,9 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
     const points = marks
       .map((mark) => pointFor(mark, value, context, options))
       .filter((point) => point !== undefined)
-    const nowLabel = nowLabelBox(context.element).get()
+    const labelBoxes = plotLabelBoxes(context.element)
+    const now = labelBoxes.now.get()
+    const obstacles = [...(now?.fixed ? [now.box] : []), ...labelBoxes.markers.get()]
     publishCrossSectionData(handle, Object.freeze(points))
 
     guide.removeAttribute('display')
@@ -393,7 +395,7 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
       theme,
       plot,
       lineX: x,
-      nowLabel,
+      obstacles,
       layers: { stems: stemLayer, points: pointLayer, labels: labelLayer },
     })
   }

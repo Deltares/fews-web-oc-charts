@@ -6,7 +6,7 @@ import { markerSymbolPath, markerSymbolRotation } from '../../marks/line/marker-
 import { accent } from '../../marks/mark-definition.js'
 import { resolveLineStyles } from '../../marks/mark-styles.js'
 import { svgElement } from '../../rendering/svg.js'
-import type { LabelBox } from '../now-label-box.js'
+import type { LabelBox } from '../label-boxes.js'
 import type { PlotContext } from '../plugin-definition.js'
 import type { CrossSectionPoint, CrossSectionSelectOptions } from './cross-section-select.js'
 
@@ -24,7 +24,8 @@ interface LabelContext {
   readonly plot: Readonly<Region>
   /** The x position of the cross-section line. */
   readonly lineX: number
-  readonly nowLabel: LabelBox | undefined
+  /** Labels of other plugins, which stay where they are. */
+  readonly obstacles: readonly LabelBox[]
   readonly layers: {
     readonly stems: SVGGElement
     readonly points: SVGGElement
@@ -201,13 +202,13 @@ export function renderCrossSectionLabels(
   points: readonly CrossSectionPoint[],
   labelContext: LabelContext,
 ) {
-  const { theme, plot, layers, lineX, nowLabel } = labelContext
+  const { theme, plot, layers, lineX, obstacles } = labelContext
   const height = theme.fonts.tooltip.size + 8
   const colorOf = (point: CrossSectionPoint) => resolveLineStyles(point.mark, theme).line.stroke
   const ended = points.filter((point) => point.ended)
   const current = points.filter((point) => !point.ended)
 
-  const boxes: LabelBox[] = nowLabel ? [nowLabel] : []
+  const boxes: LabelBox[] = [...obstacles]
   // Ended markers come first, so a current value is never covered by an old one.
   for (const point of [...ended, ...current]) {
     const { node, radius } = point.ended
