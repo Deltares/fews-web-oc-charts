@@ -12,6 +12,7 @@ import {
   brush,
   type Plot,
 } from '../../src/index.js'
+import { mutedTooltipColor } from '../../src/theme/color-contrast.js'
 import type { CrossSectionValueContext } from '../../src/plot/plugins/cross-section-select/cross-section-select.js'
 
 const plots: Plot[] = []
@@ -528,7 +529,8 @@ describe('cross-section select plugin', () => {
       expect(ended(plot)[0].getAttribute('fill')).toContain('--fews-chart-background')
       const [current, old] = entries(plot).map((entry) => entry.querySelector('text')!)
       expect(current.getAttribute('fill')).toBe('#d55e00')
-      expect(old.getAttribute('fill')).toBe(plot.theme.get().foreground)
+      expect(old.getAttribute('fill')).toBe(mutedTooltipColor(plot.theme.get()))
+      expect(old.getAttribute('fill')).not.toBe(plot.theme.get().tooltipColor)
 
       interaction.update({ missing: 'hide' })
       await frame()
