@@ -831,6 +831,11 @@ plot; that is also its place without a margin above the plot, or when it would c
 label or the title. A label is left out only when there is no clear place near its marker; the
 line and triangle stay. Value labels of `crossSectionSelect` move out of the way as well.
 
+With three or more markers close together, the label of a middle one can be left out, because
+every place near it is nearer to a neighbor. Put the most important marker first in the list: it
+is the first to get a place. While zooming, the labels of later markers can change place, or
+disappear and return.
+
 Markers use `--fews-chart-time-marker-color` (default: the foreground color) and the tooltip
 font. They are part of the SVG, so they are in exported images,
 in the color they have on the page. Like the current time, they are

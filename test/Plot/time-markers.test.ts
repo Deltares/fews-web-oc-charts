@@ -253,7 +253,7 @@ describe('timeMarkers', () => {
     document.body.append(exported)
     exported.append(plot.element.cloneNode(true))
     for (const selector of ['polygon', '[data-time-marker-label]']) {
-      const node = exported.querySelector(`[data-layer="time-markers"] ${selector}`)!
+      const node = exported.querySelector(`[data-layer^="time-marker"] ${selector}`)!
       expect(getComputedStyle(node).fill).toBe('rgb(1, 2, 3)')
     }
   })
@@ -307,22 +307,74 @@ describe('timeMarkers', () => {
     for (const box of [...others, nowBadge(plot)]) expect(overlap(value, box)).toBe(false)
   })
 
-  test('stays below now, value labels and the crosshair, and cleans up', async () => {
-    const markers = timeMarkers({ markers: [at('a', 48)] })
-    const { plot } = await setup({
-      plugins: [crosshair(), now(47), crossSectionSelect(start, undefined, { x: 't' }), markers],
-    })
-    const layer = plot.element.querySelector('[data-layer="time-markers"]')!
-    for (const name of ['crosshair', 'current-time', 'cross-section-select']) {
-      const other = plot.element.querySelector(`:scope > [data-layer="${name}"]`)!
-      expect(
-        layer.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING,
-        name,
-      ).toBeTruthy()
+  test('paints lines, now, labels, value labels and the crosshair in that order', async () => {
+    const clock = sharedClock({ initial: start + 54 * hour })
+    const create = {
+      crosshair: () => crosshair(),
+      now: () => currentTime({ clock, text: 'Now', label: 'none' }),
+      section: () => crossSectionSelect(start, undefined, { x: 't' }),
+      markers: () => timeMarkers({ markers: [at('a', 50, 'T0 [1]'), at('b', 47, 'T0 [2]')] }),
     }
+    const orders: (keyof typeof create)[][] = [
+      ['now', 'markers'],
+      ['markers', 'now'],
+      ['now', 'markers', 'section', 'crosshair'],
+      ['crosshair', 'section', 'markers', 'now'],
+      ['section', 'now', 'markers', 'crosshair'],
+      ['crosshair', 'markers', 'section', 'now'],
+    ]
+    const painted = [
+      'time-markers',
+      'current-time',
+      'time-marker-labels',
+      'cross-section-select',
+      'crosshair',
+    ]
+    const layers = (plot: Plot) =>
+      [...plot.element.children]
+        .map((node) => node.getAttribute('data-layer') ?? '')
+        .filter((name) => painted.includes(name))
+    const { plot } = await setup({ plugins: [timeMarkers()] })
+    for (const order of orders) {
+      plot.update({ plugins: order.map((name) => create[name]()) })
+      await frame()
+      const expected = order.length === 2 ? painted.slice(0, 3) : painted
+      expect(layers(plot), order.join()).toEqual(expected)
+      for (const name of ['time-markers', 'time-marker-labels']) {
+        const layer = plot.element.querySelector(`[data-layer="${name}"]`)!
+        expect(layer.getAttribute('pointer-events')).toBe('none')
+        expect(layer.getAttribute('aria-hidden')).toBe('true')
+      }
+      expect(label(plot, 'a')!.closest('[data-layer]')!.getAttribute('data-layer')).toBe(
+        'time-marker-labels',
+      )
+    }
+    // Also when now is added to a plot that has markers already.
+    const markers = create.markers()
+    plot.update({ plugins: [markers] })
+    plot.update({ plugins: [markers, create.now()] })
+    await frame()
+    expect(layers(plot)).toEqual(painted.slice(0, 3))
     plot.update({ plugins: [] })
     await frame()
-    expect(plot.element.querySelector('[data-layer="time-markers"]')).toBeNull()
+    expect(layers(plot)).toEqual([])
+  })
+
+  test('interrupts the line of now with the halo of a label inside the plot', async () => {
+    const { plot } = await setup({
+      margins: { top: 0, right: 0, bottom: 0, left: 0 },
+      plugins: [
+        timeMarkers({ markers: [at('a', 50, 'T0 [1]'), at('b', 47, 'T0 [2]')] }),
+        now(53.4),
+      ],
+    })
+    const text = label(plot, 'a')!
+    const guide = plot.element.querySelector('[data-current-time-line]')!
+    const x = Number(guide.getAttribute('x1')) + rect(plot.element).left
+    expect(rect(text).left).toBeLessThan(x)
+    expect(rect(text).right).toBeGreaterThan(x)
+    expect(text.getAttribute('paint-order')).toBe('stroke')
+    expect(guide.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   test('rejects invalid options and plots', async () => {

@@ -93,6 +93,32 @@ interface MountedPlugin {
   destroy?(): void
 }
 
+/**
+ * SVG paints in DOM order, and that may not depend on the order of the plugins. Only layers in the
+ * wrong place are moved, because moving one ends a drag that starts in it.
+ */
+function orderGuides(plot: SVGSVGElement) {
+  const layers = (...names: string[]) => [
+    ...plot.querySelectorAll(names.map((name) => `:scope > [data-layer="${name}"]`).join()),
+  ]
+  const putBelow = (sections: readonly Element[], top: Element | undefined) => {
+    for (const section of sections) {
+      if (top && top.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        top.before(section)
+      }
+    }
+  }
+  const markers = ['time-markers', 'time-marker-labels']
+  // Mouseover callouts must cover persistent guides and their labels.
+  putBelow(layers('cross-section-select', 'current-time', ...markers), layers('crosshair').at(0))
+  // The labels of markers interrupt the line of now, which itself covers the marker lines.
+  const labels = layers('time-marker-labels').at(0)
+  if (!labels) return
+  putBelow([labels], layers('cross-section-select').at(0))
+  putBelow(layers('current-time'), labels)
+  putBelow(layers('time-markers'), layers('current-time').at(0) ?? labels)
+}
+
 export function createPluginHost(
   parentScope: ReactiveScope,
   shared: SharedPlotContext,
@@ -184,17 +210,7 @@ export function createPluginHost(
       for (const plugin of plugins) {
         if (!mounted.has(plugin)) mounted.set(plugin, install(plugin))
       }
-      // SVG paints in DOM order; mouseover callouts must cover persistent guides and their labels.
-      const crosshair = shared.element.querySelector(':scope > [data-layer="crosshair"]')
-      if (crosshair) {
-        for (const section of shared.element.querySelectorAll(
-          ':scope > [data-layer="cross-section-select"], :scope > [data-layer="current-time"], :scope > [data-layer="time-markers"]',
-        )) {
-          if (crosshair.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING) {
-            shared.element.insertBefore(section, crosshair)
-          }
-        }
-      }
+      orderGuides(shared.element)
     },
     dispose() {
       const entries = [...mounted.values()].reverse()
