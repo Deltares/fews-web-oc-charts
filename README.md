@@ -123,8 +123,8 @@ on each side) to keep them legible where bands overlap.
 The comparison uses `--fews-chart-background` and `--fews-chart-tooltip-background` (or
 their theme defaults), never transparent outer margins, an external legend's host
 background or the tint of `currentTime`. Changing either one recalculates the colors.
-A translucent plot background is left out of the comparison, because what is behind it is
-unknown; translucent tooltip backgrounds are rejected by automatic adjustment. If no
+A translucent plot background, or `none`, is left out of the comparison, because what is
+behind it is unknown; translucent tooltip backgrounds are rejected by automatic adjustment. If no
 lightness reaches the target on both backgrounds, such as a mid-gray plot with a white
 tooltip, the plot background decides. CSS color variables and `currentColor` resolve in the
 plot host/theme context. Observe live host class/style changes with `themeElement`.
@@ -364,6 +364,13 @@ works for non-equidistant series, and missing rows are recognized as a gap. Set 
 to use a fixed distance instead, in x units (milliseconds on a time scale) and inclusive.
 With `interpolate: true` a value also needs a valid point on both sides, so a series ends
 at its last valid point.
+
+A series that is not regular can therefore show nothing where its line is still drawn: in an
+interval that is long compared to the steps around it, and between sparse values on a finer
+time grid with missing values in between. Both count as a gap, without a marker or label.
+A larger `tolerance` bridges them, but it is one value for all series of the plugin.
+
+The muted label uses the tooltip text color, softened where that keeps it at 4.5:1 or more.
 
 Ended series with the same value and time at the same place share one label. Labels of ended
 series give way to current values: they are left out when there is no room near their marker,
