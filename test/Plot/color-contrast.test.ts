@@ -162,11 +162,13 @@ describe('contrast-aware plot colors', () => {
     element.style.setProperty('--fews-chart-background', '#fafafa')
     await vi.waitFor(() => expect(plot.theme.get().background).toBe('#fafafa'))
     await frame()
-    expect(path.getAttribute('stroke')).toBe(originalStroke)
+    const plotStroke = path.getAttribute('stroke')
+    expect(plotStroke).not.toBe(originalStroke)
+    expect(plotStroke).toBe(resolveMarkColor('oklch(25% 0.08 240)', plot.theme.get()))
     element.style.setProperty('--fews-chart-tooltip-background', '#fafafa')
     await vi.waitFor(() => expect(plot.theme.get().tooltipBackground).toBe('#fafafa'))
     await frame()
-    expect(path.getAttribute('stroke')).not.toBe(originalStroke)
+    expect(path.getAttribute('stroke')).not.toBe(plotStroke)
     expect(path.getAttribute('stroke')).toBe(
       resolveMarkColor('oklch(25% 0.08 240)', plot.theme.get()),
     )
@@ -216,7 +218,7 @@ describe('contrast-aware plot colors', () => {
     expect(plot.element.querySelector('[data-mark="rule"]')?.getAttribute('stroke')).toBe(adjusted)
     expect(plot.element.querySelector('[data-mark="band"]')?.getAttribute('fill')).toBe(adjusted)
     expect(plot.element.querySelector('[data-mark="text-label"]')?.getAttribute('fill')).toBe(
-      resolveMarkColor('#111', plot.theme.get(), 'text'),
+      resolveMarkColor('#111', plot.theme.get(), 'plotText'),
     )
     for (const kind of ['arrows', 'direction']) {
       expect(plot.element.querySelector(`[data-mark="${kind}"] path`)?.getAttribute('fill')).toBe(
@@ -229,7 +231,9 @@ describe('contrast-aware plot colors', () => {
       expect(
         symbol.some(({ attributes }) =>
           Object.values(attributes).includes(
-            entry.markId === 'text' ? resolveMarkColor('#111', plot.theme.get(), 'text') : adjusted,
+            entry.markId === 'text'
+              ? resolveMarkColor('#111', plot.theme.get(), 'plotText')
+              : adjusted,
           ),
         ),
       ).toBe(true)
