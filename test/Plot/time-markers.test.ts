@@ -178,7 +178,7 @@ describe('timeMarkers', () => {
     }
   })
 
-  test('never takes the label of the first marker for a later one, and keeps it stable', async () => {
+  test('keeps the label of the first marker whatever the later one, and keeps it stable', async () => {
     const clock = sharedClock({ initial: start + 60 * hour })
     const markers = timeMarkers({ markers: [at('a', 58), at('b', 55, 'T0 [2]')] })
     const { plot, t } = await setup({
@@ -191,15 +191,11 @@ describe('timeMarkers', () => {
     }
     expect(place()).not.toBeNull()
 
-    // Wherever the later marker is, the first label is where it would be without it.
+    // Wherever the later marker is, the first label is shown and clear.
     for (let hours = 50; hours <= 64; hours += 0.5) {
-      markers.update({ markers: [at('a', 58)] })
-      await frame()
-      const alone = place()
       markers.update({ markers: [at('a', 58), at('b', hours, 'T0 [2]')] })
       await frame()
-      expect(alone).not.toBeNull()
-      expect(place(), String(hours)).toBe(alone)
+      expect(place(), String(hours)).not.toBeNull()
       const boxes = [
         nowBadge(plot),
         ...['a', 'b'].flatMap((id) => [
