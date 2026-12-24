@@ -1808,14 +1808,16 @@ observed.update({ line: { stroke: undefined }, markers: false })
 - `grid.snapshot()` exposes dimensions, edges and bounds-checked `valueAt(index)`.
   `grid.replace(input)` validates and publishes an atomic replacement, including
   shape changes. Old snapshots remain stable; `grid.version` is reactive.
-  Appending rows/columns, sparse cells, categorical grids and inferred boundaries
-  are not part of this increment.
+  A grid with `yCategories` instead of `yEdges` has one row per category (#322).
+  Appending rows/columns, sparse cells and inferred boundaries are not part of this
+  increment.
 - `heatmap(grid, { scales: { x, y }, color, renderer?, visible?, opacity?, id? })`
-  binds explicit edges to Cartesian linear/time scales. A cell spans adjacent
+  binds explicit edges to Cartesian linear/time scales; a categorical grid binds its
+  rows to a band y scale, each row one bandwidth high (#322). A cell spans adjacent
   x and y edges with no implicit padding or centering. Projected minima and
   absolute differences preserve geometry under reversed axes. SVG rectangles
   and canvas paths use identical geometry and plot clipping; wholly offscreen
-  cells are culled. Polar, band and other scale kinds are rejected before rendering.
+  cells are culled. Polar, band x and other scale kinds are rejected before rendering.
   Time edges must be within the JavaScript Date range, including replacements
   while mounted. Bindings and identity stay fixed; replace a mark to rebind it.
 - Positional autoscaling uses the full grid footprint, including NaN cells;
@@ -1825,7 +1827,7 @@ observed.update({ line: { stroke: undefined }, markers: false })
   than zero. Data, visibility, resize, reversal, renderer and device-pixel-ratio
   changes invalidate geometry. Colour-only changes reuse retained geometry.
 - **Colour is shared infrastructure**, separate from positional `ScaleHandle`s:
-  `colorScale({ domain?, colors?, clamp?, unknown? })` returns a reactive handle
+  `colorScale({ domain?, breaks?, colors?, clamp?, unknown? })` returns a reactive handle
   with `map(value)`, `options` and `update(patch)`. Heatmaps share it directly;
   the planned `colorBar` should consume the same handle, not duplicate a palette.
   This increment does not implement `colorBar` itself or register colour scales
@@ -1838,6 +1840,8 @@ observed.update({ line: { stroke: undefined }, markers: false })
   the endpoint segments. A constant domain maps finite values to the palette
   midpoint. NaN/nonfinite mapped values use `unknown` (default `transparent`).
   Invalid updates are atomic; `undefined` restores the constructor's defaults.
+  `breaks` turns the scale into steps: one colour per break, applied from that value
+  upwards, `unknown` below the first one.
 - `examples/v5-heatmap/` demonstrates irregular time/level cells, NaN gaps,
   shared palettes, SVG/canvas switching, axis reversal and grid replacement.
   Browser tests cover ownership, shape/edge validation, exact projection and

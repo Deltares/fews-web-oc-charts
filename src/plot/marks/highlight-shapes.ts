@@ -90,7 +90,8 @@ export function heatmapHighlight(
   const x0 = xScale.project(xStart)
   const x1 = xScale.project(xEnd)
   const y0 = yScale.project(yStart)
-  const y1 = yScale.project(yEnd)
+  // Both row edges of a categorical cell are its category, drawn one band high.
+  const y1 = typeof yEnd === 'string' ? y0 + yScale.bandwidth : yScale.project(yEnd)
   if (!finite(x0, x1, y0, y1)) return []
   return [
     {

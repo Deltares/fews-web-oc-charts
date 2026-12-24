@@ -3,14 +3,19 @@ import { validateKeys } from '../core/validation.js'
 
 export interface GridInput {
   xEdges: ArrayLike<number>
-  yEdges: ArrayLike<number>
+  /** Row boundaries for a linear or time y scale; give either yEdges or yCategories. */
+  yEdges?: ArrayLike<number>
+  /** One category per row, for a band y scale. */
+  yCategories?: readonly string[]
   /** Row-major: values[row * columns + column]. NaN is a missing cell. */
   values: ArrayLike<number>
 }
 
 export interface GridView {
   readonly xEdges: readonly number[]
+  /** Empty for a categorical grid. */
   readonly yEdges: readonly number[]
+  readonly yCategories?: readonly string[]
   readonly columns: number
   readonly rows: number
   valueAt(index: number): number
@@ -35,7 +40,7 @@ export function validateGridUpdates(store: GridStore, validate: (view: GridView)
 
 function copyGrid(input: GridInput): GridView {
   if (!input || typeof input !== 'object') throw new TypeError('grid input must be an object.')
-  validateKeys(input, ['xEdges', 'yEdges', 'values'], 'grid')
+  validateKeys(input, ['xEdges', 'yEdges', 'yCategories', 'values'], 'grid')
   function edges(source: ArrayLike<number>, name: string) {
     if (!source || !Number.isSafeInteger(source.length) || source.length < 1)
       throw new Error(`grid.${name} requires at least one edge.`)
@@ -49,9 +54,22 @@ function copyGrid(input: GridInput): GridView {
     return Object.freeze(result)
   }
   const xEdges = edges(input.xEdges, 'xEdges')
-  const yEdges = edges(input.yEdges, 'yEdges')
+  if ((input.yEdges === undefined) === (input.yCategories === undefined))
+    throw new Error('grid requires either yEdges or yCategories.')
+  let yCategories: readonly string[] | undefined
+  if (input.yCategories !== undefined) {
+    const categories = Array.isArray(input.yCategories) ? [...input.yCategories] : []
+    if (
+      !categories.length ||
+      categories.some((category) => typeof category !== 'string') ||
+      new Set(categories).size !== categories.length
+    )
+      throw new Error('grid.yCategories must contain at least one unique string.')
+    yCategories = Object.freeze(categories)
+  }
+  const yEdges = yCategories ? Object.freeze([]) : edges(input.yEdges!, 'yEdges')
   const columns = xEdges.length - 1
-  const rows = yEdges.length - 1
+  const rows = yCategories ? yCategories.length : yEdges.length - 1
   if (input.values?.length !== columns * rows)
     throw new Error('grid.values length must equal columns * rows.')
   const values = new Float64Array(input.values.length)
@@ -64,6 +82,7 @@ function copyGrid(input: GridInput): GridView {
   return Object.freeze({
     xEdges,
     yEdges,
+    yCategories,
     columns,
     rows,
     valueAt(index: number) {

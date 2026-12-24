@@ -28,11 +28,13 @@ import {
   type CanvasShape,
 } from '../../rendering/render-composite-canvas.js'
 
-function validateEdges(
+function validateRows(
   view: GridView,
   mark: HeatmapMark,
   scales: Readonly<Record<string, ScaleHandle>>,
 ) {
+  if ((scales[mark.y].kind === 'band') !== (view.yCategories !== undefined))
+    throw new Error('heatmap requires yCategories for a band y scale and yEdges otherwise.')
   for (const coordinate of ['x', 'y'] as const) {
     if (
       scales[mark[coordinate]].kind === 'time' &&
@@ -76,14 +78,16 @@ function createHeatmapRenderer(): MarkRenderer<HeatmapMark> {
       indices = []
       const shapes: CanvasShape[] = []
       const nodes: SVGRectElement[] = []
+      const categories = grid.yCategories
       if (options.visible) {
         for (let row = 0; row < grid.rows; row++) {
           for (let column = 0; column < grid.columns; column++) {
             const index = row * grid.columns + column
             const x0 = x.project(grid.xEdges[column])
             const x1 = x.project(grid.xEdges[column + 1])
-            const y0 = y.project(grid.yEdges[row])
-            const y1 = y.project(grid.yEdges[row + 1])
+            if (categories && !y.scale.domain.get().includes(categories[row])) continue
+            const y0 = categories ? y.project(categories[row]) : y.project(grid.yEdges[row])
+            const y1 = categories ? y0 + y.bandwidth : y.project(grid.yEdges[row + 1])
             const left = Math.min(x0, x1)
             const top = Math.min(y0, y1)
             const width = Math.abs(x1 - x0)
@@ -161,11 +165,12 @@ export const heatmapDefinition: MarkDefinition<HeatmapMark> = {
     const options = () => mark.options.get().resolved
     const { label, legendGroup, color, opacity } = options()
     if (label === undefined) return undefined
-    const [low, high] = color.options.get().resolved.domain
+    const { domain, breaks } = color.options.get().resolved
+    const sample = breaks ? breaks[Math.floor(breaks.length / 2)] : (domain[0] + domain[1]) / 2
     return {
       label,
       group: legendGroup,
-      symbol: { type: 'steps', fill: color.map((low + high) / 2), opacity },
+      symbol: { type: 'steps', fill: color.map(sample), opacity },
       visible: () => options().visible,
       setVisible: (visible) => mark.update({ visible }),
     }
@@ -175,24 +180,37 @@ export const heatmapDefinition: MarkDefinition<HeatmapMark> = {
       throw new Error('heatmap() supports cartesian plots only.')
     for (const coordinate of ['x', 'y'] as const) {
       const scale = scales[mark[coordinate]]
-      if (!scale || !['linear', 'time'].includes(scale.kind))
-        throw new Error(`heatmap requires a linear or time ${coordinate} scale.`)
+      const kinds = coordinate === 'x' ? ['linear', 'time'] : ['linear', 'time', 'band']
+      if (!scale || !kinds.includes(scale.kind))
+        throw new Error(
+          `heatmap requires a linear${coordinate === 'x' ? ' or time' : ', time or band'} ${coordinate} scale.`,
+        )
       if (direction(mark[coordinate]) !== coordinate)
         throw new Error(`heatmap requires a ${coordinate}-direction scale.`)
     }
-    validateEdges(mark.data.snapshot(), mark, scales)
+    validateRows(mark.data.snapshot(), mark, scales)
   },
   extents(mark, context) {
     if (!mark.options.get().resolved.visible) return
     const coordinate = scaleCoordinate(mark, context.scale)
     if (!coordinate) return
     const grid = mark.data.snapshot()
+    // Categorical rows keep their band when the x window leaves the data.
+    if (coordinate === 'y' && grid.yCategories) {
+      for (const category of grid.yCategories) context.add(category)
+      return
+    }
     if (!grid.columns || !grid.rows) return
     const opposite = coordinate === 'x' ? 'y' : 'x'
     const window = extentWindow(context, mark[opposite])
-    const otherEdges = grid[opposite === 'x' ? 'xEdges' : 'yEdges']
-    if (window && (otherEdges.at(-1)! < Number(window[0]) || otherEdges[0] > Number(window[1])))
-      return
+    if (window) {
+      if (opposite === 'y' && grid.yCategories) {
+        if (!grid.yCategories.some((category) => window.includes(category))) return
+      } else {
+        const edges = grid[opposite === 'x' ? 'xEdges' : 'yEdges']
+        if (edges.at(-1)! < Number(window[0]) || edges[0] > Number(window[1])) return
+      }
+    }
     const edges = grid[coordinate === 'x' ? 'xEdges' : 'yEdges']
     context.add(edges[0])
     context.add(edges.at(-1)!)
@@ -202,7 +220,7 @@ export const heatmapDefinition: MarkDefinition<HeatmapMark> = {
     mark.options.get().resolved.color.options.get()
   },
   validateUpdates: (mark, context) =>
-    validateGridUpdates(mark.data, (view) => validateEdges(view, mark, context().scales)),
+    validateGridUpdates(mark.data, (view) => validateRows(view, mark, context().scales)),
   createRenderer: createHeatmapRenderer,
 }
 

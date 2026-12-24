@@ -1,15 +1,18 @@
 import type { Region } from '../../layout/layout.js'
 import type { ScaleBinding } from '../../scales/scale.js'
+import type { GridView } from '../../data-store/grid.js'
 import type { HeatmapMark } from '../marks/heatmap/heatmap.js'
 
 export interface HeatmapHit {
   readonly index: number
   readonly x: number
-  readonly y: number
+  /** The row centre, or the row category on a band y scale. */
+  readonly y: number | string
   readonly xStart: number
   readonly xEnd: number
-  readonly yStart: number
-  readonly yEnd: number
+  /** Row edges; both equal the category on a band y scale. */
+  readonly yStart: number | string
+  readonly yEnd: number | string
   readonly px: number
   readonly py: number
   readonly distance: number
@@ -32,10 +35,9 @@ export function heatmapHit(
   if (!grid.columns || !grid.rows) return undefined
 
   const x = xScale.invert(point.x)
-  const y = yScale.invert(point.y)
-  if (typeof x !== 'number' || typeof y !== 'number') return undefined
+  if (typeof x !== 'number') return undefined
   const column = containingCell(grid.xEdges, x)
-  const row = containingCell(grid.yEdges, y)
+  const row = containingRow(grid, yScale, point.y)
   if (column < 0 || row < 0) return undefined
 
   const index = row * grid.columns + column
@@ -43,12 +45,13 @@ export function heatmapHit(
   if (!Number.isFinite(value)) return undefined
   const xStart = grid.xEdges[column]
   const xEnd = grid.xEdges[column + 1]
-  const yStart = grid.yEdges[row]
-  const yEnd = grid.yEdges[row + 1]
+  const category = grid.yCategories?.[row]
+  const yStart = category ?? grid.yEdges[row]
+  const yEnd = category ?? grid.yEdges[row + 1]
   const hitX = xStart + (xEnd - xStart) / 2
-  const hitY = yStart + (yEnd - yStart) / 2
+  const hitY = category ?? grid.yEdges[row] + (grid.yEdges[row + 1] - grid.yEdges[row]) / 2
   const px = xScale.project(hitX)
-  const py = yScale.project(hitY)
+  const py = yScale.project(hitY) + (category === undefined ? 0 : yScale.bandwidth / 2)
   if (
     !Number.isFinite(px) ||
     !Number.isFinite(py) ||
@@ -72,6 +75,19 @@ export function heatmapHit(
     distance: Math.hypot(px - point.x, py - point.y),
     value,
   })
+}
+
+function containingRow(grid: GridView, scale: ScaleBinding, pixel: number) {
+  if (grid.yCategories) {
+    const domain = scale.scale.domain.get()
+    return grid.yCategories.findIndex((category) => {
+      if (!domain.includes(category)) return false
+      const top = scale.project(category)
+      return pixel >= top && pixel <= top + scale.bandwidth
+    })
+  }
+  const value = scale.invert(pixel)
+  return typeof value === 'number' ? containingCell(grid.yEdges, value) : -1
 }
 
 function containingCell(edges: readonly number[], value: number) {

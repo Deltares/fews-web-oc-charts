@@ -336,3 +336,97 @@ test('validates scale kinds, time boundaries, updates and lifecycle cleanup', as
   data.replace({ xEdges: [0, 9e15], yEdges: [0, 1], values: [1] })
   expect(reactive.getDiagnostics().activeEffects).toBeLessThan(beforeDestroy.activeEffects)
 })
+
+test('draws categorical rows on a band scale with their own time steps', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  hosts.push(host)
+  const color = colorScale({ breaks: [0, 1], colors: ['#000000', '#ffffff'] })
+  const data = createGrid({ xEdges: [0, 1, 4], yCategories: ['a'], values: [0, 1] })
+  const a = heatmap(data, { scales: { x: 'x', y: 'y' }, color })
+  const b = heatmap(createGrid({ xEdges: [0, 4], yCategories: ['b'], values: [-1] }), {
+    scales: { x: 'x', y: 'y' },
+    color,
+  })
+  const y = bandScale({ paddingInner: 0.5 })
+  const plot = createPlot(host, {
+    width: 400,
+    height: 300,
+    scales: { x: linearScale(), y },
+    axes: [axis('x', { position: 'bottom' }), axis('y', { position: 'left' })],
+    marks: [a, b],
+  })
+  plots.push(plot)
+  await frame()
+  expect(y.domain.get()).toEqual(['a', 'b'])
+  const cells = [...host.querySelectorAll<SVGRectElement>('[data-mark="heatmap-cell"]')]
+  expect(cells.map((cell) => cell.getAttribute('fill'))).toEqual([
+    '#000000',
+    '#ffffff',
+    'transparent',
+  ])
+  const region = plot.regions.get().plot
+  const band = region.height / 3
+  for (const cell of cells) expect(Number(cell.getAttribute('height'))).toBeCloseTo(band)
+  expect(Number(cells[0].getAttribute('y'))).toBeCloseTo(region.y + region.height - band)
+  expect(Number(cells[2].getAttribute('y'))).toBeCloseTo(region.y)
+
+  const hitAt = (offset: number) =>
+    plot.hitTest({
+      clientX: host.querySelector('svg')!.getBoundingClientRect().left + region.x + 1,
+      clientY: host.querySelector('svg')!.getBoundingClientRect().top + region.y + offset,
+    })
+  expect(hitAt(region.height - band / 2)[0]?.hit).toMatchObject({
+    value: 0,
+    y: 'a',
+    yStart: 'a',
+    yEnd: 'a',
+    py: expect.closeTo(region.y + region.height - band / 2),
+  })
+  // The padding between rows is not part of either row.
+  expect(hitAt(region.height / 2)).toEqual([])
+})
+
+test('matches the grid rows to the y scale kind, also when replacing data', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  hosts.push(host)
+  const color = colors()
+  const categorical = { xEdges: [0, 1], yCategories: ['a'], values: [0] }
+  const numeric = { xEdges: [0, 1], yEdges: [0, 1], values: [0] }
+  const create = (input: GridInput, y: ReturnType<typeof bandScale | typeof linearScale>) =>
+    createPlot(host, {
+      scales: { x: linearScale(), y },
+      axes: [],
+      marks: [heatmap(createGrid(input), { scales: { x: 'x', y: 'y' }, color })],
+      directions: { x: 'x', y: 'y' },
+    })
+  expect(() => create(categorical, linearScale())).toThrow(/yCategories/)
+  expect(() => create(numeric, bandScale())).toThrow(/yCategories/)
+  const data = createGrid(categorical)
+  const plot = createPlot(host, {
+    scales: { x: linearScale(), y: bandScale() },
+    directions: { x: 'x', y: 'y' },
+    marks: [heatmap(data, { scales: { x: 'x', y: 'y' }, color })],
+  })
+  plots.push(plot)
+  expect(() => data.replace(numeric)).toThrow(/yCategories/)
+  expect(() => createGrid({ ...numeric, yCategories: ['a'] })).toThrow(/either/)
+  expect(() => createGrid({ ...categorical, yCategories: ['a', 'a'] })).toThrow(/unique/)
+})
+
+test('colour breaks step between classes and reject mismatched colours', () => {
+  const color = colorScale({ breaks: [0, 5], colors: ['red', 'blue'], unknown: 'black' })
+  expect([-1, 0, 4.9, 5, 100, NaN].map((value) => color.map(value))).toEqual([
+    'black',
+    'red',
+    'red',
+    'blue',
+    'blue',
+    'black',
+  ])
+  expect(() => color.update({ breaks: [5, 0] })).toThrow(/increasing/)
+  expect(() => color.update({ breaks: [0] })).toThrow(/one colour per break/)
+  color.update({ breaks: undefined })
+  expect(color.map(0)).toBe('rgb(255, 0, 0)')
+})

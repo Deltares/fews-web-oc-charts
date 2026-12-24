@@ -244,7 +244,16 @@ function heatmapDraft(setup: DraftSetup): DraftEntry | undefined {
   const color = mark.options.get().resolved.color.map(hit.value)
   const details: TooltipDetail[] = [
     ...(showX ? [coordinate('x', format.range(hit.xStart, hit.xEnd, 'x'))] : []),
-    ...(showY ? [coordinate('y', format.range(hit.yStart, hit.yEnd, 'y'))] : []),
+    ...(showY
+      ? [
+          coordinate(
+            'y',
+            typeof hit.y === 'string'
+              ? format.value(hit.y, 'y')
+              : format.range(hit.yStart, hit.yEnd, 'y'),
+          ),
+        ]
+      : []),
     { key: 'value', label: 'value', text: format.value(hit.value, 'value', options.digits ?? 2) },
   ]
   return draft(entryContext('heatmap', item, setup.legend), setup.name, details, {

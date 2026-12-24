@@ -437,6 +437,30 @@ halo). It separates a traced member from the other members of a plume:
 highlight({ axis: 'x', marks: [plume], width: 1.5, halo: 1 })
 ```
 
+## Horizontal colour code
+
+`heatmap()` draws categorical series, such as the FEWS horizontal colour code display, on a
+`bandScale()` y axis. Give its grid `yCategories`, one per row, instead of `yEdges`. Use one
+heatmap per series when the series have their own time steps and colours. A `colorScale()` with
+`breaks` colours by class: `colors[i]` applies from `breaks[i]` upwards, and lower values get
+`unknown`. `NaN` values use `unknown` too (transparent by default).
+
+```ts
+const color = colorScale({ breaks: [0, 1, 2], colors: ['#1a9850', '#fee08b', '#d73027'] })
+// values[i] colours the period from xEdges[i] to xEdges[i + 1].
+const row = createGrid({ xEdges: [t0, t1, t2], yCategories: ['Lobith'], values: [0, 2] })
+
+createPlot(host, {
+  scales: { time: timeScale(), station: bandScale({ paddingInner: 0.2 }) },
+  axes: [axis('time', { position: 'bottom' }), axis('station', { position: 'left' })],
+  marks: [heatmap(row, { scales: { x: 'time', y: 'station' }, color })],
+  plugins: [tooltip({ showY: false })],
+})
+```
+
+Rows follow the mark order, from the bottom up; `reverse: true` on the band scale puts the first
+row on top. Text values must be mapped to numbers first.
+
 ## Hit testing
 
 `plot.hitTest({ clientX, clientY }, options)` runs the hit tests that `tooltip()` and
