@@ -1,5 +1,5 @@
 import type { Region } from '../../../layout/layout.js'
-import { resolveMarkColor } from '../../../theme/color-contrast.js'
+import { mutedTooltipColor, resolveMarkColor } from '../../../theme/color-contrast.js'
 import { applyFont, type ThemeTokens } from '../../../theme/theme.js'
 import { displayInspectionValue } from '../../interaction/inspection.js'
 import { markerSymbolPath, markerSymbolRotation } from '../../marks/line/marker-symbol.js'
@@ -91,7 +91,7 @@ function endedText(point: CrossSectionPoint, { context, options }: LabelContext)
 }
 
 function labelTextColor(point: CrossSectionPoint, { options, theme }: LabelContext) {
-  if (point.ended) return resolveMarkColor(theme.foreground, theme, 'text')
+  if (point.ended) return mutedTooltipColor(theme)
   if (options.labelColor === 'neutral') return theme.tooltipColor
   return resolveMarkColor(point.mark.stroke ?? accent(theme), theme, 'text')
 }

@@ -147,6 +147,18 @@ export function improveColorContrast(
   return rgb(r, g, blue, source.opacity).formatRgb()
 }
 
+const MUTED_OPACITY = 0.75
+
+/** Softer tooltip text, or the tooltip color itself when softening would drop it below 4.5:1. */
+export function mutedTooltipColor(tokens: ThemeTokens): string {
+  const text = parseColor(resolvedColor(tokens.tooltipColor, tokens)).clamp()
+  const background = parseColor(resolvedColor(tokens.tooltipBackground, tokens)).clamp()
+  const opacity = text.opacity * MUTED_OPACITY
+  return contrast(toChannels(text), toChannels(background), opacity) >= 4.5
+    ? rgb(text.r, text.g, text.b, opacity).formatRgb()
+    : tokens.tooltipColor
+}
+
 /** White text on a colored background, or black when that reads better. */
 export function readableTextColor(background: string, tokens: ThemeTokens): string {
   const { r, g, b } = parseColor(resolvedColor(background, tokens)).clamp()
@@ -200,8 +212,10 @@ export type ColorRole = 'mark' | 'text' | 'plotText'
 function backgroundsFor(role: ColorRole, tokens: ThemeTokens): string[] {
   const tooltip = resolvedColor(tokens.tooltipBackground, tokens)
   if (role === 'text') return [tooltip]
+  // What is behind an unpainted, translucent or gradient plot is unknown, so only the tooltip can
+  // be compared.
+  if (/^none$|^url\(/i.test(tokens.background.trim())) return [tooltip]
   const plot = resolvedColor(tokens.background, tokens)
-  // What is behind a translucent plot is unknown, so only the tooltip can be compared.
   return parseColor(plot).opacity === 1 && plot !== tooltip ? [plot, tooltip] : [tooltip]
 }
 

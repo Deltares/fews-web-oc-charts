@@ -2,10 +2,11 @@ import { describe, expect, test } from 'vite-plus/test'
 import { rgb } from 'd3-color'
 import {
   improveColorContrast,
+  mutedTooltipColor,
   readableTextColor,
   resolveMarkColor,
 } from '../../src/theme/color-contrast.js'
-import { roleFonts, type ThemeTokens } from '../../src/theme/theme.js'
+import { resolveTheme, roleFonts, type ThemeTokens } from '../../src/theme/theme.js'
 import { resolveLineStyles, resolveCompositeStyle } from '../../src/plot/marks/mark-styles.js'
 
 const theme: ThemeTokens = {
@@ -204,6 +205,39 @@ describe('automatic color contrast', () => {
       tooltipBackground: '#fff',
     })
     expect(contrast(conflicting, '#555')).toBeGreaterThanOrEqual(3)
+  })
+
+  test.each(['none', ' NONE ', 'url(#gradient)', 'transparent'])(
+    'leaves out a plot background of "%s"',
+    (background) => {
+      const light = { ...theme, background, tooltipBackground: '#fff' }
+      expect(resolveMarkColor('#111', light)).toBe('#111')
+      expect(resolveMarkColor('#111', light, 'plotText')).toBe('#111')
+    },
+  )
+
+  test('mutes tooltip text, but keeps it readable on the tooltip', () => {
+    for (const [mode, prefersDark] of [
+      ['light', false],
+      ['dark', true],
+    ] as const) {
+      const tokens = resolveTheme(document.body, mode, prefersDark)
+      const muted = mutedTooltipColor(tokens)
+      expect(muted).not.toBe(tokens.tooltipColor)
+      expect(contrast(muted, tokens.tooltipBackground)).toBeGreaterThanOrEqual(4.5)
+    }
+    // A dark tooltip on a light plot, without automatic contrast.
+    const mixed: ThemeTokens = {
+      ...theme,
+      colorContrast: 'none',
+      background: '#fff',
+      foreground: '#333',
+      tooltipBackground: '#222',
+      tooltipColor: '#eee',
+    }
+    expect(contrast(mutedTooltipColor(mixed), '#222')).toBeGreaterThanOrEqual(4.5)
+    // Softening this one would make it unreadable.
+    expect(mutedTooltipColor({ ...mixed, tooltipColor: '#888' })).toBe('#888')
   })
 
   test('chooses readable text for a colored background', () => {
