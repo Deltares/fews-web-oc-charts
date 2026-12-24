@@ -6,6 +6,8 @@ import {
   createPolarPlot,
   currentTime,
   crosshair,
+  crossSectionSelect,
+  line as lineMark,
   linearScale,
   radialScale,
   sharedClock,
@@ -159,6 +161,138 @@ describe('currentTime', () => {
     expect(indicator.getAttribute('display')).toBe('none')
   })
 
+  const tint = (plot: Plot) =>
+    plot.element.querySelector<SVGRectElement>(':scope > [data-layer="future-tint"]')!
+
+  test('tints the visible period after now, behind the grid and the marks', async () => {
+    const clock = sharedClock({ initial: start + 5 * hour })
+    const interaction = currentTime({ clock })
+    const { plot, t } = await setup(interaction)
+    expect(tint(plot).getAttribute('display')).toBe('none')
+
+    interaction.update({ futureTint: true })
+    await frame()
+    const region = plot.regions.get().plot
+    const span = () => {
+      const x = Number(tint(plot).getAttribute('x'))
+      return [x, x + Number(tint(plot).getAttribute('width'))]
+    }
+    expect(tint(plot).hasAttribute('display')).toBe(false)
+    expect(span()[0]).toBeCloseTo(plot.scales.t.project(start + 5 * hour))
+    expect(span()[1]).toBeCloseTo(region.x + region.width)
+    expect(Number(tint(plot).getAttribute('y'))).toBeCloseTo(region.y)
+    expect(Number(tint(plot).getAttribute('height'))).toBeCloseTo(region.height)
+    for (const name of ['grid', 'marks']) {
+      const other = plot.element.querySelector(`:scope > [data-layer="${name}"]`)!
+      expect(
+        tint(plot).compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+    }
+
+    // Zoomed or panned until now is left of the domain: everything is in the future.
+    t.domain.set([start + 6 * hour, start + 8 * hour])
+    await frame()
+    expect(layer(plot)!.getAttribute('display')).toBe('none')
+    expect(span()[0]).toBeCloseTo(region.x)
+    expect(span()[1]).toBeCloseTo(region.x + region.width)
+
+    t.domain.set([start, start + 5 * hour])
+    await frame()
+    expect(tint(plot).getAttribute('display')).toBe('none')
+
+    plot.update({ plugins: [] })
+    await frame()
+    expect(tint(plot)).toBeNull()
+  })
+
+  test('tints the left side of a reversed scale, with themeable color and opacity', async () => {
+    const clock = sharedClock({ initial: start + 2 * hour })
+    const { plot } = await setup(currentTime({ clock, futureTint: true }), {
+      scales: {
+        t: timeScale({ domain, timeZone: 'UTC', reverse: true }),
+        q: linearScale({ domain: [0, 10] }),
+      },
+    })
+    const region = plot.regions.get().plot
+    expect(Number(tint(plot).getAttribute('x'))).toBeCloseTo(region.x)
+    expect(Number(tint(plot).getAttribute('width'))).toBeCloseTo(region.width * 0.8)
+    expect(getComputedStyle(tint(plot)).fillOpacity).toBe('0.08')
+    plot.element.style.setProperty('--fews-chart-future-tint', 'rgb(1, 2, 3)')
+    plot.element.style.setProperty('--fews-chart-future-tint-opacity', '0.5')
+    expect(getComputedStyle(tint(plot)).fill).toBe('rgb(1, 2, 3)')
+    expect(getComputedStyle(tint(plot)).fillOpacity).toBe('0.5')
+  })
+
+  test('shows a fixed text above the plot, alone or with the time', async () => {
+    const clock = sharedClock({ initial: start + 5 * hour })
+    const interaction = currentTime({ clock, text: 'Now', label: 'none', format: () => '05:00' })
+    const { plot, t } = await setup(interaction, {
+      margins: { top: 40, right: 10, bottom: 10, left: 10 },
+    })
+    expect(label(plot)!.textContent).toBe('Now')
+    const svg = plot.element.getBoundingClientRect()
+    const region = plot.regions.get().plot
+    const box = label(plot)!.getBoundingClientRect()
+    expect(box.bottom - svg.top).toBeLessThanOrEqual(region.y + 1)
+    expect((box.left + box.right) / 2 - svg.left).toBeCloseTo(
+      plot.scales.t.project(start + 5 * hour),
+      0,
+    )
+    expect(label(plot)!.querySelector('rect')!.getAttribute('fill')).toBe(plot.theme.get().accent)
+
+    interaction.update({ label: 'always' })
+    await frame()
+    expect(label(plot)!.textContent).toBe('Now · 05:00')
+
+    t.domain.set([start + 6 * hour, start + 8 * hour])
+    await frame()
+    expect(layer(plot)!.getAttribute('display')).toBe('none')
+  })
+
+  test('moves the fixed text into the plot when it would cover the plot title', async () => {
+    const clock = sharedClock({ initial: start + 5 * hour })
+    const { plot } = await setup(currentTime({ clock, text: 'Now', label: 'none' }), {
+      title: 'A title over the current time',
+    })
+    await frame()
+    const box = label(plot)!.getBoundingClientRect()
+    const svg = plot.element.getBoundingClientRect()
+    expect(box.top - svg.top).toBeGreaterThanOrEqual(plot.regions.get().plot.y - 1)
+  })
+
+  test('keeps the value labels of a cross-section clear of the fixed text', async () => {
+    const clock = sharedClock({ initial: start + 5 * hour })
+    const { plot } = await setup(currentTime({ clock, text: 'Now', label: 'always' }), {
+      margins: { top: 0, right: 0, bottom: 0, left: 0 },
+      marks: [
+        lineMark({
+          x: 't',
+          y: 'q',
+          xValues: [start, start + 5 * hour, start + 10 * hour],
+          yValues: [1, 9.9, 1],
+        }),
+      ],
+      plugins: [
+        crossSectionSelect(start + 5 * hour, undefined, { x: 't' }),
+        currentTime({ clock, text: 'Now', label: 'always' }),
+      ],
+    })
+    await frame()
+    const badge = label(plot)!.getBoundingClientRect()
+    const value = plot.element.querySelector('[data-cross-section-entry]')!.getBoundingClientRect()
+    const callout = plot.element
+      .querySelector('[data-cross-section-callout]')!
+      .getBoundingClientRect()
+    for (const box of [value, callout]) {
+      expect(
+        box.left < badge.right &&
+          badge.left < box.right &&
+          box.top < badge.bottom &&
+          badge.top < box.bottom,
+      ).toBe(false)
+    }
+  })
+
   test('runs a private clock when none is given, and stops it with the plugin', async () => {
     const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
     const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval')
@@ -232,6 +366,8 @@ describe('currentTime', () => {
   test('rejects invalid options and plots, leaving the handle unchanged', async () => {
     expect(() => currentTime({ label: 'sometimes' as never })).toThrow('currentTime.label')
     expect(() => currentTime({ format: 'x' as never })).toThrow('currentTime.format')
+    expect(() => currentTime({ text: 1 as never })).toThrow('currentTime.text')
+    expect(() => currentTime({ futureTint: 'yes' as never })).toThrow('currentTime.futureTint')
     expect(() => currentTime({ clock: {} })).toThrow('currentTime.clock')
     expect(() => currentTime({ unknown: 1 } as never)).toThrow()
     expect(() =>
