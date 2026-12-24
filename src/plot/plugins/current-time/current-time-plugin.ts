@@ -14,8 +14,7 @@ import {
   type CurrentTimeOptions,
 } from './current-time.js'
 import { readableTextColor } from '../../../theme/color-contrast.js'
-import { applyFont } from '../../../theme/theme.js'
-import type { ThemeTokens } from '../../../theme/theme.js'
+import { applyFont, type ThemeTokens } from '../../../theme/theme.js'
 import type { ScaleBinding } from '../../../scales/scale.js'
 import { overlaps, plotLabelBoxes, plotTextBoxes, type LabelBox } from '../label-boxes.js'
 import { configuredTimeScales, liveTimeScales, resolveTimeScale } from '../time-scale.js'
