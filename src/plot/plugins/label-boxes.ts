@@ -85,10 +85,12 @@ export function moveAside(
   accept: (box: LabelBox) => boolean = () => true,
 ): LabelBox | undefined {
   const shift = (x: number) => Math.abs(x - box.x)
+  const reach = { ...box, x: box.x - maxShift, width: box.width + 2 * maxShift }
+  const nearby = obstacles.filter((obstacle) => overlaps(reach, obstacle, LABEL_GAP))
   return (
     [
       box.x,
-      ...obstacles.flatMap((obstacle) => [
+      ...nearby.flatMap((obstacle) => [
         obstacle.x - box.width - LABEL_GAP,
         obstacle.x + obstacle.width + LABEL_GAP,
       ]),
@@ -97,7 +99,7 @@ export function moveAside(
       // At equal distances the order must not depend on rounding, or a label could jump while panning.
       .sort((a, b) => (Math.abs(shift(a) - shift(b)) < 0.01 ? a - b : shift(a) - shift(b)))
       .map((x) => ({ ...box, x }))
-      .find((candidate) => isClear(candidate, obstacles) && accept(candidate))
+      .find((candidate) => isClear(candidate, nearby) && accept(candidate))
   )
 }
 

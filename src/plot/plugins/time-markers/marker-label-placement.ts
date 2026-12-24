@@ -71,19 +71,19 @@ function distance(left: LabelBox, right: LabelBox) {
 }
 
 /** Three ways to see how far a label is from a marker; a reader may go by any of them. */
-const distances = (box: LabelBox, { x, triangle, line }: MarkerShape) => [
-  Math.abs(box.x + box.width / 2 - x),
-  horizontalGap(box, x),
-  Math.min(distance(box, triangle), distance(box, line)),
+const measures: readonly ((box: LabelBox, marker: MarkerShape) => number)[] = [
+  (box, { x }) => Math.abs(box.x + box.width / 2 - x),
+  (box, { x }) => horizontalGap(box, x),
+  (box, { triangle, line }) => Math.min(distance(box, triangle), distance(box, line)),
 ]
 
 /** Whether a label at `box` is nowhere nearer to another marker than to its own. */
 function belongsTo(box: LabelBox, own: MarkerShape, shapes: readonly MarkerShape[]) {
-  const toOwn = distances(box, own)
+  const toOwn = measures.map((measure) => measure(box, own))
   return shapes.every(
     (other) =>
       Math.abs(other.x - own.x) < TOLERANCE ||
-      distances(box, other).every((value, index) => toOwn[index] <= value + TOLERANCE),
+      measures.every((measure, index) => toOwn[index] <= measure(box, other) + TOLERANCE),
   )
 }
 
