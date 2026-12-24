@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>v5: time markers</title>
+  </head>
+  <body>
+    <nav aria-label="Examples">
+      <a href="/">All examples</a>
+      <a href="../v5-current-time/">Current time</a>
+    </nav>
+    <h1>v5: time markers</h1>
+    <p>
+      Mark moments on the time axis, such as T0 of a forecast run. The first run is two hours before
+      the current time: its label moves aside for the label of now. Zoom with the mouse wheel.
+    </p>
+    <fieldset class="controls">
+      <legend>Markers</legend>
+      <label for="hours">
+        T0, hours before now
+        <input id="hours" type="number" value="2" min="-40" max="40" />
+      </label>
+      <label><input id="second" type="checkbox" checked /> Second run</label>
+      <label><input id="now" type="checkbox" checked /> Current time</label>
+      <label><input id="margin" type="checkbox" checked /> Room above the plot</label>
+    </fieldset>
+    <figure>
+      <div id="chart" class="plot-host"></div>
+    </figure>
+    <h2>Public API</h2>
+    <pre><code>const runs = timeMarkers({
+  markers: [
+    { id: 'run-1', time: t0, label: 'T0' },
+    { id: 'run-2', time: otherT0, label: 'T0 [2]' },
+  ],
+})
+createPlot(host, { scales, marks, plugins: [currentTime({ text: 'Now' }), runs] })
+runs.update({ markers: [{ id: 'run-3', time: nextT0, label: 'T0' }] })</code></pre>
+    <script type="module" src="./v5-time-markers.ts"></script>
+  </body>
+</html>

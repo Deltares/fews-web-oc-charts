@@ -57,13 +57,13 @@ Tick labels and tooltips default to `tabular-nums` so digits line up; set their
 
 Each text role has its own tokens, which fall back to the base ones:
 
-| Role        | Prefix                     | Text                                                           |
-| ----------- | -------------------------- | -------------------------------------------------------------- |
-| Tick labels | `--fews-chart-tick-`       | Axis tick labels, cartesian and polar                          |
-| Axis titles | `--fews-chart-axis-label-` | Axis labels and units                                          |
-| Plot title  | `--fews-chart-title-`      | The plot `title`                                               |
-| Legend      | `--fews-chart-legend-`     | Built-in legend labels (group headings stay semibold)          |
-| Tooltip     | `--fews-chart-tooltip-`    | HTML tooltip, crosshair, current-time and cross-section badges |
+| Role        | Prefix                     | Text                                                                        |
+| ----------- | -------------------------- | --------------------------------------------------------------------------- |
+| Tick labels | `--fews-chart-tick-`       | Axis tick labels, cartesian and polar                                       |
+| Axis titles | `--fews-chart-axis-label-` | Axis labels and units                                                       |
+| Plot title  | `--fews-chart-title-`      | The plot `title`                                                            |
+| Legend      | `--fews-chart-legend-`     | Built-in legend labels (group headings stay semibold)                       |
+| Tooltip     | `--fews-chart-tooltip-`    | HTML tooltip, crosshair, current-time, time-marker and cross-section labels |
 
 Append `font-family`, `font-size` (pixels), `font-weight` or `font-variant-numeric`
 to the prefix:
@@ -762,7 +762,8 @@ currentTime({ clock, text: t('now'), label: 'none', futureTint: true })
 
 The badge sits above the plot, or inside its top edge when it would cover an axis label or
 the plot title, or when there is no room above. When `label` shows the time as well, the
-badge holds both: `Now · 12:00`. Value labels of `crossSectionSelect` stay clear of it.
+badge holds both: `Now · 12:00`. Labels of `timeMarkers` and
+`crossSectionSelect` stay clear of it.
 The badge and the line use `--fews-chart-accent`. Set the tint with
 `--fews-chart-future-tint` (default: the accent color) and `--fews-chart-future-tint-opacity`
 (default `0.08`). When the whole domain is after the current time, all of it is tinted.
@@ -771,6 +772,38 @@ Without a `clock`, the plugin updates every 10 seconds on a private clock, which
 while the plot is off-screen. Share one clock when several plots show the current time,
 so their lines always agree. The line and its label are hidden while the time is outside the
 domain.
+
+## Marking other moments
+
+`timeMarkers()` marks moments such as T0 of a forecast run. Each marker has a small triangle
+at the top of the plot with a label above it, and a dotted line over the height of the plot.
+
+```ts
+const runs = timeMarkers({
+  markers: [
+    { id: 'run-1', time: t0, label: 'T0' },
+    { id: 'run-2', time: otherT0, label: 'T0 [2]' },
+  ],
+})
+
+createPlot(host, { scales, marks, plugins: [currentTime({ text: 'Now' }), runs] })
+
+runs.update({ markers: [{ id: 'run-3', time: nextT0, label: 'T0' }] })
+```
+
+`time` is in milliseconds, and `id` must be unique. `update()` replaces the whole list. Set
+`x` to name the time scale if the plot has more than one. A marker outside the visible domain
+is not drawn.
+
+Labels at the time axis never cover each other. The label of `currentTime` is placed first,
+then the markers in the order of the list. A label without room moves aside, and is left out
+if it would end up too far from its marker; its line and triangle stay. Value labels of
+`crossSectionSelect` move out of the way as well. Without room above the plot, or when a label
+would cover an axis label or the title, it goes beside its line inside the plot.
+
+Markers use `--fews-chart-time-marker-color` (default: the foreground color) and the tooltip
+font. They are part of the SVG, so they are in exported images. Like the current time, they are
+hidden from screen readers: mention an important moment in the text next to the chart as well.
 
 ## Rebuilding configurations
 
