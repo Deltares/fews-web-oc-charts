@@ -73,8 +73,11 @@ export type {
 } from './plot/plugins/crosshair/crosshair.js'
 export { crossSectionSelect } from './plot/plugins/cross-section-select/cross-section-select-plugin.js'
 export type {
+  CrossSectionEndedContext,
+  CrossSectionLabelColor,
   CrossSectionMark,
   CrossSectionMarkFilter,
+  CrossSectionMissing,
   CrossSectionPoint,
   CrossSectionSelectHandle,
   CrossSectionSelectOptions,

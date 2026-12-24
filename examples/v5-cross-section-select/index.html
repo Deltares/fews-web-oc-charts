@@ -13,7 +13,8 @@
     <h1>v5: cross-section select</h1>
     <p>
       Inspect values across multiple series at one x value. Enable dragging to move the guide and
-      report the selected value when released.
+      report the selected value when released. The observed series ends halfway: move the guide past
+      its end to see how a series without a value is shown.
     </p>
     <fieldset class="controls">
       <legend>Cross-section</legend>
@@ -26,6 +27,15 @@
           <option value="forecast">Forecast only</option>
         </select>
       </label>
+      <label for="missing">
+        Without a value
+        <select id="missing">
+          <option value="last">Last value</option>
+          <option value="ended">Show as ended</option>
+          <option value="hide">Hide</option>
+        </select>
+      </label>
+      <label><input id="neutral" type="checkbox" /> Neutral label text</label>
     </fieldset>
     <figure>
       <div id="chart" class="plot-host"></div>
@@ -38,6 +48,9 @@
   x: 'time',
   marks: 'all',
   draggable: true,
+  missing: 'ended',
+  formatEndedAt: (time) => formatShortTime(time),
+  labelColor: 'neutral',
 })
 createPlot(host, { scales, axes, marks, plugins: [selection] })
 selection.setValue(nextTime)

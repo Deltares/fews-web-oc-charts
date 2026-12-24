@@ -4,7 +4,6 @@ import { precisionFixed } from 'd3-format'
 import { reactive, track } from '../../../core/runtime.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import type { ScaleBinding, ScaleKind } from '../../../scales/scale.js'
-import { resolveLineStyles } from '../../marks/mark-styles.js'
 import type { PluginDefinition, PlotContext } from '../plugin-definition.js'
 import {
   isCrossSectionMark,
@@ -22,10 +21,10 @@ import { isLineMark } from '../../marks/line/line.js'
 import { isSeriesMark } from '../../marks/line/series.js'
 import { displayInspectionValue } from '../../interaction/inspection.js'
 import { svgElement } from '../../rendering/svg.js'
-import { markerSymbolPath, markerSymbolRotation } from '../../marks/line/marker-symbol.js'
-import { resolveMarkColor } from '../../../theme/color-contrast.js'
-import { accent } from '../../marks/mark-definition.js'
 import { applyFont } from '../../../theme/theme.js'
+import { nowLabelBox } from '../now-label-box.js'
+import { renderCrossSectionLabels } from './cross-section-labels.js'
+import { nearbySample } from './missing-values.js'
 
 interface CrossSectionValidationContext {
   readonly marks: readonly object[]
@@ -109,6 +108,8 @@ interface Sample {
   readonly index: number
   readonly xValue: unknown
   readonly yValue: unknown
+  /** The last valid point of a series that ended before the selection. */
+  readonly ended?: boolean
 }
 
 type ValueAt = (index: number) => unknown
@@ -159,6 +160,25 @@ function steppedSample(
     }
   }
   return { index, xValue: xAt(index), yValue }
+}
+
+/** The sample to show when a value must be near the selection to count as current. */
+function presentSample(
+  value: number,
+  low: number,
+  points: ReturnType<typeof markValues>,
+  options: Readonly<CrossSectionSelectOptions>,
+  interpolate: () => Sample | undefined,
+): Sample | undefined {
+  const { current, last } = nearbySample(value, low, points, options.tolerance)
+  const at = (index: number) => ({ index, xValue: points.xAt(index), yValue: points.yAt(index) })
+  if (current !== undefined) {
+    const sample = options.interpolate ? interpolate() : at(current)
+    if (sample && finite(sample.yValue)) return sample
+  }
+  return options.missing === 'ended' && last !== undefined
+    ? { ...at(last), ended: true }
+    : undefined
 }
 
 /** Whether the sample is numeric and drawable on the mark's scales. */
@@ -217,16 +237,24 @@ function pointFor(
   const xScale = context.scales[mark.x]
   const yScale = context.scales[mark.y]
   if (!xScale || !yScale) return undefined
-  const { length, xAt, yAt } = markValues(mark)
+  const points = markValues(mark)
+  const { length, xAt, yAt } = points
   const low = firstAtOrAfter(value, length, xAt)
-  let sample: Sample | undefined
-  if (!options.interpolate) sample = steppedSample(low, length, xAt, yAt)
-  else if (low < length) {
+  const interpolate = () => {
+    if (low >= length) return undefined
     const logY = yScale.scale.kind === 'log'
-    const point = interpolated(value, low, xAt, yAt, (x) => xScale.project(x), logY)
-    sample = point && { index: point.index, xValue: point.xValue, yValue: point.yValue }
+    return interpolated(value, low, xAt, yAt, (x) => xScale.project(x), logY)
   }
+  let sample: Sample | undefined
+  if (options.missing !== 'last') sample = presentSample(value, low, points, options, interpolate)
+  else if (options.interpolate) sample = interpolate()
+  else sample = steppedSample(low, length, xAt, yAt)
   if (!sample || !drawable(sample, xScale, yScale)) return undefined
+  if (sample.ended) {
+    // The end of the series can be scrolled out of view, unlike the selection itself.
+    const domain = xScale.scale.domain.get()
+    if (sample.xValue < Number(domain[0]) || sample.xValue > Number(domain[1])) return undefined
+  }
   const markId = isLineMark(mark) ? mark.id : mark.options.get().resolved.id
   return Object.freeze({
     id: markId,
@@ -236,6 +264,7 @@ function pointFor(
     y: yScale.project(sample.yValue),
     value: labelText(mark, sample, yScale, options.formatValue),
     data: Object.freeze({ x: sample.xValue, y: sample.yValue }),
+    ...(sample.ended && { ended: true }),
   })
 }
 
@@ -317,10 +346,10 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
 
     const x = xBinding.project(value)
     const marks = marksForRender(options, context.options.get().resolved.marks)
-    const entries = marks
-      .map((mark, index) => ({ point: pointFor(mark, value, context, options), index }))
-      .filter((entry): entry is { point: CrossSectionPoint; index: number } => !!entry.point)
-    const points = entries.map(({ point }) => point)
+    const points = marks
+      .map((mark) => pointFor(mark, value, context, options))
+      .filter((point) => point !== undefined)
+    const nowLabel = nowLabelBox(context.element).get()
     publishCrossSectionData(handle, Object.freeze(points))
 
     guide.removeAttribute('display')
@@ -357,130 +386,16 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
     stemLayer.replaceChildren()
     pointLayer.replaceChildren()
     labelLayer.replaceChildren()
-    if (!entries.length) return
-    const labelHeight = theme.fonts.tooltip.size + 8
-    const labelGap = 4
-    const offset = 12
-    const labels = entries
-      .map(({ point }) => {
-        const styles = resolveLineStyles(point.mark, theme)
-        const color = styles.line.stroke
-        const markerShape = styles.marker.shape
-        const markerArea = point.mark.markers ? styles.marker.size : 16 * Math.PI
-        const markerSize = Math.sqrt(markerArea / Math.PI)
-        const openShape = markerShape === 'x' || markerShape === 'plus'
-        const marker =
-          markerShape === 'circle'
-            ? svgElement('circle', {
-                cx: point.x,
-                cy: point.y,
-                r: markerSize,
-                fill: styles.marker.fill,
-                stroke: styles.marker.stroke,
-                'stroke-width': styles.marker.strokeWidth,
-              })
-            : svgElement('path', {
-                d: markerSymbolPath(markerShape, markerArea),
-                transform: `translate(${point.x},${point.y}) rotate(${markerSymbolRotation(markerShape)})`,
-                fill: openShape ? 'none' : styles.marker.fill,
-                stroke: styles.marker.stroke,
-                'stroke-width': styles.marker.strokeWidth,
-              })
-        marker.dataset.crossSectionPoint = point.id ?? ''
-        pointLayer.append(marker)
-        const group = svgElement('g', { 'data-cross-section-entry': point.id ?? '' })
-        const background = svgElement('rect', {
-          height: labelHeight,
-          rx: labelHeight / 2,
-          fill: theme.tooltipBackground,
-        })
-        const text = svgElement('text', {
-          x: labelHeight / 2,
-          y: labelHeight / 2,
-          'dominant-baseline': 'central',
-          fill: resolveMarkColor(point.mark.stroke ?? accent(theme), theme, 'text'),
-          'data-cross-section-label': point.id ?? '',
-        })
-        text.textContent = point.value
-        applyFont(text, theme.fonts.tooltip)
-        group.append(background, text)
-        labelLayer.append(group)
-        const width = text.getComputedTextLength() + labelHeight
-        background.setAttribute('width', String(width))
-        const placeLeft =
-          point.x + offset + width > plot.x + plot.width && point.x - offset - width >= plot.x
-        const left = placeLeft ? point.x - offset - width : point.x + offset
-        return {
-          point,
-          color,
-          group,
-          width,
-          left,
-          placeLeft,
-          markerSize,
-          top: Math.max(plot.y, point.y - labelHeight / 2),
-        }
-      })
-      .sort((a, b) => a.point.y - b.point.y)
-
-    // Place each label at the free position closest to its own point. Candidates are the
-    // ideal position and the slots directly above/below every box it could collide with, so
-    // a label moves up or down depending on which side is nearer.
-    interface Box {
-      readonly left: number
-      readonly width: number
-      readonly top: number
-      readonly height: number
-    }
-    const minTop = plot.y
-    const maxTop = Math.max(minTop, plot.y + plot.height - labelHeight)
-    const clampTop = (top: number) => Math.max(minTop, Math.min(maxTop, top))
-    const boxes: Box[] = labels.map(({ point, markerSize }) => ({
-      left: point.x - markerSize,
-      width: markerSize * 2,
-      top: point.y - markerSize,
-      height: markerSize * 2,
-    }))
-    const overlapsX = (label: (typeof labels)[number], box: Box) =>
-      label.left < box.left + box.width + labelGap && box.left < label.left + label.width + labelGap
-    const collides = (label: (typeof labels)[number], top: number, box: Box) =>
-      overlapsX(label, box) &&
-      top < box.top + box.height + labelGap &&
-      box.top < top + labelHeight + labelGap
-    const ideal = (label: (typeof labels)[number]) => clampTop(label.point.y - labelHeight / 2)
-    for (const label of labels) {
-      const target = ideal(label)
-      const nearby = boxes.filter((box) => overlapsX(label, box))
-      const candidates = [
-        target,
-        ...nearby.flatMap((box) => [
-          box.top - labelHeight - labelGap,
-          box.top + box.height + labelGap,
-        ]),
-      ]
-        .filter((top) => top >= minTop && top <= maxTop)
-        .sort((a, b) => Math.abs(a - target) - Math.abs(b - target))
-      label.top =
-        candidates.find((top) => nearby.every((box) => !collides(label, top, box))) ?? target
-      boxes.push({ left: label.left, width: label.width, top: label.top, height: labelHeight })
-    }
-
-    for (const label of labels) {
-      const { left, placeLeft } = label
-      const centerY = label.top + labelHeight / 2
-      label.group.setAttribute('transform', `translate(${left} ${label.top})`)
-      stemLayer.append(
-        svgElement('line', {
-          x1: label.point.x,
-          y1: label.point.y,
-          x2: placeLeft ? left + label.width - labelHeight / 2 : left + labelHeight / 2,
-          y2: centerY,
-          stroke: label.color,
-          'stroke-width': 1,
-          'data-cross-section-stem': label.point.id ?? '',
-        }),
-      )
-    }
+    if (!points.length) return
+    renderCrossSectionLabels(points, {
+      context,
+      options,
+      theme,
+      plot,
+      lineX: x,
+      nowLabel,
+      layers: { stems: stemLayer, points: pointLayer, labels: labelLayer },
+    })
   }
 
   let dragFrame: number | undefined

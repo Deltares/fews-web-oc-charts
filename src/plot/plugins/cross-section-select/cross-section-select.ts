@@ -11,6 +11,10 @@ import { isSeriesMark, type SeriesMark } from '../../marks/line/series.js'
 
 export type CrossSectionMark = LineMark | SeriesMark
 export type CrossSectionMarkFilter = 'all' | 'none' | readonly CrossSectionMark[]
+/** What to show for a series without a value at the selection. */
+export type CrossSectionMissing = 'last' | 'ended' | 'hide'
+/** The color of the value labels. */
+export type CrossSectionLabelColor = 'series' | 'neutral'
 
 export interface CrossSectionSelectOptions {
   x: string
@@ -22,10 +26,31 @@ export interface CrossSectionSelectOptions {
    * none outside the line's points or next to a missing value.
    */
   interpolate: boolean
+  /**
+   * What to show for a series without a value at the selection. `last` (the default) falls back
+   * to the last valid point, as if its value were current. The other modes show a value only when
+   * a valid point lies within `tolerance` of the selection. For a series that ended before the
+   * selection, `ended` then shows an open marker at its last valid point with a muted label, and
+   * `hide` shows nothing. A gap, and a series that has not started yet, show nothing in both.
+   */
+  missing: CrossSectionMissing
+  /**
+   * How far from the selection a valid point still counts as current, in x units (milliseconds on
+   * a time scale), inclusive. Defaults to less than one local step of each series. Not used by
+   * `missing: 'last'`.
+   */
+  tolerance?: number
+  /**
+   * `series` (the default) colors the text of the value labels like the series. `neutral` uses the
+   * tooltip text color, with a small mark in the series color in front of the value.
+   */
+  labelColor: CrossSectionLabelColor
   /** Formats the selected x value in the callout. */
   format?: (value: number) => string
   /** Formats each mark's sample value in its label and in `currentData`. */
   formatValue?: CrossSectionValueFormatter
+  /** Formats the x value of the last valid point in the label of a series that ended. */
+  formatEndedAt?: (value: number, context: CrossSectionEndedContext) => string
   /**
    * Called with the selected value while the line is dragged, at most once per animation frame,
    * and with the final value just before the release callback. Not called by `setValue`.
@@ -43,6 +68,12 @@ export interface CrossSectionValueContext {
   readonly defaultText: string
 }
 
+export interface CrossSectionEndedContext {
+  readonly mark: CrossSectionMark
+  /** The default text: the date and time of the x scale, or the number. */
+  readonly defaultText: string
+}
+
 export type CrossSectionValueFormatter = (
   value: number,
   context: CrossSectionValueContext,
@@ -56,6 +87,8 @@ export interface CrossSectionPoint {
   readonly y: number
   readonly value: string
   readonly data: Readonly<{ x: number; y: number }>
+  /** True for the last valid point of a series that ended before the selection. */
+  readonly ended?: boolean
 }
 
 export interface CrossSectionSelectHandle {
@@ -80,7 +113,19 @@ const handleCallbacks = new WeakMap<
   CrossSectionSelectHandle,
   ((value: number) => void) | undefined
 >()
-const optionKeys = ['x', 'marks', 'draggable', 'interpolate', 'format', 'formatValue', 'onDrag']
+const optionKeys = [
+  'x',
+  'marks',
+  'draggable',
+  'interpolate',
+  'missing',
+  'tolerance',
+  'labelColor',
+  'format',
+  'formatValue',
+  'formatEndedAt',
+  'onDrag',
+]
 
 export function isCrossSectionSelectHandle(value: object): value is CrossSectionSelectHandle {
   return handles.has(value)
@@ -130,8 +175,12 @@ export function crossSectionSelect(
       marks: 'all',
       draggable: false,
       interpolate: false,
+      missing: 'last',
+      tolerance: undefined,
+      labelColor: 'series',
       format: undefined,
       formatValue: undefined,
+      formatEndedAt: undefined,
       onDrag: undefined,
     }),
     isAtomicReference: (value) => isLineMark(value) || isSeriesMark(value),
@@ -146,7 +195,19 @@ export function crossSectionSelect(
       if (typeof options.interpolate !== 'boolean') {
         throw new TypeError('crossSectionSelect.interpolate must be boolean.')
       }
-      for (const key of ['format', 'formatValue', 'onDrag'] as const) {
+      if (!['last', 'ended', 'hide'].includes(options.missing)) {
+        throw new TypeError('crossSectionSelect.missing must be last, ended or hide.')
+      }
+      if (
+        options.tolerance !== undefined &&
+        !(Number.isFinite(options.tolerance) && options.tolerance >= 0)
+      ) {
+        throw new TypeError('crossSectionSelect.tolerance must be a non-negative number.')
+      }
+      if (!['series', 'neutral'].includes(options.labelColor)) {
+        throw new TypeError('crossSectionSelect.labelColor must be series or neutral.')
+      }
+      for (const key of ['format', 'formatValue', 'formatEndedAt', 'onDrag'] as const) {
         if (options[key] !== undefined && typeof options[key] !== 'function') {
           throw new TypeError(`crossSectionSelect.${key} must be a function.`)
         }
