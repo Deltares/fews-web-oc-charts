@@ -223,6 +223,47 @@ describe('currentTime', () => {
     expect(getComputedStyle(tint(plot)).fillOpacity).toBe('0.5')
   })
 
+  test('keeps future tint color and opacity in an SVG copied out of its styled host', async () => {
+    const element = host()
+    element.style.setProperty('--tint', 'rgb(1, 2, 3)')
+    element.style.setProperty('--opacity', '0.35')
+    element.style.setProperty('--fews-chart-future-tint', 'var(--tint)')
+    element.style.setProperty('--fews-chart-future-tint-opacity', 'var(--opacity)')
+    const clock = sharedClock({ initial: start + 2 * hour })
+    const t = timeScale({ domain, timeZone: 'UTC' })
+    const plot = createPlot(element, {
+      width: 500,
+      height: 300,
+      themeElement: element,
+      scales: { t, q: linearScale({ domain: [0, 10] }) },
+      directions: { t: 'x', q: 'y' },
+      plugins: [currentTime({ clock, futureTint: true })],
+    })
+    plots.push(plot)
+    await vi.waitFor(() => expect(layer(plot)).not.toBeNull())
+    await frame()
+
+    const copyOut = () => {
+      const exported = document.createElement('div')
+      hosts.push(exported)
+      document.body.append(exported)
+      exported.append(plot.element.cloneNode(true))
+      return exported.querySelector<SVGRectElement>('[data-layer="future-tint"]')!
+    }
+
+    const first = copyOut()
+    expect(getComputedStyle(first).fill).toBe('rgb(1, 2, 3)')
+    expect(getComputedStyle(first).fillOpacity).toBe('0.35')
+
+    element.style.setProperty('--tint', 'rgb(4, 5, 6)')
+    element.style.setProperty('--opacity', '0.2')
+    await vi.waitFor(() => {
+      const updated = copyOut()
+      expect(getComputedStyle(updated).fill).toBe('rgb(4, 5, 6)')
+      expect(getComputedStyle(updated).fillOpacity).toBe('0.2')
+    })
+  })
+
   test('shows a fixed text above the plot, alone or with the time', async () => {
     const clock = sharedClock({ initial: start + 5 * hour })
     const interaction = currentTime({ clock, text: 'Now', label: 'none', format: () => '05:00' })
