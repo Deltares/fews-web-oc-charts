@@ -3008,6 +3008,10 @@ the line is only supported in the x direction, and `label` also offers `always` 
 Clock-driven follow remains a separate step. `text` adds a fixed label such as "Now" on top
 of the line, and `futureTint` tints the plot area after it.
 
+**`timeMarkers` (`plot/plugins/time-markers/`).** Marks moments such as T0 of a forecast run
+with a triangle, a label and a dotted line. Labels at the time axis are placed in a fixed
+order through `plot/plugins/label-boxes.ts`: `currentTime`, `timeMarkers`, `crossSectionSelect`.
+
 ## 8. Additional improvements to consider
 
 - **Missing-value & quality flags**: render gaps, flag-based styling (FEWS flags/doubtful
