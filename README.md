@@ -165,11 +165,14 @@ const stroke = adjustMarkColor(series.color, {
 only if the plot sets `--fews-chart-tooltip-background`; otherwise the default of the theme
 counts, as in the plot. An empty string stands for an unset variable.
 
-There is no element to resolve CSS variables against, so `var()`, `currentColor` and keywords
-such as `inherit` throw an error: pass the computed color. `getPropertyValue()` on an element
+There is no element to resolve the colors against, so values that depend on one throw an error:
+`var()`, `currentColor`, keywords such as `inherit`, and `light-dark()` and system colors such
+as `Canvas`, which follow the `color-scheme` of the element. Pass the computed color. `getPropertyValue()` on an element
 gives the value of a custom property with its variables filled in. Modern notations such as
-`oklch()` and `color-mix()` work, and are converted to sRGB as in the plot. The function needs
-a browser, and does not follow theme changes: call it again when the theme changes.
+`oklch()` and `color-mix()` work, and are converted to sRGB as in the plot. That conversion
+needs a browser; hex, `rgb()`, `hsl()` and named colors also work in a unit test without one,
+if `theme` is `light` or `dark`. The function does not follow theme changes by itself: call it
+again when the theme changes. Recent results are kept, so calling it on every render is cheap.
 
 ## Tooltip formatting
 
@@ -824,11 +827,13 @@ is not drawn.
 Labels at the time axis never cover each other. The label of `currentTime` is placed first,
 then the markers in the order of the list. A label without room moves aside, and is left out
 if it would end up too far from its marker; its line and triangle stay. Value labels of
-`crossSectionSelect` move out of the way as well. Without room above the plot, or when a label
+`crossSectionSelect` move out of the way as well. A marker never loses its label to a later
+marker: if the triangle of the later one is in the way, it moves below that label. Without room above the plot, or when a label
 would cover an axis label or the title, it goes beside its line inside the plot.
 
 Markers use `--fews-chart-time-marker-color` (default: the foreground color) and the tooltip
-font. They are part of the SVG, so they are in exported images. Like the current time, they are
+font. They are part of the SVG, so they are in exported images,
+in the color they have on the page. Like the current time, they are
 hidden from screen readers: mention an important moment in the text next to the chart as well.
 
 ## Rebuilding configurations
