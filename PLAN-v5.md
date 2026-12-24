@@ -3005,7 +3005,8 @@ plugin never starts it. Without one, the plugin runs a private clock at the v4 r
 10 seconds and stops it while the plot is suspended, so `currentTime()` works with no
 arguments. `x` is inferred when the plot has exactly one x-direction time scale. Unlike v4,
 the line is only supported in the x direction, and `label` also offers `always` and `none`.
-Clock-driven follow remains a separate step.
+Clock-driven follow remains a separate step. `text` adds a fixed label such as "Now" on top
+of the line, and `futureTint` tints the plot area after it.
 
 ## 8. Additional improvements to consider
 
