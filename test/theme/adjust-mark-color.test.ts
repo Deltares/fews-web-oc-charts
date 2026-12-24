@@ -14,6 +14,8 @@ const hosts: HTMLElement[] = []
 afterEach(() => {
   for (const plot of plots.splice(0)) plot.destroy()
   for (const host of hosts.splice(0)) host.remove()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 const colors = [
@@ -101,6 +103,51 @@ describe('adjustMarkColor', () => {
       adjustMarkColor('red', { background: '#fff', tooltipBackground: 'inherit' }),
     ).toThrow('tooltipBackground')
     expect(() => adjustMarkColor('no-color', context)).toThrow('Cannot adjust contrast')
+  })
+
+  test('rejects colors that follow the color scheme of an element', () => {
+    const context = { theme: 'dark', background: '#383838' } as const
+    for (const color of [
+      'Canvas',
+      'canvastext',
+      ' Highlight ',
+      'light-dark(#111, #eee)',
+      'color-mix(in srgb, CanvasText, red)',
+    ]) {
+      expect(() => adjustMarkColor(color, context), color).toThrow('Pass its computed color')
+      expect(() => adjustMarkColor('navy', { ...context, background: color }), color).toThrow(
+        'background',
+      )
+    }
+    // Not system colors: the id of a gradient, which is left as it is.
+    expect(adjustMarkColor('url(#highlight)', context)).toBe('url(#highlight)')
+  })
+
+  test('works without matchMedia for an explicit theme', () => {
+    vi.stubGlobal('matchMedia', undefined)
+    expect(adjustMarkColor('navy', { theme: 'dark', background: '#373737' })).toMatch(/^rgb/)
+    expect(adjustMarkColor('navy', { theme: 'light', background: '#fefefe' })).toBe('navy')
+  })
+
+  test('reuses results, while theme auto follows the system theme', () => {
+    const fromOklch = 'oklch(26% 0.08 240)'
+    const context = { theme: 'dark', background: '#363636' } as const
+    const first = adjustMarkColor(fromOklch, context)
+    const probe = vi.spyOn(document, 'createElementNS')
+    expect(adjustMarkColor(fromOklch, { ...context })).toBe(first)
+    expect(probe).not.toHaveBeenCalled()
+    expect(adjustMarkColor(fromOklch, { ...context, background: '#777' })).not.toBe(first)
+
+    let matches = false
+    vi.stubGlobal('matchMedia', () => ({ matches }))
+    const light = adjustMarkColor('navy', { background: '' })
+    expect(light).toBe(adjustMarkColor('navy', { background: '', theme: 'light' }))
+    matches = true
+    const dark = adjustMarkColor('navy', { background: '' })
+    expect(dark).toBe(adjustMarkColor('navy', { background: '', theme: 'dark' }))
+    expect(dark).not.toBe(light)
+    matches = false
+    expect(adjustMarkColor('navy', { background: '' })).toBe(light)
   })
 
   test('rejects missing and unknown settings', () => {

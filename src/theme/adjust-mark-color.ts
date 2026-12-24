@@ -19,12 +19,33 @@ export interface MarkColorContext {
 
 const contextKeys = ['background', 'tooltipBackground', 'theme', 'colorContrast']
 
-/** Values that mean something else, or nothing, outside the element they are used on. */
-const contextual = /\bvar\(|\bcurrentcolor\b|^(?:inherit|initial|unset|revert|revert-layer)$/i
+/** Keywords for colors of the operating system or browser, including the deprecated ones. */
+const systemColors =
+  'AccentColor|AccentColorText|ActiveText|ButtonBorder|ButtonFace|ButtonText|Canvas|CanvasText|' +
+  'Field|FieldText|GrayText|Highlight|HighlightText|LinkText|Mark|MarkText|SelectedItem|' +
+  'SelectedItemText|VisitedText|ActiveBorder|ActiveCaption|AppWorkspace|Background|' +
+  'ButtonHighlight|ButtonShadow|CaptionText|InactiveBorder|InactiveCaption|InactiveCaptionText|' +
+  'InfoBackground|InfoText|Menu|MenuText|Scrollbar|ThreeDDarkShadow|ThreeDFace|ThreeDHighlight|' +
+  'ThreeDLightShadow|ThreeDShadow|Window|WindowFrame|WindowText'
+
+/**
+ * Values that mean something else, or nothing, outside the element they are used on. System colors
+ * and `light-dark()` follow the `color-scheme` of that element, which can differ from the theme.
+ */
+const contextual = new RegExp(
+  `\\bvar\\(|\\blight-dark\\(|\\b(?:currentcolor|${systemColors})\\b|` +
+    '^\\s*(?:inherit|initial|unset|revert|revert-layer)\\s*$',
+  'i',
+)
+const paintServer = /^url\(/i
+
+const MAX_RESULTS = 1000
+const results = new Map<string, string>()
 
 function requireStandalone(value: string, name: string) {
   if (typeof value !== 'string') throw new TypeError(`adjustMarkColor: ${name} must be a string.`)
-  if (contextual.test(value.trim())) {
+  // A gradient or pattern is not adjusted, whatever its id is.
+  if (!paintServer.test(value.trim()) && contextual.test(value)) {
     throw new Error(
       `adjustMarkColor: ${name} "${value}" depends on an element. Pass its computed color.`,
     )
@@ -52,14 +73,24 @@ export function adjustMarkColor(color: string, context: MarkColorContext): strin
   requireStandalone(background, 'background')
   if (tooltipBackground !== undefined) requireStandalone(tooltipBackground, 'tooltipBackground')
 
-  const defaults = defaultTheme(theme, matchMedia('(prefers-color-scheme: dark)').matches)
+  const prefersDark = theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches
+  const defaults = defaultTheme(theme, prefersDark)
   const tokens = {
     ...defaults,
     colorContrast,
     background: background.trim() || defaults.background,
     tooltipBackground: tooltipBackground?.trim() || defaults.tooltipBackground,
   }
-  // Only converts modern color notations; nothing is read from this element.
-  registerContrastTheme(tokens, document.documentElement)
-  return resolveMarkColor(color, tokens)
+  // The key holds the resolved backgrounds, so `auto` follows a change of the system theme.
+  const key = JSON.stringify([color, tokens.background, tokens.tooltipBackground])
+  let result = results.get(key)
+  if (result === undefined) {
+    // Only converts modern color notations; nothing is read from this element. Plain colors do
+    // not need it, so they also work without a document.
+    if (typeof document !== 'undefined') registerContrastTheme(tokens, document.documentElement)
+    result = resolveMarkColor(color, tokens)
+    if (results.size >= MAX_RESULTS) results.delete(results.keys().next().value!)
+    results.set(key, result)
+  }
+  return result
 }
