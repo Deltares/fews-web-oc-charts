@@ -1,7 +1,6 @@
 import type { OptionPatch } from '../../../core/options.js'
 import { reactive } from '../../../core/runtime.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
-import type { ScaleKind } from '../../../scales/scale.js'
 import { sharedClock } from '../../../sync/shared-clock.js'
 import { displayInspectionValue } from '../../interaction/inspection.js'
 import { svgElement } from '../../rendering/svg.js'
@@ -18,47 +17,11 @@ import { readableTextColor } from '../../../theme/color-contrast.js'
 import { applyFont } from '../../../theme/theme.js'
 import type { ThemeTokens } from '../../../theme/theme.js'
 import type { ScaleBinding } from '../../../scales/scale.js'
-import { nowLabelBox } from '../now-label-box.js'
+import { overlaps, plotLabelBoxes, plotTextBoxes, type LabelBox } from '../label-boxes.js'
+import { configuredTimeScales, liveTimeScales, resolveTimeScale } from '../time-scale.js'
 
 const REFRESH_INTERVAL = 10_000
 const FUTURE_TINT_OPACITY = 0.08
-
-interface ScaleContext {
-  readonly names: readonly string[]
-  scaleKind(name: string): ScaleKind | undefined
-  direction(this: void, name: string): string
-}
-
-/** The explicitly named scale, or the only x-direction time scale. */
-function resolveScale(options: Readonly<CurrentTimeOptions>, context: ScaleContext): string {
-  const candidates =
-    options.x === undefined
-      ? context.names.filter(
-          (name) => context.scaleKind(name) === 'time' && context.direction(name) === 'x',
-        )
-      : [options.x]
-  const [name] = candidates
-  if (
-    candidates.length !== 1 ||
-    context.scaleKind(name) !== 'time' ||
-    context.direction(name) !== 'x'
-  ) {
-    throw new Error(
-      options.x === undefined
-        ? 'currentTime.x must name a time scale, because the plot needs exactly one to infer it.'
-        : `currentTime.x must name a time scale in the x direction, not "${options.x}".`,
-    )
-  }
-  return name
-}
-
-function liveScaleContext(context: PlotContext): ScaleContext {
-  return {
-    names: Object.keys(context.scales),
-    scaleKind: (name) => context.scales[name]?.scale.kind,
-    direction: context.direction,
-  }
-}
 
 function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
   const guide = svgElement('g', {
@@ -93,7 +56,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
   })
   // Below the grid, so grid lines and marks keep their own colors.
   context.element.querySelector(':scope > [data-layer="grid"]')?.before(tint)
-  const labelBox = nowLabelBox(context.element)
+  const nowLabel = plotLabelBoxes(context.element).now
 
   const hovered = reactive.signal(false)
   const onEnter = () => hovered.set(true)
@@ -126,49 +89,27 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     tint.removeAttribute('display')
   }
 
-  /** Whether the label, as drawn now, covers an axis label, a tick label or the plot title. */
-  function coversPlotText() {
-    const box = label.getBoundingClientRect()
-    const texts = context.element.querySelectorAll(
-      ':scope > text, :scope > [data-layer="axes"] text',
-    )
-    return [...texts].some((node) => {
-      const other = node.getBoundingClientRect()
-      return (
-        other.width > 0 &&
-        box.left < other.right &&
-        other.left < box.right &&
-        box.top < other.bottom &&
-        other.top < box.bottom
-      )
-    })
-  }
-
   /** Puts the badge on top of the line: above the plot, or inside it when there is no room. */
-  function placeBadge(x: number, width: number, height: number) {
+  function badgeBox(x: number, width: number, height: number): LabelBox {
     const plot = context.regions.get().plot
-    const left = Math.max(0, Math.min(context.size.get().width - width, x - width / 2))
-    const move = (top: number) => label.setAttribute('transform', `translate(${left} ${top})`)
-    let top = plot.y - height
-    move(top)
-    if (top < 0 || coversPlotText()) {
-      top = plot.y
-      move(top)
-    }
-    labelBox.set(Object.freeze({ x: left, y: top, width, height }))
+    const size = context.size.get()
+    const left = Math.max(0, Math.min(size.width - width, x - width / 2))
+    const above = { x: left, y: plot.y - height, width, height }
+    const covers = plotTextBoxes(context.element, size).some((text) => overlaps(above, text))
+    return above.y < 0 || covers ? { ...above, y: plot.y } : above
   }
 
   function render() {
     if (context.suspended.get()) return
     const options = handle.options.get().resolved
     const value = (options.clock ?? ownClock).time.get()
-    const name = resolveScale(options, liveScaleContext(context))
+    const name = resolveTimeScale(options.x, liveTimeScales(context), 'currentTime')
     const binding = context.scales[name]
     const domain = binding.scale.domain.get()
     renderTint(value, binding, options.futureTint, context.theme.get())
     if (value < Number(domain[0]) || value > Number(domain[1])) {
       guide.setAttribute('display', 'none')
-      labelBox.set(undefined)
+      nowLabel.set(undefined)
       return
     }
     guide.removeAttribute('display')
@@ -192,8 +133,8 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     indicator.setAttribute('pointer-events', options.label === 'hover' ? 'all' : 'none')
 
     const showTime = options.label === 'always' || (options.label === 'hover' && hovered.get())
-    if (!options.text) labelBox.set(undefined)
     if (!showTime && !options.text) {
+      nowLabel.set(undefined)
       label.setAttribute('display', 'none')
       return
     }
@@ -216,17 +157,20 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     const width = labelText.getComputedTextLength() + 12
     labelBackground.setAttribute('width', String(width))
     labelBackground.setAttribute('height', String(height))
-    if (options.text) {
-      placeBadge(x, width, height)
-      return
-    }
-    const labelX = Math.max(0, Math.min(size.width - width, x + 6))
-    const labelY = Math.max(0, bottom - height - 6)
-    label.setAttribute('transform', `translate(${labelX} ${labelY})`)
+    const box = options.text
+      ? badgeBox(x, width, height)
+      : {
+          x: Math.max(0, Math.min(size.width - width, x + 6)),
+          y: Math.max(0, bottom - height - 6),
+          width,
+          height,
+        }
+    label.setAttribute('transform', `translate(${box.x} ${box.y})`)
+    nowLabel.set({ box, fixed: !!options.text })
   }
 
   const check = (options: Readonly<CurrentTimeOptions>) => {
-    resolveScale(options, liveScaleContext(context))
+    resolveTimeScale(options.x, liveTimeScales(context), 'currentTime')
   }
   const stopValidation = validatePlotUpdates(validateCurrentTimeUpdates, handle, check, () =>
     check(handle.options.get().resolved),
@@ -251,7 +195,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
       indicator.removeEventListener('pointerleave', onLeave)
       guide.remove()
       tint.remove()
-      labelBox.set(undefined)
+      nowLabel.set(undefined)
     },
   }
 }
@@ -263,11 +207,7 @@ export const currentTimeDefinition: PluginDefinition<CurrentTimeHandle> = {
     if (context.coordinateSystem !== 'cartesian') {
       throw new Error('The currentTime plugin supports Cartesian plots only.')
     }
-    resolveScale(handle.options.get().resolved, {
-      names: Object.keys(context.scales),
-      scaleKind: (name) => context.scales[name]?.kind,
-      direction: context.direction,
-    })
+    resolveTimeScale(handle.options.get().resolved.x, configuredTimeScales(context), 'currentTime')
   },
   install: installCurrentTime,
 }
