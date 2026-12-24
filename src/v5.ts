@@ -90,6 +90,12 @@ export type {
   CurrentTimeLabel,
   CurrentTimeOptions,
 } from './plot/plugins/current-time/current-time.js'
+export { timeMarkers } from './plot/plugins/time-markers/time-markers-plugin.js'
+export type {
+  TimeMarker,
+  TimeMarkersHandle,
+  TimeMarkersOptions,
+} from './plot/plugins/time-markers/time-markers.js'
 export { tooltip } from './plot/plugins/tooltip/tooltip-plugin.js'
 export type {
   TooltipAxis,

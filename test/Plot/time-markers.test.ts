@@ -1,0 +1,277 @@
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
+import {
+  angularScale,
+  axis,
+  createPlot,
+  createPolarPlot,
+  crosshair,
+  crossSectionSelect,
+  currentTime,
+  line,
+  linearScale,
+  radialScale,
+  sharedClock,
+  timeMarkers,
+  timeScale,
+  type Plot,
+  type TimeMarker,
+} from '../../src/index.js'
+import { moveAside } from '../../src/plot/plugins/label-boxes.js'
+
+const start = Date.UTC(2026, 0, 1)
+const hour = 3_600_000
+const domain: [number, number] = [start, start + 96 * hour]
+const margins = { top: 40, right: 10, bottom: 10, left: 10 }
+
+const plots: Plot[] = []
+const hosts: HTMLElement[] = []
+
+async function frame() {
+  for (let i = 0; i < 4; i += 1) await new Promise(requestAnimationFrame)
+}
+
+function host() {
+  const element = document.createElement('div')
+  document.body.append(element)
+  hosts.push(element)
+  return element
+}
+
+const at = (id: string, hours: number, label = 'T0'): TimeMarker => ({
+  id,
+  time: start + hours * hour,
+  label,
+})
+const now = (hours: number, options = {}) =>
+  currentTime({
+    clock: sharedClock({ initial: start + hours * hour }),
+    text: 'Now',
+    label: 'none',
+    ...options,
+  })
+
+async function setup(config: Parameters<typeof createPlot>[1], t = timeScale({ domain })) {
+  const plot = createPlot(host(), {
+    width: 780,
+    height: 300,
+    margins,
+    scales: { t, q: linearScale({ domain: [0, 10] }) },
+    axes: [axis('t', { position: 'bottom' }), axis('q', { position: 'left' })],
+    ...config,
+  })
+  plots.push(plot)
+  await vi.waitFor(() =>
+    expect(plot.element.querySelector('[data-layer="time-markers"]')).not.toBeNull(),
+  )
+  await frame()
+  return { plot, t }
+}
+
+const marker = (plot: Plot, id: string) => plot.element.querySelector(`[data-time-marker="${id}"]`)
+const label = (plot: Plot, id: string) => marker(plot, id)?.querySelector('text') ?? null
+const rect = (element: Element | null) => element!.getBoundingClientRect()
+const nowBadge = (plot: Plot) => rect(plot.element.querySelector('[data-current-time-label]'))
+const overlap = (a: DOMRect, b: DOMRect) =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+const lineX = (plot: Plot, id: string) =>
+  Number(marker(plot, id)!.querySelector('line')!.getAttribute('x1'))
+const plotTop = (plot: Plot) => rect(plot.element).top + plot.regions.get().plot.y
+
+afterEach(() => {
+  for (const plot of plots.splice(0)) plot.destroy()
+  for (const element of hosts.splice(0)) element.remove()
+})
+
+describe('timeMarkers', () => {
+  test('draws a triangle and label above the plot and a dotted line over its height', async () => {
+    const { plot } = await setup({ plugins: [timeMarkers({ markers: [at('a', 24)] })] })
+    const region = plot.regions.get().plot
+    const x = plot.scales.t.project(start + 24 * hour)
+    const guide = marker(plot, 'a')!.querySelector('line')!
+    expect(lineX(plot, 'a')).toBeCloseTo(x)
+    expect(Number(guide.getAttribute('y1'))).toBeCloseTo(region.y)
+    expect(Number(guide.getAttribute('y2'))).toBeCloseTo(region.y + region.height)
+    expect(guide.getAttribute('stroke-dasharray')).toBeTruthy()
+
+    const triangle = rect(marker(plot, 'a')!.querySelector('polygon'))
+    const text = rect(label(plot, 'a'))
+    expect(triangle.bottom).toBeCloseTo(plotTop(plot), 0)
+    expect(text.bottom).toBeLessThanOrEqual(triangle.top + 2)
+    expect((text.left + text.right) / 2 - rect(plot.element).left).toBeCloseTo(x, 0)
+    expect(label(plot, 'a')!.textContent).toBe('T0')
+    expect(
+      plot.element.querySelector('[data-layer="time-markers"]')!.getAttribute('aria-hidden'),
+    ).toBe('true')
+  })
+
+  test('uses the foreground color unless the marker color is set', async () => {
+    const { plot } = await setup({ plugins: [timeMarkers({ markers: [at('a', 24)] })] })
+    const triangle = marker(plot, 'a')!.querySelector('polygon')!
+    expect(triangle.getAttribute('fill')).toContain(plot.theme.get().foreground)
+    plot.element.style.setProperty('--fews-chart-time-marker-color', 'rgb(1, 2, 3)')
+    expect(getComputedStyle(triangle).fill).toBe('rgb(1, 2, 3)')
+    expect(getComputedStyle(label(plot, 'a')!).fill).toBe('rgb(1, 2, 3)')
+  })
+
+  test('updates in place, and follows a shared scale while hiding what is out of view', async () => {
+    const markers = timeMarkers({ markers: [at('a', 24)] })
+    const { plot, t } = await setup({ plugins: [markers] })
+    const other = await setup({ plugins: [timeMarkers({ markers: [at('b', 30)] })] }, t)
+    const layer = plot.element.querySelector('[data-layer="time-markers"]')
+
+    markers.update({ markers: [at('a', 30), at('c', 60)] })
+    await frame()
+    expect(plot.element.querySelector('[data-layer="time-markers"]')).toBe(layer)
+    expect(lineX(plot, 'a')).toBeCloseTo(plot.scales.t.project(start + 30 * hour))
+    expect(marker(plot, 'c')).not.toBeNull()
+
+    t.domain.set([start + 26 * hour, start + 40 * hour])
+    await frame()
+    expect(lineX(plot, 'a')).toBeCloseTo(plot.scales.t.project(start + 30 * hour))
+    expect(lineX(other.plot, 'b')).toBeCloseTo(lineX(plot, 'a'))
+    expect(marker(plot, 'c')).toBeNull()
+
+    markers.update({ markers: [] })
+    await frame()
+    expect(plot.element.querySelector('[data-time-marker]')).toBeNull()
+  })
+
+  test.each([
+    [46, 48],
+    [50, 48],
+    [48, 48],
+  ])('keeps the label of a marker at %i h clear of now at %i h', async (time, current) => {
+    // The order of the plugins does not matter.
+    for (const nowFirst of [true, false]) {
+      const plugins = [now(current), timeMarkers({ markers: [at('a', time)] })]
+      const { plot } = await setup({ plugins: nowFirst ? plugins : plugins.reverse() })
+      const badge = nowBadge(plot)
+      expect(label(plot, 'a')).not.toBeNull()
+      expect(overlap(rect(label(plot, 'a')), badge)).toBe(false)
+      expect(overlap(rect(marker(plot, 'a')!.querySelector('polygon')), badge)).toBe(false)
+      const left = rect(label(plot, 'a')).left < badge.left
+      if (time !== current) expect(left).toBe(time < current)
+      // Now stays centered on its own line.
+      expect((badge.left + badge.right) / 2 - rect(plot.element).left).toBeCloseTo(
+        plot.scales.t.project(start + current * hour),
+        0,
+      )
+    }
+  })
+
+  test('gives earlier markers priority, leaving out labels but not lines', async () => {
+    const markers = Array.from({ length: 6 }, (_, k) => at(`m${k}`, 40 + k * 0.5, `T0 [${k}]`))
+    const { plot } = await setup({ plugins: [timeMarkers({ markers })] })
+    expect(plot.element.querySelectorAll('[data-time-marker] line')).toHaveLength(6)
+    expect(plot.element.querySelectorAll('[data-time-marker] polygon')).toHaveLength(6)
+    const first = rect(label(plot, 'm0'))
+    expect((first.left + first.right) / 2 - rect(plot.element).left).toBeCloseTo(
+      lineX(plot, 'm0'),
+      0,
+    )
+    const labels = [...plot.element.querySelectorAll('[data-time-marker-label]')].map(rect)
+    expect(labels.length).toBeGreaterThan(1)
+    expect(labels.length).toBeLessThan(6)
+    for (const [index, box] of labels.entries()) {
+      for (const other of labels.slice(index + 1)) expect(overlap(box, other)).toBe(false)
+    }
+  })
+
+  test('puts the label inside the plot without a margin above it', async () => {
+    const markers = timeMarkers({ markers: [at('a', 46), at('b', 20)] })
+    const { plot } = await setup({
+      margins: { top: 0, right: 0, bottom: 0, left: 0 },
+      plugins: [now(48), markers],
+    })
+    for (const id of ['a', 'b']) {
+      const text = rect(label(plot, id))
+      expect(text.top).toBeGreaterThanOrEqual(plotTop(plot) - 2)
+      expect(label(plot, id)!.getAttribute('paint-order')).toBe('stroke')
+      expect(overlap(text, nowBadge(plot))).toBe(false)
+      expect(overlap(rect(marker(plot, id)!.querySelector('polygon')), nowBadge(plot))).toBe(false)
+    }
+    // Every distance to now leaves room for the label on the far side.
+    for (let hours = 44; hours <= 52; hours += 0.5) {
+      markers.update({ markers: [at('a', hours)] })
+      await frame()
+      expect(label(plot, 'a'), String(hours)).not.toBeNull()
+      expect(overlap(rect(label(plot, 'a')), nowBadge(plot)), String(hours)).toBe(false)
+    }
+  })
+
+  test('moves the label inside the plot when it would cover the title', async () => {
+    const { plot } = await setup({
+      title: 'A long title over the middle of the plot',
+      margins: { top: 0, right: 10, bottom: 10, left: 10 },
+      plugins: [timeMarkers({ markers: [at('a', 48)] })],
+    })
+    const title = [...plot.element.children].find((node) => node.tagName === 'text')!
+    expect(overlap(rect(label(plot, 'a')), rect(title))).toBe(false)
+    expect(rect(label(plot, 'a')).top).toBeGreaterThanOrEqual(plotTop(plot) - 2)
+  })
+
+  test('keeps value labels of a cross-section clear of marker labels', async () => {
+    const { plot } = await setup({
+      margins: { top: 0, right: 0, bottom: 0, left: 0 },
+      marks: [line({ x: 't', y: 'q', xValues: domain, yValues: [9.8, 9.8] })],
+      plugins: [
+        crossSectionSelect(start + 48 * hour, undefined, { x: 't', interpolate: true }),
+        now(47),
+        timeMarkers({ markers: [at('a', 48), at('b', 51)] }),
+      ],
+    })
+    const value = rect(plot.element.querySelector('[data-cross-section-entry]'))
+    const others = [...plot.element.querySelectorAll('[data-time-marker-label]')].map(rect)
+    expect(others.length).toBeGreaterThan(0)
+    for (const box of [...others, nowBadge(plot)]) expect(overlap(value, box)).toBe(false)
+  })
+
+  test('stays below now, value labels and the crosshair, and cleans up', async () => {
+    const markers = timeMarkers({ markers: [at('a', 48)] })
+    const { plot } = await setup({
+      plugins: [crosshair(), now(47), crossSectionSelect(start, undefined, { x: 't' }), markers],
+    })
+    const layer = plot.element.querySelector('[data-layer="time-markers"]')!
+    for (const name of ['crosshair', 'current-time', 'cross-section-select']) {
+      const other = plot.element.querySelector(`:scope > [data-layer="${name}"]`)!
+      expect(
+        layer.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING,
+        name,
+      ).toBeTruthy()
+    }
+    plot.update({ plugins: [] })
+    await frame()
+    expect(plot.element.querySelector('[data-layer="time-markers"]')).toBeNull()
+  })
+
+  test('rejects invalid options and plots', async () => {
+    const create = (markers: unknown) => () => timeMarkers({ markers: markers as TimeMarker[] })
+    expect(create('a')).toThrow('must be an array')
+    expect(create([null])).toThrow('marker objects')
+    expect(create([{ ...at('a', 1), id: '' }])).toThrow('id must be')
+    expect(create([at('a', 1), at('a', 2)])).toThrow('more than once')
+    expect(create([{ ...at('a', 1), time: NaN }])).toThrow('time must be')
+    expect(create([{ ...at('a', 1), label: 1 }])).toThrow('label must be')
+    expect(create([{ ...at('a', 1), color: 'red' }])).toThrow()
+    expect(() =>
+      createPolarPlot(host(), {
+        scales: { a: angularScale(), r: radialScale() },
+        plugins: [timeMarkers()],
+      }),
+    ).toThrow('Cartesian')
+    const markers = timeMarkers()
+    const { plot } = await setup({ plugins: [markers] })
+    expect(() => markers.update({ x: 'q' })).toThrow('timeMarkers.x must name a time scale')
+    expect(() => plot.update({ plugins: [markers, timeMarkers()] })).toThrow('at most one')
+  })
+})
+
+test('moveAside takes the nearest free place within reach', () => {
+  const box = { x: 50, y: 0, width: 20, height: 10 }
+  const blocker = { x: 60, y: 0, width: 40, height: 10 }
+  expect(moveAside(box, [], 200, 0)).toEqual(box)
+  expect(moveAside(box, [blocker], 200, 30)?.x).toBe(36)
+  expect(moveAside(box, [blocker], 200, 10)).toBeUndefined()
+  expect(moveAside(box, [blocker, { ...blocker, x: 0 }], 200, 60)?.x).toBe(104)
+  expect(moveAside(box, [{ ...blocker, y: 40 }], 200, 0)).toEqual(box)
+})
