@@ -22,13 +22,14 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
     'aria-hidden': 'true',
     'pointer-events': 'none',
   })
-  // Below the line of the current time and the value labels, whatever the order of the plugins.
-  context.element.insertBefore(
-    guide,
-    context.element.querySelector(
-      ':scope > [data-layer="cross-section-select"], :scope > [data-layer="current-time"]',
-    ),
-  )
+  // Apart from the lines, so the line of the current time goes between them. The order of the
+  // layers does not depend on the order of the plugins, see `orderGuides`.
+  const labelLayer = svgElement('g', {
+    'data-layer': 'time-marker-labels',
+    'aria-hidden': 'true',
+    'pointer-events': 'none',
+  })
+  context.element.append(guide, labelLayer)
   const labelBoxes = plotLabelBoxes(context.element)
 
   /**
@@ -52,6 +53,7 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
     const theme = context.theme.get()
     const now = labelBoxes.now.get()
     guide.replaceChildren()
+    labelLayer.replaceChildren()
 
     const visible = options.markers
       .filter(({ time }) => time >= start && time <= end)
@@ -71,13 +73,10 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
     const shapes = visible.map(({ shape }) => shape)
     const nowLine = now && { x: now.x, y: plot.y, width: 0, height: plot.height }
     const labels: LabelBox[] = []
-    // On top of all lines, because the line of a later marker can cross an earlier label.
-    const labelLayer = svgElement('g', { 'data-time-marker-labels': '' })
-    guide.append(labelLayer)
     for (const { marker, shape } of visible) {
       const { x, triangle, line } = shape
       const group = svgElement('g', { 'data-time-marker': marker.id })
-      labelLayer.before(group)
+      guide.append(group)
       group.append(
         svgElement('line', {
           x1: x,
@@ -122,7 +121,7 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
       text.setAttribute('x', String(box.x))
       text.setAttribute('y', String(box.y + labelHeight / 2))
       if (box.y >= plot.y) {
-        // Keeps the text readable on top of series and grid lines.
+        // Keeps the text readable on top of series, grid lines and the line of now.
         text.setAttribute('stroke', `var(--fews-chart-background, ${theme.background})`)
         text.setAttribute('stroke-width', '3')
         text.setAttribute('stroke-linejoin', 'round')
@@ -144,6 +143,7 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
     destroy() {
       stopValidation()
       guide.remove()
+      labelLayer.remove()
       labelBoxes.markers.set([])
     },
   }
