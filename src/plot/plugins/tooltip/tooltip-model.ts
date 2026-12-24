@@ -256,7 +256,9 @@ function heatmapDraft(setup: DraftSetup): DraftEntry | undefined {
       : []),
     { key: 'value', label: 'value', text: format.value(hit.value, 'value', options.digits ?? 2) },
   ]
-  return draft(entryContext('heatmap', item, setup.legend), setup.name, details, {
+  // An unnamed categorical mark is identified by its row rather than by its scale name.
+  const name = typeof hit.y === 'string' && !setup.legend?.label && !mark.id ? hit.y : setup.name
+  return draft(entryContext('heatmap', item, setup.legend), name, details, {
     color,
     symbol: { type: 'bar', fill: color },
   })
