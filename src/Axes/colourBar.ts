@@ -30,6 +30,54 @@ export interface ColourBarOptions {
 
 type GroupSelection = d3.Selection<SVGGElement, unknown, any, unknown>
 
+let measureContext: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null | undefined
+
+function getMeasureContext() {
+  if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(1, 1).getContext('2d')
+  if (typeof document === 'undefined') return null
+  return document.createElement('canvas').getContext('2d')
+}
+
+function measureLabelWidth(text: string): number {
+  measureContext ??= getMeasureContext()
+  if (!measureContext) return text.length * 6
+  measureContext.font = '10px sans-serif'
+  return measureContext.measureText(text).width
+}
+
+function selectStepIndices(
+  last: number,
+  step: number,
+  collides: (i: number, j: number) => boolean,
+): number[] | undefined {
+  const indices: number[] = []
+  for (let i = 0; i < last; i += step) {
+    if (i + step < last && collides(i, i + step)) return undefined
+    indices.push(i)
+  }
+  while (indices.length > 1) {
+    const previous = indices.at(-1)!
+    if (last - previous > step / 2 && !collides(previous, last)) break
+    indices.pop()
+  }
+  return [...indices, last]
+}
+
+function preferEvenStep(
+  last: number,
+  startStep: number,
+  selection: number[],
+  collides: (i: number, j: number) => boolean,
+): number[] {
+  if (last % startStep === 0) return selection
+  for (let step = startStep + 1; step <= last; step += 1) {
+    if (last % step !== 0) continue
+    const candidate = selectStepIndices(last, step, collides)
+    if (candidate && candidate.length >= selection.length - 1) return candidate
+  }
+  return selection
+}
+
 /**
  * Generates a random (hopefully unique) ID
  *
@@ -160,7 +208,7 @@ export class ColourBar {
   private createScale() {
     const tickValues = this.colourMap.map((val: ColourMapValue) => val.lowerValue)
     const scale = d3.scaleLinear()
-    if (this.options.type === 'nonlinear') {
+    if (this.options.type === 'nonlinear' && tickValues.length > 1) {
       let range = tickValues.map((_d, i) => {
         return (i * this.sizeAlongAxis) / (tickValues.length - 1)
       })
@@ -236,14 +284,7 @@ export class ColourBar {
     if (this.options.tickValues) {
       axis.tickValues(this.options.tickValues)
     } else if (this.options.type === 'nonlinear') {
-      const count = this.options.ticks ?? 5
-      const stride = Math.round(tickValues.length / count)
-      axis.tickValues(
-        tickValues.filter((v, i) => {
-          return i % stride === 0
-        }),
-      )
-
+      axis.tickValues(this.selectNonlinearTickValues(tickValues))
       axis.tickFormat((d) => d.toString())
     } else if (this.options.ticks) {
       axis.ticks(this.options.ticks)
@@ -283,6 +324,30 @@ export class ColourBar {
         .attr('text-anchor', 'middle')
         .text(this.options.title)
     }
+  }
+
+  private selectNonlinearTickValues(tickValues: number[]): number[] {
+    const count = this.options.ticks ?? 5
+    if (count <= 0 || tickValues.length === 0) return []
+    const last = tickValues.length - 1
+    if (last === 0 || tickValues[0] === tickValues[last]) return [tickValues[0]]
+
+    const positions = tickValues.map((value) => Number(this.scale(value)))
+    const extents = tickValues.map((value) =>
+      this.isHorizontal ? measureLabelWidth(value.toString()) : 12,
+    )
+    const gap = this.isHorizontal ? 4 : 2
+    const collides = (i: number, j: number) =>
+      Math.abs(positions[j] - positions[i]) < (extents[i] + extents[j]) / 2 + gap
+
+    let step = Math.max(1, Math.round(last / Math.max(1, count - 1)))
+    let selection = selectStepIndices(last, step, collides)
+    while (!selection && step < last) {
+      step += 1
+      selection = selectStepIndices(last, step, collides)
+    }
+    if (!selection) return [tickValues[0], tickValues[last]]
+    return preferEvenStep(last, step, selection, collides).map((index) => tickValues[index])
   }
 
   private initAxis(scale: any, options: ColourBarOptions) {
