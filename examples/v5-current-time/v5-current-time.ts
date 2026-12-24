@@ -21,6 +21,8 @@ const running = required<HTMLInputElement>('#running')
 const later = required<HTMLButtonElement>('#later')
 const now = required<HTMLButtonElement>('#now')
 const label = required<HTMLSelectElement>('#label')
+const text = required<HTMLInputElement>('#text')
+const tint = required<HTMLInputElement>('#tint')
 const status = required<HTMLElement>('#status')
 
 const hour = 3_600_000
@@ -65,6 +67,13 @@ later.addEventListener('click', () => {
 now.addEventListener('click', () => clock.tick())
 label.addEventListener('change', () => {
   for (const guide of guides) guide.update({ label: label.value as CurrentTimeLabel })
+})
+
+text.addEventListener('change', () => {
+  for (const guide of guides) guide.update({ text: text.checked ? 'Now' : undefined })
+})
+tint.addEventListener('change', () => {
+  for (const guide of guides) guide.update({ futureTint: tint.checked })
 })
 
 const format = new Intl.DateTimeFormat('en-GB', {

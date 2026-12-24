@@ -18,7 +18,18 @@ export interface CurrentTimeOptions {
    * plugin updates every 10 seconds on a private clock, which pauses while the plot is suspended.
    */
   clock?: SharedClock
+  /** When the time is shown. */
   label: CurrentTimeLabel
+  /**
+   * Fixed text such as "Now", always visible in a badge at the top of the line. The time joins it
+   * when `label` shows it: `Now · 12:00`. Use `label: 'none'` for the text alone.
+   */
+  text?: string
+  /**
+   * Tints the plot area after the current time, behind the grid and the marks. Style it with
+   * `--fews-chart-future-tint` (default: the accent color) and `--fews-chart-future-tint-opacity`.
+   */
+  futureTint: boolean
   format?: (value: number) => string
 }
 
@@ -31,7 +42,7 @@ type Validator = (options: Readonly<CurrentTimeOptions>) => void
 
 const handles = new WeakSet<object>()
 const validators = new WeakMap<CurrentTimeHandle, Set<Validator>>()
-const optionKeys = ['x', 'clock', 'label', 'format']
+const optionKeys = ['x', 'clock', 'label', 'text', 'futureTint', 'format']
 
 export function isCurrentTimeHandle(value: object): value is CurrentTimeHandle {
   return handles.has(value)
@@ -53,7 +64,14 @@ export function currentTime(initial: OptionPatch<CurrentTimeOptions> = {}): Curr
   validateKeys(initial, optionKeys, 'currentTime')
   const consumers = new Set<Validator>()
   const state = createOptionState<CurrentTimeOptions>(initial, {
-    defaults: () => ({ x: undefined, clock: undefined, label: 'hover', format: undefined }),
+    defaults: () => ({
+      x: undefined,
+      clock: undefined,
+      label: 'hover',
+      text: undefined,
+      futureTint: false,
+      format: undefined,
+    }),
     isAtomicReference: isSharedClock,
     validate(options) {
       if (options.x !== undefined && (typeof options.x !== 'string' || options.x.length === 0)) {
@@ -64,6 +82,12 @@ export function currentTime(initial: OptionPatch<CurrentTimeOptions> = {}): Curr
       }
       if (!['hover', 'always', 'none'].includes(options.label)) {
         throw new TypeError('currentTime.label must be hover, always or none.')
+      }
+      if (options.text !== undefined && typeof options.text !== 'string') {
+        throw new TypeError('currentTime.text must be a string.')
+      }
+      if (typeof options.futureTint !== 'boolean') {
+        throw new TypeError('currentTime.futureTint must be boolean.')
       }
       if (options.format !== undefined && typeof options.format !== 'function') {
         throw new TypeError('currentTime.format must be a function.')

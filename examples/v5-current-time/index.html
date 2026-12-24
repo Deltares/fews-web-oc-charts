@@ -28,6 +28,8 @@
           <option value="none">None</option>
         </select>
       </label>
+      <label><input id="text" type="checkbox" /> Fixed text "Now"</label>
+      <label><input id="tint" type="checkbox" /> Tint the future</label>
     </fieldset>
     <figure>
       <div id="upper" class="plot-host"></div>
@@ -44,6 +46,9 @@ createPlot(host, {
   scales: { time: timeScale({ timeZone: 'Europe/Amsterdam' }), level: linearScale() },
   plugins: [currentTime({ clock, label: 'hover' })],
 })
+
+// A fixed label, and a tint over the period after now.
+currentTime({ clock, text: 'Now', label: 'none', futureTint: true })
 
 // Without a clock, the plugin updates itself every 10 seconds.
 currentTime()</code></pre>
