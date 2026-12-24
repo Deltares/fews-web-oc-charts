@@ -1,0 +1,116 @@
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
+import {
+  adjustMarkColor,
+  createPlot,
+  line,
+  linearScale,
+  type ColorContrast,
+  type Plot,
+} from '../../src/index.js'
+
+const plots: Plot[] = []
+const hosts: HTMLElement[] = []
+
+afterEach(() => {
+  for (const plot of plots.splice(0)) plot.destroy()
+  for (const host of hosts.splice(0)) host.remove()
+})
+
+const colors = [
+  '#111',
+  'navy',
+  'yellow',
+  '#808080',
+  'orange',
+  'rgba(20, 20, 60, 0.8)',
+  'oklch(25% 0.08 240)',
+]
+
+/** The strokes that line marks of these colors get in a real plot. */
+async function plotStrokes(
+  theme: 'light' | 'dark',
+  colorContrast: ColorContrast,
+  variables: Record<string, string>,
+) {
+  const host = document.createElement('div')
+  for (const [name, value] of Object.entries(variables)) host.style.setProperty(name, value)
+  document.body.append(host)
+  hosts.push(host)
+  const plot = createPlot(host, {
+    width: 300,
+    height: 200,
+    theme,
+    colorContrast,
+    scales: { x: linearScale({ domain: [0, 1] }), y: linearScale({ domain: [0, 1] }) },
+    directions: { x: 'x', y: 'y' },
+    marks: colors.map((stroke) =>
+      line({ x: 'x', y: 'y', xValues: [0, 1], yValues: [0, 1], stroke }),
+    ),
+  })
+  plots.push(plot)
+  const strokes = () =>
+    [...plot.element.querySelectorAll('[data-mark="line"]')].map((node) =>
+      node.getAttribute('stroke'),
+    )
+  await vi.waitFor(() => {
+    expect(strokes()).toHaveLength(colors.length)
+    expect(strokes()).not.toContain(null)
+  })
+  return strokes()
+}
+
+describe('adjustMarkColor', () => {
+  test.each([
+    { theme: 'light', background: '#fff', tooltipBackground: undefined },
+    { theme: 'dark', background: '#383838', tooltipBackground: undefined },
+    { theme: 'dark', background: '#383838', tooltipBackground: '#222' },
+    { theme: 'dark', background: 'oklch(30% 0.02 240)', tooltipBackground: undefined },
+    { theme: 'light', background: 'none', tooltipBackground: undefined },
+    { theme: 'dark', background: 'transparent', tooltipBackground: undefined },
+    { theme: 'dark', background: '', tooltipBackground: undefined },
+  ] as const)(
+    'gives the color of a line mark: $theme, plot "$background", tooltip $tooltipBackground',
+    async ({ theme, background, tooltipBackground }) => {
+      const strokes = await plotStrokes(theme, 'auto', {
+        '--fews-chart-background': background,
+        '--fews-chart-tooltip-background': tooltipBackground ?? '',
+      })
+      const adjusted = colors.map((color) =>
+        adjustMarkColor(color, { theme, background, tooltipBackground }),
+      )
+      expect(adjusted).toEqual(strokes)
+      expect(adjusted).not.toEqual(colors)
+    },
+  )
+
+  test('returns the color unchanged with colorContrast none, as in the plot', async () => {
+    const strokes = await plotStrokes('dark', 'none', { '--fews-chart-background': '#383838' })
+    const context = { theme: 'dark', background: '#383838', colorContrast: 'none' } as const
+    expect(colors.map((color) => adjustMarkColor(color, context))).toEqual(strokes)
+    expect(strokes).toEqual(colors)
+    expect(adjustMarkColor('var(--series)', context)).toBe('var(--series)')
+  })
+
+  test('rejects values that need an element, instead of guessing', () => {
+    const context = { theme: 'dark', background: '#383838' } as const
+    for (const color of ['var(--series)', 'currentColor', 'color-mix(in srgb, var(--a), red)']) {
+      expect(() => adjustMarkColor(color, context)).toThrow('Pass its computed color')
+    }
+    expect(() => adjustMarkColor('red', { background: 'var(--canvas)' })).toThrow('background')
+    expect(() =>
+      adjustMarkColor('red', { background: '#fff', tooltipBackground: 'inherit' }),
+    ).toThrow('tooltipBackground')
+    expect(() => adjustMarkColor('no-color', context)).toThrow('Cannot adjust contrast')
+  })
+
+  test('rejects missing and unknown settings', () => {
+    expect(() => adjustMarkColor('red', {} as never)).toThrow('background must be a string')
+    expect(() => adjustMarkColor('red', { background: '#fff', minimum: 3 } as never)).toThrow()
+    expect(() => adjustMarkColor('red', { background: '#fff', theme: 'x' as never })).toThrow(
+      'theme must be',
+    )
+    expect(() =>
+      adjustMarkColor('red', { background: '#fff', colorContrast: 'x' as never }),
+    ).toThrow('colorContrast must be')
+  })
+})

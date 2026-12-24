@@ -158,13 +158,18 @@ const dark: ThemeTokens = {
   tooltipColor: '#e5e5e5',
 }
 
+/** The tokens of a plot without any `--fews-chart-*` variables. */
+export function defaultTheme(mode: ThemeMode, prefersDark: boolean): ThemeTokens {
+  return mode === 'dark' || (mode === 'auto' && prefersDark) ? dark : light
+}
+
 export function resolveTheme(
   element: Element,
   mode: ThemeMode,
   prefersDark: boolean,
   colorContrast: ColorContrast = 'none',
 ): ThemeTokens {
-  const defaults = mode === 'dark' || (mode === 'auto' && prefersDark) ? dark : light
+  const defaults = defaultTheme(mode, prefersDark)
   const style = getComputedStyle(element)
   const token = (name: string, fallback: string) =>
     style.getPropertyValue(`--fews-chart-${name}`).trim() || fallback

@@ -145,6 +145,32 @@ dashes or markers for series that must be told apart.
 Use `plot.update({ colorContrast: 'none' })` to disable adjustment, or
 `plot.update({ colorContrast: undefined })` to restore the default.
 
+### The same color outside a plot
+
+`adjustMarkColor(color, context)` returns the color a mark gets in a plot with
+`colorContrast: 'auto'`, for example for the header of a table with the same series. Describe
+the plot, not the contrast: the function knows the targets and the backgrounds that count.
+
+```ts
+import { adjustMarkColor } from '@deltares/fews-web-oc-charts'
+
+const stroke = adjustMarkColor(series.color, {
+  theme: 'dark', // the `theme` of the plot
+  background: getComputedStyle(element).getPropertyValue('--canvas-fill'),
+  colorContrast: settings.colorContrast, // 'none' returns the color unchanged
+})
+```
+
+`background` is the value of `--fews-chart-background` of the plot. Pass `tooltipBackground`
+only if the plot sets `--fews-chart-tooltip-background`; otherwise the default of the theme
+counts, as in the plot. An empty string stands for an unset variable.
+
+There is no element to resolve CSS variables against, so `var()`, `currentColor` and keywords
+such as `inherit` throw an error: pass the computed color. `getPropertyValue()` on an element
+gives the value of a custom property with its variables filled in. Modern notations such as
+`oklch()` and `color-mix()` work, and are converted to sRGB as in the plot. The function needs
+a browser, and does not follow theme changes: call it again when the theme changes.
+
 ## Tooltip formatting
 
 Coordinate visibility defaults to the value axis: `axis: 'x'` shows only y,
