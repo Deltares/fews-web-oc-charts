@@ -68,7 +68,8 @@ async function setup(config: Parameters<typeof createPlot>[1], t = timeScale({ d
 }
 
 const marker = (plot: Plot, id: string) => plot.element.querySelector(`[data-time-marker="${id}"]`)
-const label = (plot: Plot, id: string) => marker(plot, id)?.querySelector('text') ?? null
+const label = (plot: Plot, id: string) =>
+  plot.element.querySelector(`[data-time-marker-label="${id}"]`)
 const rect = (element: Element | null) => element!.getBoundingClientRect()
 const nowBadge = (plot: Plot) => rect(plot.element.querySelector('[data-current-time-label]'))
 const overlap = (a: DOMRect, b: DOMRect) =>
@@ -174,6 +175,90 @@ describe('timeMarkers', () => {
     expect(labels.length).toBeLessThan(6)
     for (const [index, box] of labels.entries()) {
       for (const other of labels.slice(index + 1)) expect(overlap(box, other)).toBe(false)
+    }
+  })
+
+  test('never takes the label of the first marker for a later one, and keeps it stable', async () => {
+    const clock = sharedClock({ initial: start + 60 * hour })
+    const markers = timeMarkers({ markers: [at('a', 58), at('b', 55, 'T0 [2]')] })
+    const { plot, t } = await setup({
+      margins: {},
+      plugins: [currentTime({ clock, text: 'Now', label: 'none' }), markers],
+    })
+    const place = () => {
+      const box = label(plot, 'a')
+      return box && Math.round((rect(box).left - rect(plot.element).left - lineX(plot, 'a')) * 10)
+    }
+    expect(place()).not.toBeNull()
+
+    // Wherever the later marker is, the first label is where it would be without it.
+    for (let hours = 50; hours <= 64; hours += 0.5) {
+      markers.update({ markers: [at('a', 58)] })
+      await frame()
+      const alone = place()
+      markers.update({ markers: [at('a', 58), at('b', hours, 'T0 [2]')] })
+      await frame()
+      expect(alone).not.toBeNull()
+      expect(place(), String(hours)).toBe(alone)
+      const boxes = [
+        nowBadge(plot),
+        ...['a', 'b'].flatMap((id) => [
+          rect(marker(plot, id)!.querySelector('polygon')),
+          ...(label(plot, id) ? [rect(label(plot, id))] : []),
+        ]),
+      ]
+      const [, triangleA, labelA] = boxes
+      for (const other of boxes) {
+        if (other !== labelA && other !== triangleA) expect(overlap(labelA, other)).toBe(false)
+      }
+    }
+
+    // Panning moves the label along with its marker.
+    markers.update({ markers: [at('a', 58), at('b', 55, 'T0 [2]')] })
+    await frame()
+    const before = place()
+    for (let shift = 0; shift <= 20; shift += 2.5) {
+      t.domain.set([domain[0] + shift * hour, domain[1] + shift * hour])
+      await frame()
+      expect(place(), String(shift)).toBe(before)
+    }
+
+    // While time passes, the label changes sides at most twice: when now arrives and leaves.
+    t.domain.set(domain)
+    let changes = 0
+    let previous: boolean | undefined
+    for (let hours = 50; hours <= 66; hours += 0.5) {
+      clock.set(start + hours * hour)
+      await frame()
+      const offset = place()
+      expect(offset, String(hours)).not.toBeNull()
+      const side = offset! > 0
+      if (previous !== undefined && side !== previous) changes += 1
+      previous = side
+    }
+    expect(changes).toBeLessThanOrEqual(2)
+  })
+
+  test('keeps its color in an SVG without the styles of the page', async () => {
+    const element = host()
+    element.style.setProperty('--marker', 'rgb(1, 2, 3)')
+    element.style.setProperty('--fews-chart-time-marker-color', 'var(--marker)')
+    const plot = createPlot(element, {
+      width: 400,
+      height: 200,
+      scales: { t: timeScale({ domain }), q: linearScale() },
+      directions: { t: 'x', q: 'y' },
+      plugins: [timeMarkers({ markers: [at('a', 24)] })],
+    })
+    plots.push(plot)
+    await vi.waitFor(() => expect(label(plot, 'a')).not.toBeNull())
+    const exported = document.createElement('div')
+    hosts.push(exported)
+    document.body.append(exported)
+    exported.append(plot.element.cloneNode(true))
+    for (const selector of ['polygon', '[data-time-marker-label]']) {
+      const node = exported.querySelector(`[data-layer="time-markers"] ${selector}`)!
+      expect(getComputedStyle(node).fill).toBe('rgb(1, 2, 3)')
     }
   })
 

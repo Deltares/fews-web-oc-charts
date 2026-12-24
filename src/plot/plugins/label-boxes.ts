@@ -78,17 +78,20 @@ export function moveAside(
   maxShift: number,
 ): LabelBox | undefined {
   const shift = (x: number) => Math.abs(x - box.x)
-  return [
-    box.x,
-    ...obstacles.flatMap((obstacle) => [
-      obstacle.x - box.width - LABEL_GAP,
-      obstacle.x + obstacle.width + LABEL_GAP,
-    ]),
-  ]
-    .filter((x) => x >= 0 && x + box.width <= width && shift(x) <= maxShift)
-    .sort((a, b) => shift(a) - shift(b))
-    .map((x) => ({ ...box, x }))
-    .find((candidate) => isClear(candidate, obstacles))
+  return (
+    [
+      box.x,
+      ...obstacles.flatMap((obstacle) => [
+        obstacle.x - box.width - LABEL_GAP,
+        obstacle.x + obstacle.width + LABEL_GAP,
+      ]),
+    ]
+      .filter((x) => x >= 0 && x + box.width <= width && shift(x) <= maxShift)
+      // At equal distances the order must not depend on rounding, or a label could jump while panning.
+      .sort((a, b) => (Math.abs(shift(a) - shift(b)) < 0.01 ? a - b : shift(a) - shift(b)))
+      .map((x) => ({ ...box, x }))
+      .find((candidate) => isClear(candidate, obstacles))
+  )
 }
 
 /** The axis labels, tick labels and title of a plot, as drawn now. */

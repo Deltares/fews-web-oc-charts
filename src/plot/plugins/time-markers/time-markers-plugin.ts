@@ -29,18 +29,20 @@ const LABEL_OFFSET = 2
 /** How far the nearest edge of a label may be from its marker. */
 const MAX_DISTANCE = 24
 
-/** The triangle points down at the top edge of the plot, or hangs below what is in its way. */
-function triangleBox(x: number, plot: Readonly<Region>, now: LabelBox | undefined): LabelBox {
+/** The triangle points down at the top edge of the plot, or hangs below the labels in its way. */
+function triangleBox(x: number, plot: Readonly<Region>, labels: readonly LabelBox[]): LabelBox {
   const at = (y: number) => ({
     x: x - TRIANGLE_WIDTH / 2,
     y,
     width: TRIANGLE_WIDTH,
     height: TRIANGLE_HEIGHT,
   })
+  const blocking = (box: LabelBox) => labels.find((label) => overlaps(box, label))
   const above = at(plot.y - TRIANGLE_HEIGHT)
-  const inside = at(plot.y)
-  if (above.y >= 0 && !(now && overlaps(above, now))) return above
-  return now && overlaps(inside, now) ? at(now.y + now.height) : inside
+  if (above.y >= 0 && !blocking(above)) return above
+  let box = at(plot.y)
+  for (let label = blocking(box); label; label = blocking(box)) box = at(label.y + label.height)
+  return box
 }
 
 interface LabelSpace {
@@ -48,9 +50,14 @@ interface LabelSpace {
   /** Width of the whole plot element. */
   readonly width: number
   readonly texts: readonly LabelBox[]
+  /** Top of a label inside the plot. */
+  readonly insideY: number
   /** Labels that were placed before. */
   readonly labels: readonly LabelBox[]
-  /** Triangles of the other markers. They only matter inside the plot: labels above clear them. */
+  /**
+   * Triangles that were placed before. They only matter inside the plot: labels above clear them.
+   * Later triangles give way themselves, so a marker never loses its label to a later one.
+   */
   readonly triangles: readonly LabelBox[]
 }
 
@@ -63,7 +70,7 @@ function placeLabel(
   x: number,
   triangle: LabelBox,
   size: { readonly width: number; readonly height: number },
-  { plot, width, texts, labels, triangles }: LabelSpace,
+  { plot, width, insideY, texts, labels, triangles }: LabelSpace,
 ): LabelBox | undefined {
   const above: LabelBox = {
     ...size,
@@ -77,7 +84,7 @@ function placeLabel(
   const offset = TRIANGLE_WIDTH / 2 + LABEL_OFFSET
   const taken = [...labels, ...triangles]
   return [x + offset, x - offset - size.width]
-    .map((left) => ({ ...size, x: left, y: Math.max(plot.y, triangle.y) }))
+    .map((left) => ({ ...size, x: left, y: insideY }))
     .map((box) => moveAside(box, taken, width, MAX_DISTANCE - offset))
     .find(
       (box) =>
@@ -105,6 +112,16 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
   )
   const labelBoxes = plotLabelBoxes(context.element)
 
+  /**
+   * The marker color. Its current value is also the fallback of the variable, like the theme
+   * colors, so it survives in an exported SVG that has lost the styles of the page.
+   */
+  function markerColor(foreground: string) {
+    const name = '--fews-chart-time-marker-color'
+    const value = getComputedStyle(context.element).getPropertyValue(name).trim()
+    return `var(${name}, ${value || foreground})`
+  }
+
   function render() {
     if (context.suspended.get()) return
     const options = handle.options.get().resolved
@@ -119,24 +136,28 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
 
     const visible = options.markers
       .filter(({ time }) => time >= start && time <= end)
-      .map((marker) => {
-        const x = binding.project(marker.time)
-        return { marker, x, triangle: triangleBox(x, plot, now) }
-      })
+      .map((marker) => ({ marker, x: binding.project(marker.time) }))
     if (!visible.length) {
       labelBoxes.markers.set([])
       return
     }
 
-    const color = `var(--fews-chart-time-marker-color, ${theme.foreground})`
+    const color = markerColor(theme.foreground)
     const font = { ...theme.fonts.tooltip, weight: '600' }
     const labelHeight = font.size + 2
     const texts = plotTextBoxes(context.element, size)
-    const triangles = visible.map(({ triangle }) => triangle)
+    const nowLabels = now ? [now] : []
+    const triangles: LabelBox[] = []
     const labels: LabelBox[] = []
-    for (const { marker, x, triangle } of visible) {
+    // On top of all lines, because the line of a later marker can cross an earlier label.
+    const labelLayer = svgElement('g', { 'data-time-marker-labels': '' })
+    guide.append(labelLayer)
+    for (const { marker, x } of visible) {
+      const earlierTriangles = [...triangles]
+      const triangle = triangleBox(x, plot, [...nowLabels, ...labels])
+      triangles.push(triangle)
       const group = svgElement('g', { 'data-time-marker': marker.id })
-      guide.append(group)
+      labelLayer.before(group)
       group.append(
         svgElement('line', {
           x1: x,
@@ -155,13 +176,13 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
       )
       if (!marker.label) continue
       const text = svgElement('text', {
-        'data-time-marker-label': '',
+        'data-time-marker-label': marker.id,
         'dominant-baseline': 'central',
         fill: color,
       })
       text.textContent = marker.label
       applyFont(text, font)
-      group.append(text)
+      labelLayer.append(text)
       const box = placeLabel(
         x,
         triangle,
@@ -170,8 +191,10 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
           plot,
           width: size.width,
           texts,
-          labels: [...(now ? [now] : []), ...labels],
-          triangles: triangles.filter((other) => other !== triangle),
+          // Beside the triangle, but in the same row as the label that pushed the triangle down.
+          insideY: Math.max(plot.y, triangleBox(x, plot, nowLabels).y),
+          labels: [...nowLabels, ...labels],
+          triangles: earlierTriangles,
         },
       )
       if (!box) {
