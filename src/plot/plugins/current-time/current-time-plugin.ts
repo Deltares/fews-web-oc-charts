@@ -166,7 +166,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
           height,
         }
     label.setAttribute('transform', `translate(${box.x} ${box.y})`)
-    nowLabel.set({ box, fixed: !!options.text })
+    nowLabel.set({ box, fixed: !!options.text, x })
   }
 
   const check = (options: Readonly<CurrentTimeOptions>) => {
