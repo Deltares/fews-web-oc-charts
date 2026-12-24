@@ -33,8 +33,8 @@ const systemColors =
  * and `light-dark()` follow the `color-scheme` of that element, which can differ from the theme.
  */
 const contextual = new RegExp(
-  `\\bvar\\(|\\blight-dark\\(|\\b(?:currentcolor|${systemColors})\\b|` +
-    '^\\s*(?:inherit|initial|unset|revert|revert-layer)\\s*$',
+  String.raw`\bvar\(|\blight-dark\(|\b(?:currentcolor|${systemColors})\b|` +
+    String.raw`^\s*(?:inherit|initial|unset|revert|revert-layer)\s*$`,
   'i',
 )
 const paintServer = /^url\(/i
