@@ -106,7 +106,10 @@ function createTextRenderer(): MarkRenderer<TextMark> {
       const key = [mark, tokens]
       if (!styleKey.changed(key)) return
       for (const label of group.children) {
-        label.setAttribute('fill', resolveMarkColor(mark.fill ?? accent(tokens), tokens, 'text'))
+        label.setAttribute(
+          'fill',
+          resolveMarkColor(mark.fill ?? accent(tokens), tokens, 'plotText'),
+        )
         label.setAttribute(
           'font-family',
           mark.fontFamily ?? `var(--fews-chart-font-family, ${tokens.fontFamily})`,
@@ -143,7 +146,7 @@ export const textDefinition: MarkDefinition<TextMark> = {
   legend: (mark, tokens) =>
     staticLegend(mark, {
       type: 'text',
-      fill: resolveMarkColor(mark.fill ?? accent(tokens), tokens, 'text'),
+      fill: resolveMarkColor(mark.fill ?? accent(tokens), tokens, 'plotText'),
       fontFamily: mark.fontFamily,
       fontWeight: mark.fontWeight,
     }),

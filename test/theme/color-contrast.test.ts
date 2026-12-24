@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'vite-plus/test'
 import { rgb } from 'd3-color'
-import { improveColorContrast, resolveMarkColor } from '../../src/theme/color-contrast.js'
+import {
+  improveColorContrast,
+  readableTextColor,
+  resolveMarkColor,
+} from '../../src/theme/color-contrast.js'
 import { roleFonts, type ThemeTokens } from '../../src/theme/theme.js'
 import { resolveLineStyles, resolveCompositeStyle } from '../../src/plot/marks/mark-styles.js'
 
@@ -157,22 +161,54 @@ describe('automatic color contrast', () => {
     }
   })
 
-  test('uses only the tooltip background with distinct thresholds for marks and text', () => {
+  test('compares marks with the plot and the tooltip, and labels with the tooltip only', () => {
     const mark = resolveMarkColor('#222', theme)
     const label = resolveMarkColor('#222', theme, 'text')
     expect(contrast(mark, theme.tooltipBackground)).toBeGreaterThanOrEqual(3)
-    expect(contrast(mark, theme.tooltipBackground)).toBeLessThan(3.12)
+    expect(contrast(mark, theme.background)).toBeGreaterThanOrEqual(3)
+    expect(contrast(mark, theme.background)).toBeLessThan(3.12)
     expect(contrast(label, theme.tooltipBackground)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(label, theme.tooltipBackground)).toBeLessThan(4.62)
     expect(resolveMarkColor('currentColor', theme)).toBe(theme.foreground)
-    for (const background of ['#fff', '#000', '#777', 'transparent']) {
-      expect(resolveMarkColor('#222', { ...theme, background })).toBe(mark)
-      expect(resolveMarkColor('#222', { ...theme, background }, 'text')).toBe(label)
+    for (const background of ['#fff', '#000', '#383838', '#777']) {
+      const tokens = { ...theme, background }
+      const adjusted = resolveMarkColor('#222', tokens)
+      expect(contrast(adjusted, background)).toBeGreaterThanOrEqual(3)
+      expect(contrast(adjusted, theme.tooltipBackground)).toBeGreaterThanOrEqual(3)
+      const plotText = resolveMarkColor('#222', tokens, 'plotText')
+      expect(contrast(plotText, background)).toBeGreaterThanOrEqual(4.5)
+      expect(resolveMarkColor('#222', tokens, 'text')).toBe(label)
     }
-    const lightTooltip = { ...theme, tooltipBackground: '#fff' }
+    // Nothing is known about what is behind a translucent plot.
+    const transparent = resolveMarkColor('#222', { ...theme, background: 'transparent' })
+    expect(contrast(transparent, theme.tooltipBackground)).toBeLessThan(3.12)
+    const lightTooltip = { ...theme, background: '#fff', tooltipBackground: '#fff' }
     expect(resolveMarkColor('#222', lightTooltip)).toBe('#222')
     expect(resolveMarkColor('#222', lightTooltip, 'text')).toBe('#222')
     expect(resolveMarkColor('#222', lightTooltip)).not.toBe(mark)
+  })
+
+  test('keeps a color that passes on both backgrounds, and prefers the plot if it cannot', () => {
+    const dark = { ...theme, background: '#383838' }
+    for (const color of ['orange', '#66c2ff', '#ff00ff']) {
+      expect(contrast(color, dark.background)).toBeGreaterThanOrEqual(3)
+      expect(resolveMarkColor(color, dark)).toBe(color)
+    }
+    // #808080 reaches 3:1 on the black tooltip, but not on the plot.
+    expect(contrast('#808080', '#000')).toBeGreaterThanOrEqual(3)
+    expect(resolveMarkColor('#808080', dark)).not.toBe('#808080')
+    // No lightness reaches 3:1 on both of these.
+    const conflicting = resolveMarkColor('#666', {
+      ...theme,
+      background: '#555',
+      tooltipBackground: '#fff',
+    })
+    expect(contrast(conflicting, '#555')).toBeGreaterThanOrEqual(3)
+  })
+
+  test('chooses readable text for a colored background', () => {
+    expect(readableTextColor('#0077bb', theme)).toBe('#fff')
+    expect(readableTextColor('#66c2ff', theme)).toBe('#000')
   })
 
   test('shares corrected styles across lines, markers and composite fills without mutating input', () => {

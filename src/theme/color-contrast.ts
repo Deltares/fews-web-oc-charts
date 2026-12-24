@@ -80,45 +80,79 @@ function gamutMap(lightness: number, a: number, b: number): Channels {
   return [encode(color[0]), encode(color[1]), encode(color[2])]
 }
 
-/** Adjusts lightness in OKLCH, reducing chroma only to stay within sRGB. */
-export function improveColorContrast(color: string, background: string, minimum: number): string {
+const LIGHTNESS_STEPS = 256
+const toChannels = (color: RGBColor): Channels => [color.r, color.g, color.b]
+
+/**
+ * Adjusts lightness in OKLCH, reducing chroma only to stay within sRGB, until the color reaches
+ * the minimum contrast against every background. If no lightness does, the first background counts.
+ */
+export function improveColorContrast(
+  color: string,
+  background: string | readonly string[],
+  minimum: number,
+): string {
   if (!Number.isFinite(minimum) || minimum < 1 || minimum > 21) {
     throw new RangeError('Minimum color contrast must be between 1 and 21.')
   }
   const source = parseColor(color).clamp()
   if (source.opacity === 0) return color
-  const backdrop = parseColor(background).clamp()
-  if (backdrop.opacity !== 1) {
-    throw new Error('Automatic color contrast requires an opaque theme background.')
-  }
-  const channels: Channels = [source.r, source.g, source.b]
-  const back: Channels = [backdrop.r, backdrop.g, backdrop.b]
-  if (contrast(channels, back, source.opacity) >= minimum) return color
+  const backdrops = [background].flat().map((value) => {
+    const backdrop = parseColor(value).clamp()
+    if (backdrop.opacity !== 1) {
+      throw new Error('Automatic color contrast requires an opaque theme background.')
+    }
+    return toChannels(backdrop)
+  })
+  const ratio = (channels: Channels, against: readonly Channels[]) =>
+    Math.min(...against.map((backdrop) => contrast(channels, backdrop, source.opacity)))
+  const channels = toChannels(source)
+  if (ratio(channels, backdrops) >= minimum) return color
   const [lightness, a, b] = oklab(channels)
-  const candidates = [0, 1].map((end) => {
-    let passing = end
+
+  /** The nearest passing lightness in the direction of `end` (black or white). */
+  function search(end: 0 | 1, against: readonly Channels[]) {
     let failing = lightness
-    let result = gamutMap(end, a, b)
-    if (contrast(result, back, source.opacity) >= minimum) {
-      for (let i = 0; i < 28; i++) {
+    for (let step = 1; step <= LIGHTNESS_STEPS; step++) {
+      let passing = lightness + ((end - lightness) * step) / LIGHTNESS_STEPS
+      let result = gamutMap(passing, a, b)
+      if (ratio(result, against) < minimum) {
+        failing = passing
+        continue
+      }
+      for (let i = 0; i < 20; i++) {
         const middle = (passing + failing) / 2
         const next = gamutMap(middle, a, b)
-        if (contrast(next, back, source.opacity) >= minimum) {
+        if (ratio(next, against) >= minimum) {
           passing = middle
           result = next
         } else failing = middle
       }
+      return { result, distance: Math.abs(passing - lightness) }
     }
-    return { result, lightness: passing, ratio: contrast(result, back, source.opacity) }
-  })
-  candidates.sort((left, right) => {
-    if (left.ratio >= minimum && right.ratio >= minimum) {
-      return Math.abs(left.lightness - lightness) - Math.abs(right.lightness - lightness)
-    }
-    return right.ratio - left.ratio
-  })
-  const [r, g, blue] = candidates[0].result
+    return undefined
+  }
+
+  const nearest = (against: readonly Channels[]) =>
+    [search(0, against), search(1, against)]
+      .filter((candidate) => candidate !== undefined)
+      .sort((left, right) => left.distance - right.distance)
+      .at(0)?.result
+  // Transparency can keep every lightness below the target: then black or white is the best.
+  const best = () =>
+    [gamutMap(0, a, b), gamutMap(1, a, b)].sort(
+      (left, right) => ratio(right, backdrops.slice(0, 1)) - ratio(left, backdrops.slice(0, 1)),
+    )[0]
+  const [r, g, blue] = nearest(backdrops) ?? nearest(backdrops.slice(0, 1)) ?? best()
   return rgb(r, g, blue, source.opacity).formatRgb()
+}
+
+/** White text on a colored background, or black when that reads better. */
+export function readableTextColor(background: string, tokens: ThemeTokens): string {
+  const { r, g, b } = parseColor(resolvedColor(background, tokens)).clamp()
+  const against: Channels = [r, g, b]
+  const white = contrast([255, 255, 255], against, 1)
+  return white >= 4.5 || white >= contrast([0, 0, 0], against, 1) ? '#fff' : '#000'
 }
 
 function resolvedColor(value: string, tokens: ThemeTokens): string {
@@ -156,10 +190,25 @@ function resolvedColor(value: string, tokens: ThemeTokens): string {
   }
 }
 
+/**
+ * What a color is used for. A `mark` is drawn on the plot and repeated as a symbol in tooltips and
+ * labels, `text` is a label on the tooltip background, and `plotText` is text on the plot itself.
+ */
+export type ColorRole = 'mark' | 'text' | 'plotText'
+
+/** The backgrounds a role is seen on, most important first. */
+function backgroundsFor(role: ColorRole, tokens: ThemeTokens): string[] {
+  const tooltip = resolvedColor(tokens.tooltipBackground, tokens)
+  if (role === 'text') return [tooltip]
+  const plot = resolvedColor(tokens.background, tokens)
+  // What is behind a translucent plot is unknown, so only the tooltip can be compared.
+  return parseColor(plot).opacity === 1 && plot !== tooltip ? [plot, tooltip] : [tooltip]
+}
+
 export function resolveMarkColor(
   color: string,
   tokens: ThemeTokens,
-  role: 'mark' | 'text' = 'mark',
+  role: ColorRole = 'mark',
 ): string {
   if (
     tokens.colorContrast !== 'auto' ||
@@ -177,8 +226,8 @@ export function resolveMarkColor(
   if (result === undefined) {
     result = improveColorContrast(
       resolvedColor(color, tokens),
-      resolvedColor(tokens.tooltipBackground, tokens),
-      role === 'text' ? 4.5 : 3,
+      backgroundsFor(role, tokens),
+      role === 'mark' ? 3 : 4.5,
     )
     cache.set(key, result)
   }
