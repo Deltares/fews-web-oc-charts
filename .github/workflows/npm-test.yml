@@ -50,3 +50,5 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Run visual regression
         run: npm run test:visual
+      - name: Export images in all browsers
+        run: npm run test:image

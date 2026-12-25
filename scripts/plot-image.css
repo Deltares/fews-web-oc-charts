@@ -1,0 +1,19 @@
+/* A dark page with a web font, like an application. The font draws every character as a block. */
+@font-face {
+  font-family: 'Solid Blocks';
+  src: url('./fixtures/solid-blocks.ttf');
+}
+
+:root {
+  color-scheme: dark;
+  background: #121212;
+  color: #eee;
+}
+
+#chart {
+  width: 700px;
+  height: 320px;
+  --fews-chart-background: #1e1e1e;
+  --fews-chart-foreground: #bbb;
+  --fews-chart-font-family: 'Solid Blocks', sans-serif;
+}
