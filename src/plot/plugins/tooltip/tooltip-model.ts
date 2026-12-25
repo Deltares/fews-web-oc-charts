@@ -312,7 +312,7 @@ function ensembleDraft(setup: DraftSetup): DraftEntry | undefined {
     entryContext('ensemble', item, legend),
     setup.name,
     details,
-    legend?.symbol ?? ensembleSymbol(mark.options.get().resolved, tokens),
+    rowSymbol(mark, legend, tokens, undefined),
   )
 }
 
@@ -373,13 +373,11 @@ function rowSymbol(
   layerId: string | undefined,
 ): SymbolSpec {
   const layer = legend?.layers?.find((candidate) => candidate.id === layerId)
-  const symbol = isLineMark(mark)
-    ? lineLegendSymbol(mark, tokens)
-    : isEnsembleMark(mark)
-      ? (legend?.symbol ?? ensembleSymbol(mark.options.get().resolved, tokens))
-      : legend?.symbol
-  if (!symbol) throw new Error('Tooltip marks must provide a legend symbol.')
-  return layer?.symbol ?? symbol
+  if (layer) return layer.symbol
+  if (isLineMark(mark)) return lineLegendSymbol(mark, tokens)
+  if (legend) return legend.symbol
+  if (isEnsembleMark(mark)) return ensembleSymbol(mark.options.get().resolved, tokens)
+  throw new Error('Tooltip marks must provide a legend symbol.')
 }
 
 function seriesDraft(setup: DraftSetup, inspection: CrosshairInspection | undefined): DraftEntry {

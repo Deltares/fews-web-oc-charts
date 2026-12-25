@@ -298,13 +298,21 @@ is rebuilt from the result unless you return one.
 | `exceedance`   | The ensemble exceedance row                   | `exceedance: { threshold, probability }`                                   |
 
 `context.markLabel` is the mark's `label`, or `undefined` when its name falls back
-to its id.
+to its id. On a time axis `context.ownX` is the time of the sample when it reads
+differently from the time in the header, and `undefined` when it reads the same.
+
+Names and values use the tooltip text color; the symbol before the name has the
+color of the series.
 
 `formatHeader(context)` adds one line above the rows. It receives the inspected
-`x` (the crosshair's x coordinate, else the first row's sample), its `scale`, the
-x formatted as a coordinate (`defaultText`) and the rows' final text. Combine it
-with `showX: false` to show a shared time once instead of on every row. The header
-also starts the tooltip's accessible label.
+`x` (the crosshair's x coordinate, else the time of the pointer on a time axis, else
+the first row's sample), its `scale`, the x formatted as a coordinate (`defaultText`)
+and the rows' final text and `state`. Combine it with `showX: false` to show a shared
+time once instead of on every row. The header also starts the tooltip's accessible
+label.
+
+The tooltip takes another side than `position` where it would otherwise cover the
+pointer.
 
 `maxDistance` leaves out a mark whose nearest sample is more than that many CSS
 pixels from the pointer along the tooltip axis, so sparse series (observations,
@@ -342,6 +350,49 @@ tooltip({
   },
 })
 ```
+
+### Series without a value at the pointer
+
+Along a time axis (`axis: 'x'` with a `timeScale`) a row shows a value only when the
+series has one at the pointer's time:
+
+- After its last value a series has `ended`, and before its first it has `notStarted`.
+- Between two values the nearest one counts, so it is at most half a step away.
+- Where values are missing there is a `gap`. Rows that are absent count as missing too
+  when the series has a fixed step around the pointer. A series without a fixed step
+  uses the values on either side of the pointer, however far apart.
+- A bar and the step of an ensemble step curve are current over the time they are drawn.
+- A sample within half a pixel of the pointer always counts.
+
+`missing` sets what happens with a series without a value:
+
+| `missing` | Row of a series without a value at the pointer                   |
+| --------- | ---------------------------------------------------------------- |
+| `hide`    | None (the default)                                               |
+| `show`    | A muted row with the text of `formatMissing`, or "–"             |
+| `nearest` | Its nearest visible value, from any time, as in earlier versions |
+
+```ts
+tooltip({
+  missing: 'show',
+  formatMissing: ({ state, lastX }) =>
+    state === 'ended' ? `ended ${formatShortTime(lastX!)}` : 'no value',
+  formatHeader: ({ defaultText }) => defaultText,
+  formatEntry: ({ name, details }, { ownX }) =>
+    ownX === undefined ? undefined : { name, details: [...details, formatShortTime(ownX)] },
+})
+```
+
+The context of `formatMissing` has the `state`, the `mark`, `markLabel` and `layer`, the
+row's `name`, the inspected `x` with its `scale`, and the time of the values before and
+after it (`lastX` and `nextX`, `undefined` when there is none). Return `null` to hide the
+row. `formatEntry` is not called for these rows. Muted text keeps a contrast of 4.5:1 or
+more. Each row in the DOM has its state in `data-tooltip-state`.
+
+A crosshair that snaps to a mark still moves to the nearest sample of that mark, and the
+tooltip then shows the values at that time. Other axes, `axis: 'y'` and `axis: 'xy'` keep
+the nearest sample, and so do heatmaps and histograms. `maxDistance` works on top of these
+rules, for values only.
 
 ## Cross-section labels
 
@@ -408,12 +459,21 @@ A larger `tolerance` bridges them, but it is one value for all series of the plu
 
 The muted label uses the tooltip text color, softened where that keeps it at 4.5:1 or more.
 
-Ended series with the same value and time at the same place share one label. Labels of ended
-series give way to current values: they are left out when there is no room near their marker,
-but the marker stays. Ended points are in `currentData` too, with `ended: true`.
+Series that ended at the same time share one box, with a row per value and that time once.
+Each row has a mark in the color of its series. Equal values at the same place share a row. A
+box that would be too high gets more columns. Labels of ended series give way to current
+values: they are left out when there is no room near their marker, but the marker stays. Ended
+points are in `currentData` too, with `ended: true`.
 
 `labelColor: 'neutral'` shows the values in the tooltip text color, with a small mark in the
 series color, instead of in the series color (`'series'`, the default).
+
+`showLabels: false` draws no value labels, e.g. in a small plot. The points, the time below the
+line and `currentData` stay. It can change at runtime:
+
+```ts
+selection.update({ showLabels: plot.size.get().height > 200 })
+```
 
 ## Listening to changes
 
@@ -780,6 +840,10 @@ gridlines follow the labels. A wider plot gets the requested ticks back. A step 
 is only taken when no step leaves two. While a plot is panned the axis does not return to a finer
 step, so that the labels don't jump; a new span, width or format starts afresh. A log axis in the
 default style keeps all its ticks and gridlines and only leaves out labels.
+
+Labels of a time axis that would lie under the time of `crossSectionSelect` or of the pointer
+(`crosshair` with `labels.x`) are hidden completely while it is there, so that no half date stays
+in view. Tick marks stay.
 
 ## Marking the current time
 

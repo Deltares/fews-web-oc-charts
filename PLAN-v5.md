@@ -3012,6 +3012,11 @@ of the line, and `futureTint` tints the plot area after it.
 with a triangle, a label and a dotted line. Labels at the time axis are placed in a fixed
 order through `plot/plugins/label-boxes.ts`: `currentTime`, `timeMarkers`, `crossSectionSelect`.
 
+**Current values only.** `plot/interaction/time-sampling.ts` decides what a series has at the
+pointer's time: a value, or none because it ended, has not started or has a gap. The tooltip uses
+it on time axes. The labels of `crossSectionSelect` have their own rule (`missing`), because a
+selection is a chosen time and not a pointer position.
+
 ## 8. Additional improvements to consider
 
 - **Missing-value & quality flags**: render gaps, flag-based styling (FEWS flags/doubtful
