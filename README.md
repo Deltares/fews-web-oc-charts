@@ -946,13 +946,15 @@ When the `tickCount` of the axis does not fit the plot, the axis takes a coarser
 such as every second, third or fourth day at midnight instead of every day. Tick marks and
 gridlines follow the labels. A wider plot gets the requested ticks back. A step with a single label
 is only taken when no step leaves two. While a plot is panned the axis does not return to a finer
-step, so that the labels don't jump; a new span, width or format starts afresh. A log axis in the
-default style keeps all its ticks and gridlines and only leaves out labels.
+step, so that the labels don't jump; a new span, width or format starts afresh. A log axis
+that has no room for all labels shows the powers of ten, or 1, 2 and 5 of each power where that
+would be a single label. In the default style it keeps all its ticks and gridlines and only leaves
+out labels.
 
 The same holds for the height of a vertical axis: in a low plot it takes fewer ticks, so that the
 lines of its labels keep at least 2 pixels between them, and `tickCount` is the most that it asks
-for. The labels are at multiples of one step, so zero keeps its label when it is in the domain,
-also on a reversed axis. Two labels remain when a regular step leaves room for them. Every axis of
+for. On a linear scale the labels are at multiples of one step, so zero keeps its label when it is in the domain,
+also on a reversed axis. Two labels remain when there is room for them. Every axis of
 a plot fits its own labels, so the ticks of a left and a right axis need not be at the same height.
 The labels of a band scale are never left out.
 
@@ -1020,7 +1022,9 @@ The text stays at the edge while panning and zooming. It has the colors of the t
 in the color of the line. It is left out, and never moved away from its line, when it would cover
 a text with a higher priority, a value label or point of `crossSectionSelect`, or the label of
 `currentTime` or `timeMarkers`. A text that is wider than the plot is left out as well. The line
-always stays. Set `textPriority` when a plot has both horizontal and vertical rules with a text:
+always stays. Of three close levels the lowest can have a text while the middle one has none.
+Vertical lines, such as the selection or the current time, can run through a text. Set
+`textPriority` when a plot has both horizontal and vertical rules with a text:
 a time is a much higher number than a level.
 
 A rule outside the domain of its axis has no line and no text. Hiding it in the legend hides both.

@@ -364,4 +364,26 @@ describe('log axis labels', () => {
     expect(row.length).toBeGreaterThan(1)
     expect(smallestGap(row)).toBeGreaterThanOrEqual(7)
   })
+
+  test.each(['classic', 'default'] as const)(
+    'show more than one label over less than two decades in the %s style',
+    async (style) => {
+      const element = document.createElement('div')
+      document.body.append(element)
+      hosts.push(element)
+      const plot = createPlot(element, {
+        width: 300,
+        height: 200,
+        directions: { q: 'x', level: 'y' },
+        scales: { q: logScale({ domain: [0.5, 30] }), level: linearScale() },
+        axes: [axis('q', { position: 'bottom', style })],
+      })
+      plots.push(plot)
+      await frame()
+      const labels = [...plot.element.querySelectorAll('[data-scale="q"] text')]
+        .map((node) => node.textContent)
+        .filter(Boolean)
+      expect(labels).toEqual(['0.5', '1', '2', '5', '10', '20'])
+    },
+  )
 })

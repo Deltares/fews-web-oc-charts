@@ -5,6 +5,8 @@ import type { AxisOptions } from './axis.js'
 const MIN_GAP = 8
 /** The smallest space between two tick labels above each other. */
 const MIN_LINE_GAP = 2
+/** What rounding may take from the distance between two ticks. */
+const ROUNDING = 0.01
 const DAY = 86_400_000
 /** Steps of days that d3 and the calendar ticks skip, between two days and a week. */
 const DAY_STEPS = [3, 4]
@@ -26,8 +28,8 @@ export interface TickFitting {
   lineHeight: number
   /** The angle in degrees between the text and the axis: 90 for upright text on a vertical axis. */
   labelAngle?: number
-  /** Whether the ticks are multiples of one step, so that every nth one is regular as well. */
-  regular?: boolean
+  /** The kind of scale; its ticks say which coarser steps there are beside those of `ticks`. */
+  kind?: ScaleKind
   /** For time scales that span a few days or more. */
   days?: {
     /** A tick at every midnight of the domain. */
@@ -44,12 +46,12 @@ export function labelLines(
   { position, labelAngle }: Pick<AxisOptions, 'position' | 'labelAngle'>,
   fontSize: number,
   kind: ScaleKind,
-): Pick<TickFitting, 'lineHeight' | 'labelAngle' | 'regular'> {
+): Pick<TickFitting, 'lineHeight' | 'labelAngle' | 'kind'> {
   const horizontal = position === 'top' || position === 'bottom'
   return {
     lineHeight: fontSize,
     labelAngle: horizontal ? labelAngle : labelAngle + 90,
-    regular: kind !== 'time' && kind !== 'log',
+    kind,
   }
 }
 
@@ -86,7 +88,8 @@ function collides(
   const angle = (labelAngle * Math.PI) / 180
   const distance = Math.abs(position(right.value) - position(left.value))
   // Rotated labels also pass each other side by side.
-  if (distance * Math.abs(Math.sin(angle)) >= lineHeight + MIN_LINE_GAP) return false
+  const apart = distance * Math.abs(Math.sin(angle)) + ROUNDING
+  if (apart >= lineHeight + MIN_LINE_GAP) return false
   const width = (measure(left[row]) + measure(right[row])) / 2
   return distance * Math.abs(Math.cos(angle)) < width + MIN_GAP
 }
@@ -132,17 +135,29 @@ function* dayMultiples(
   for (const step of steps) yield daily.filter(({ value }) => number(value) % step === 0)
 }
 
-/** Every nth tick, counted from zero so that zero stays. */
+/**
+ * Every nth tick, counted from zero so that zero stays. Steps such as 30 or 60 come last, for
+ * where no other leaves two labels.
+ */
 function* everyNth(ticks: Ticks) {
   const step = stepOf(ticks)
-  for (let n = 2; n < ticks.length; n += 1) {
+  const others = ticks.map((_, i) => i).filter((n) => n === 3 || n > 5)
+  for (const n of [2, 4, 5, ...others]) {
     yield ticks.filter(({ value }) => Math.round(Number(value) / step) % n === 0)
+  }
+}
+
+/** The ticks of a log scale that start with 1, 2 or 5, and the powers of ten. */
+function* logMultiples(ticks: Ticks) {
+  const lead = (value: ScaleValue) => Number(Number(value).toExponential(0)[0])
+  for (const leads of [[1, 2, 5], [1]]) {
+    yield ticks.filter(({ value }) => leads.includes(lead(value)))
   }
 }
 
 /** Ticks at ever larger regular steps. */
 function* coarser(first: Ticks, fitting: TickFitting) {
-  const { count, days, regular } = fitting
+  const { count, days, kind } = fitting
   // The tick sets skip the steps between two days and a week.
   const daily = days && stepOf(first) < 8 * DAY ? days.ticks() : undefined
   let pending = daily
@@ -161,7 +176,9 @@ function* coarser(first: Ticks, fitting: TickFitting) {
     yield* dayMultiples(daily, days!.number, longer)
   }
   // Steps such as 40, for where 20 is too close and 50 leaves a single label.
-  if (regular) yield* everyNth(first)
+  if (kind === 'linear' || kind === 'degrees') yield* everyNth(first)
+  // A log scale has all its ticks or the powers of ten, which can be a single one.
+  if (kind === 'log') yield* logMultiples(first)
 }
 
 /** Leaves out every label that would touch the one before it. */
@@ -212,5 +229,7 @@ export function fitTickLabels(fitting: TickFitting): Ticks {
     memory.step = undefined
     return fitTickLabels(fitting)
   }
-  return single ?? thinned(first, fitting)
+  if (single && fitting.kind !== 'log') return single
+  const rest = thinned(first, fitting)
+  return single && single.length >= rest.length ? single : rest
 }

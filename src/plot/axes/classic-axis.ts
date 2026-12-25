@@ -1,10 +1,10 @@
 import { axisBottom, axisLeft, axisRight, axisTop } from 'd3-axis'
 import { precisionFixed, formatLocale } from 'd3-format'
-import { scaleLinear, scaleBand, scaleUtc } from 'd3-scale'
+import { scaleLinear, scaleBand, scaleLog, scaleUtc } from 'd3-scale'
 import { tickStep } from 'd3-array'
 import { select } from 'd3-selection'
 import { isBlankAxis, type AxisHandle, type AxisOptions } from './axis.js'
-import type { ScaleBinding, ScaleOptions, ScaleValue } from '../../scales/scale.js'
+import type { ScaleBinding, ScaleKind, ScaleOptions, ScaleValue } from '../../scales/scale.js'
 import type { PlotLayout } from '../../layout/layout.js'
 import { zoneOffset, zonedParts } from '../../time/zoned-time.js'
 import { svgElement } from '../rendering/svg.js'
@@ -58,6 +58,9 @@ function localBandScale(domain: readonly ScaleValue[], range: number[], options:
     .paddingOuter(options.paddingOuter ?? options.padding)
 }
 
+const numericScale = (kind: ScaleKind, domain: readonly ScaleValue[], range: number[]) =>
+  (kind === 'log' ? scaleLog() : scaleLinear()).domain(domain.map(Number)).range(range)
+
 /**
  * A d3-compatible scale in plot-local pixels, so d3's half-pixel alignment and path
  * rounding are independent of the plot's outer margins.
@@ -69,7 +72,7 @@ function localScale(binding: ScaleBinding, horizontal: boolean, plot: Plot) {
   const range = binding.range.get().map((pixel) => pixel - offset)
   if (config.reverse) range.reverse()
   const band = binding.scale.kind === 'band'
-  const numeric = scaleLinear().domain(domain.map(Number)).range(range)
+  const numeric = numericScale(binding.scale.kind, domain, range)
   const categorical = localBandScale(domain, range, config)
   const project = (value: ScaleValue) => (band ? categorical(value) : numeric(Number(value)))
   const scale = Object.assign(
@@ -127,7 +130,7 @@ function timeTicks(binding: ScaleBinding, options: Options) {
 function numericTicks(
   binding: ScaleBinding,
   options: Options,
-  numeric: ReturnType<typeof scaleLinear<number>>,
+  numeric: ReturnType<typeof numericScale>,
 ) {
   const degrees = binding.scale.kind === 'degrees'
   return {
@@ -135,6 +138,8 @@ function numericTicks(
       const values = degrees ? binding.ticks(count).map(Number) : numeric.ticks(count)
       if (options.format) return labelled(values, options.format)
       if (degrees) return labelled(values, numbers.format('~g'))
+      // The ticks of a log scale have no step that says how many decimals they need.
+      if (binding.scale.kind === 'log') return labelled(values, numbers.format(',~r'))
       const domain = binding.scale.domain.get()
       const precision = precisionFixed(tickStep(Number(domain[0]), Number(domain[1]), count))
       return labelled(values, numbers.format(`,.${precision}f`))
@@ -148,7 +153,7 @@ function configureTicks(
   renderer: ClassicRenderer,
   binding: ScaleBinding,
   options: Options,
-  numeric: ReturnType<typeof scaleLinear<number>>,
+  numeric: ReturnType<typeof numericScale>,
   fitting: Omit<TickFitting, 'count' | 'ticks' | 'days'> | undefined,
 ) {
   if (binding.scale.kind === 'band') {
@@ -180,7 +185,7 @@ function crossedPixel(
   if (crossed.scale.kind === 'band') {
     return localBandScale(crossedDomain, crossedRange, crossedOptions)(crossAt.value)!
   }
-  return scaleLinear().domain(crossedDomain.map(Number)).range(crossedRange)(Number(crossAt.value))
+  return numericScale(crossed.scale.kind, crossedDomain, crossedRange)(Number(crossAt.value))
 }
 
 function axisBaseline(
