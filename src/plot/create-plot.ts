@@ -69,6 +69,8 @@ import {
   type SoundingPoint,
 } from './coordinates/skew-t-geometry.js'
 import { renderSkewTAxes } from './axes/render-skew-t-axes.js'
+import { createCoveredTicks } from './axes/covered-ticks.js'
+import { plotLabelBoxes } from './plugins/label-boxes.js'
 import { createScaleBindings } from './scales/scale-bindings.js'
 import { createMarkLayer } from './marks/mark-layer.js'
 import { createPointerHub, type PlotPointer } from './interaction/pointer-hub.js'
@@ -916,6 +918,21 @@ function createPlotInternal(
     )
   }
 
+  const coveredTicks = createCoveredTicks(element, axesLayer)
+  const timeLabels = plotLabelBoxes(element)
+
+  function hideCoveredTicks() {
+    const labels = [timeLabels.selectedTime.get(), timeLabels.pointerTime.get()]
+    const timeScales = Object.entries(scaleBindings.scales)
+      .filter(([, binding]) => binding.scale.kind === 'time')
+      .map(([name]) => name)
+    coveredTicks.hide(
+      labels.filter((box) => box !== undefined),
+      new Set(timeScales),
+      reactive.untracked(() => size.get()),
+    )
+  }
+
   function renderAxesForCurrent(current: PlotOptions, tokens: ThemeTokens) {
     if (coordinateSystem === 'skewT') {
       renderSkewTAxes(
@@ -971,7 +988,11 @@ function createPlotInternal(
       title.setAttribute('fill', 'currentColor')
       gridLayer.setAttribute('stroke', `var(--fews-chart-grid, ${tokens.grid})`)
     }
-    if (dirty & (DirtyLayer.layout | DirtyLayer.axes)) renderAxesForCurrent(current, tokens)
+    if (dirty & (DirtyLayer.layout | DirtyLayer.axes)) {
+      renderAxesForCurrent(current, tokens)
+      coveredTicks.reset()
+      hideCoveredTicks()
+    }
     markLayer.render(dirty, current, tokens)
     if (!initialLayoutRendered && dirty & DirtyLayer.layout) {
       layoutPrevious = reactive.untracked(currentLayoutSnapshot)
@@ -1097,6 +1118,7 @@ function createPlotInternal(
         }),
       )
     })
+    reactive.effect(hideCoveredTicks)
     reactive.effect(() => {
       const entries = legend.entries.get()
       if (entries !== previousLegendEntries) {

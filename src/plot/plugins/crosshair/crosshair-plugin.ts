@@ -24,6 +24,7 @@ import {
   type SharedPointer,
 } from '../../../sync/shared-pointer.js'
 import { applyFont } from '../../../theme/theme.js'
+import { plotLabelBoxes, type LabelBox } from '../label-boxes.js'
 
 interface CrosshairCallout {
   readonly group: SVGGElement
@@ -284,6 +285,7 @@ function installCrosshair(handle: CrosshairHandle, context: PlotContext) {
       }
       for (const nodes of calloutNodes.values()) nodes.group.setAttribute('display', 'none')
       const activeCallouts = new Set<string>()
+      let timeLabel: LabelBox | undefined
       const theme = context.theme.get()
       const height = theme.fonts.tooltip.size + 10
       for (const coordinate of inspection.coordinates) {
@@ -321,16 +323,21 @@ function installCrosshair(handle: CrosshairHandle, context: PlotContext) {
         const clampedX = Math.max(-region.x, Math.min(size.width - region.x - width, left))
         const clampedY = Math.max(-region.y, Math.min(size.height - region.y - height, top))
         nodes.group.setAttribute('transform', `translate(${clampedX} ${clampedY})`)
+        if (coordinate.axis === 'x' && context.scales[coordinate.scale]?.scale.kind === 'time') {
+          timeLabel = { x: region.x + clampedX, y: region.y + clampedY, width, height }
+        }
       }
       for (const [key, nodes] of calloutNodes) {
         if (!activeCallouts.has(key)) nodes.group.setAttribute('display', 'none')
       }
+      plotLabelBoxes(context.element).pointerTime.set(timeLabel)
     }),
   )
 
   return {
     destroy() {
       stopValidation()
+      plotLabelBoxes(context.element).pointerTime.set(undefined)
       layer.remove()
     },
   }

@@ -45,6 +45,11 @@ export interface CrossSectionSelectOptions {
    * tooltip text color, with a small mark in the series color in front of the value.
    */
   labelColor: CrossSectionLabelColor
+  /**
+   * Whether to draw the value labels. Without them, e.g. in a small plot, the markers, the
+   * selected value below the line and `currentData` stay. Default: true.
+   */
+  showLabels: boolean
   /** Formats the selected x value in the callout. */
   format?: (value: number) => string
   /** Formats each mark's sample value in its label and in `currentData`. */
@@ -121,6 +126,7 @@ const optionKeys = [
   'missing',
   'tolerance',
   'labelColor',
+  'showLabels',
   'format',
   'formatValue',
   'formatEndedAt',
@@ -178,6 +184,7 @@ export function crossSectionSelect(
       missing: 'last',
       tolerance: undefined,
       labelColor: 'series',
+      showLabels: true,
       format: undefined,
       formatValue: undefined,
       formatEndedAt: undefined,
@@ -192,8 +199,10 @@ export function crossSectionSelect(
       if (typeof options.draggable !== 'boolean') {
         throw new TypeError('crossSectionSelect.draggable must be boolean.')
       }
-      if (typeof options.interpolate !== 'boolean') {
-        throw new TypeError('crossSectionSelect.interpolate must be boolean.')
+      for (const key of ['interpolate', 'showLabels'] as const) {
+        if (typeof options[key] !== 'boolean') {
+          throw new TypeError(`crossSectionSelect.${key} must be boolean.`)
+        }
       }
       if (!['last', 'ended', 'hide'].includes(options.missing)) {
         throw new TypeError('crossSectionSelect.missing must be last, ended or hide.')

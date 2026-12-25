@@ -16,6 +16,11 @@ const LABEL_OFFSET = 12
 const ENDED_MARKER_RADIUS = 4
 /** Series colors shown in one label that stands for several ended series. */
 const MAX_MERGED_SWATCHES = 3
+/** Of a label with several rows. */
+const LABEL_RADIUS = 6
+const LABEL_PADDING = 8
+const COLUMN_GAP = 10
+const MAX_COLUMNS = 4
 
 interface LabelContext {
   readonly context: PlotContext
@@ -33,11 +38,19 @@ interface LabelContext {
   }
 }
 
+/** One line of a label: a value, and the points it stands for. */
+interface LabelRow {
+  readonly value: string
+  readonly points: CrossSectionPoint[]
+}
+
 interface Label {
-  readonly point: CrossSectionPoint
-  readonly color: string
+  readonly rows: readonly LabelRow[]
   readonly group: SVGGElement
   readonly width: number
+  readonly height: number
+  /** Vertical centre of each row in the label. */
+  readonly rowY: readonly number[]
   left: number
   top: number
 }
@@ -81,14 +94,15 @@ function endedMarker(point: CrossSectionPoint, color: string, theme: ThemeTokens
   return { node, radius: ENDED_MARKER_RADIUS + 1 }
 }
 
-function endedText(point: CrossSectionPoint, { context, options }: LabelContext) {
+/** When the series of `point` ended, as shown in its label. */
+function endedTime(point: CrossSectionPoint, { context, options }: LabelContext) {
   const defaultText = displayInspectionValue(point.data.x, context, point.mark.x, 2)
-  if (!options.formatEndedAt) return `${point.value} · ${defaultText}`
+  if (!options.formatEndedAt) return defaultText
   const text = options.formatEndedAt(point.data.x, { mark: point.mark, defaultText })
   if (typeof text !== 'string') {
     throw new TypeError('crossSectionSelect.formatEndedAt must return a string.')
   }
-  return `${point.value} · ${text}`
+  return text
 }
 
 function labelTextColor(point: CrossSectionPoint, { options, theme }: LabelContext) {
@@ -97,56 +111,109 @@ function labelTextColor(point: CrossSectionPoint, { options, theme }: LabelConte
   return resolveMarkColor(point.mark.stroke ?? accent(theme), theme, 'text')
 }
 
-/** Draws the pill of a label at the origin; `colors` are the series it stands for. */
+const lineColor = (point: CrossSectionPoint, theme: ThemeTokens) =>
+  resolveLineStyles(point.mark, theme).line.stroke
+
+/** Draws the marks in the series colors before a value; returns the x position after them. */
+function appendSwatches(
+  group: SVGGElement,
+  { points }: LabelRow,
+  x: number,
+  y: number,
+  theme: ThemeTokens,
+) {
+  const radius = theme.fonts.tooltip.size * 0.3
+  const { ended } = points[0]
+  const colors = [...new Set(points.map((point) => lineColor(point, theme)))]
+  for (const color of colors.slice(0, MAX_MERGED_SWATCHES)) {
+    group.append(
+      svgElement('circle', {
+        cx: x + radius,
+        cy: y,
+        r: ended ? radius - 0.75 : radius,
+        fill: ended ? 'none' : color,
+        stroke: ended ? color : 'none',
+        'stroke-width': 1.5,
+        'data-cross-section-swatch': '',
+      }),
+    )
+    x += radius * 2 + LABEL_GAP
+  }
+  return x
+}
+
+function appendText(
+  group: SVGGElement,
+  text: string,
+  attributes: Record<string, string | number>,
+  { theme }: LabelContext,
+) {
+  const node = svgElement('text', { 'dominant-baseline': 'central', ...attributes })
+  node.textContent = text
+  applyFont(node, theme.fonts.tooltip)
+  group.append(node)
+  return node
+}
+
+/**
+ * Draws a label at the origin: a pill for one value, or a box with a row per value, in `columns`
+ * columns. The `time` at which the series ended follows the values once.
+ */
 function createLabel(
-  point: CrossSectionPoint,
-  value: string,
-  colors: readonly string[],
-  height: number,
+  rows: readonly LabelRow[],
   labelContext: LabelContext,
+  time?: string,
+  columns = 1,
 ): Label {
   const { options, theme, layers } = labelContext
-  const font = theme.fonts.tooltip
-  const group = svgElement('g', { 'data-cross-section-entry': point.id ?? '' })
-  if (point.ended) group.dataset.crossSectionEndedEntry = ''
-  const background = svgElement('rect', {
-    height,
-    rx: height / 2,
-    fill: theme.tooltipBackground,
-  })
+  const { size } = theme.fonts.tooltip
+  const rowHeight = size + LABEL_GAP
+  const perColumn = Math.ceil(rows.length / columns)
+  const height = perColumn * rowHeight + LABEL_GAP
+  const [first] = rows[0].points
+  const single = rows.length === 1
+  const fill = labelTextColor(first, labelContext)
+  const group = svgElement('g', { 'data-cross-section-entry': first.id ?? '' })
+  if (first.ended) group.dataset.crossSectionEndedEntry = ''
+  const rx = single ? height / 2 : LABEL_RADIUS
+  const background = svgElement('rect', { height, rx, fill: theme.tooltipBackground })
   group.append(background)
-  let textX = height / 2
-  if (options.labelColor === 'neutral') {
-    const radius = font.size * 0.3
-    for (const color of colors.slice(0, MAX_MERGED_SWATCHES)) {
-      group.append(
-        svgElement('circle', {
-          cx: textX + radius,
-          cy: height / 2,
-          r: point.ended ? radius - 0.75 : radius,
-          fill: point.ended ? 'none' : color,
-          stroke: point.ended ? color : 'none',
-          'stroke-width': 1.5,
-          'data-cross-section-swatch': '',
-        }),
-      )
-      textX += radius * 2 + LABEL_GAP
-    }
-  }
-  const text = svgElement('text', {
-    x: textX,
-    y: height / 2,
-    'dominant-baseline': 'central',
-    fill: labelTextColor(point, labelContext),
-    'data-cross-section-label': point.id ?? '',
-  })
-  text.textContent = value
-  applyFont(text, font)
-  group.append(text)
   layers.labels.append(group)
-  const width = text.getComputedTextLength() + textX + height / 2
+
+  const padding = single ? height / 2 : LABEL_PADDING
+  const rowY = rows.map((_, index) => LABEL_GAP / 2 + ((index % perColumn) + 0.5) * rowHeight)
+  // Without a swatch, the rows of one box could not be told apart.
+  const swatches = options.labelColor === 'neutral' || !single
+  let x = padding
+  for (let start = 0; start < rows.length; start += perColumn) {
+    if (start) x += COLUMN_GAP
+    const column = rows.slice(start, start + perColumn)
+    const textX = swatches
+      ? Math.max(
+          ...column.map((row, index) => appendSwatches(group, row, x, rowY[start + index], theme)),
+        )
+      : x
+    const texts = column.map(({ value, points }, index) =>
+      appendText(
+        group,
+        single && time !== undefined ? `${value} · ${time}` : value,
+        { x: textX, y: rowY[start + index], fill, 'data-cross-section-label': points[0].id ?? '' },
+        labelContext,
+      ),
+    )
+    const widths = texts.map((text) => text.getComputedTextLength())
+    const width = Math.max(...widths)
+    // Right-aligned like the values of a table.
+    texts.forEach((text, index) => text.setAttribute('x', String(textX + width - widths[index])))
+    x = textX + width
+  }
+  if (!single && time !== undefined) {
+    const attributes = { x: x + COLUMN_GAP, y: height / 2, fill, 'data-cross-section-time': '' }
+    x += COLUMN_GAP + appendText(group, time, attributes, labelContext).getComputedTextLength()
+  }
+  const width = x + padding
   background.setAttribute('width', String(width))
-  return { point, color: colors[0], group, width, left: 0, top: 0 }
+  return { rows, group, width, height, rowY, left: 0, top: 0 }
 }
 
 /**
@@ -178,33 +245,45 @@ function freeTop(
     )
 }
 
-/** Ended series whose labels would read the same at the same place share one label. */
-function mergeEnded(points: readonly CrossSectionPoint[], labelContext: LabelContext) {
-  const groups: { readonly text: string; readonly points: CrossSectionPoint[] }[] = []
-  for (const point of points) {
-    const text = endedText(point, labelContext)
-    const same = groups.find(
-      (group) =>
-        group.text === text &&
-        Math.abs(group.points[0].x - point.x) < 1 &&
-        Math.abs(group.points[0].y - point.y) <= ENDED_MARKER_RADIUS,
+interface EndedGroup {
+  readonly time: string
+  readonly rows: readonly LabelRow[]
+}
+
+/**
+ * Series that ended at the same time share one label, with that time once. Equal values at the
+ * same place share a row.
+ */
+function groupEnded(
+  points: readonly CrossSectionPoint[],
+  labelContext: LabelContext,
+): readonly EndedGroup[] {
+  const groups: { readonly time: string; readonly rows: LabelRow[] }[] = []
+  for (const point of [...points].sort((a, b) => a.y - b.y)) {
+    const time = endedTime(point, labelContext)
+    let group = groups.find(
+      ({ time: other, rows }) => other === time && Math.abs(rows[0].points[0].x - point.x) < 1,
+    )
+    if (!group) {
+      group = { time, rows: [] }
+      groups.push(group)
+    }
+    const same = group.rows.find(
+      ({ value, points: [first] }) =>
+        value === point.value && Math.abs(first.y - point.y) <= ENDED_MARKER_RADIUS,
     )
     if (same) same.points.push(point)
-    else groups.push({ text, points: [point] })
+    else group.rows.push({ value: point.value, points: [point] })
   }
   return groups
 }
-
-const byY = (a: Label, b: Label) => a.point.y - b.point.y
 
 /** Draws the markers, value labels and connecting stems of the sampled points. */
 export function renderCrossSectionLabels(
   points: readonly CrossSectionPoint[],
   labelContext: LabelContext,
 ) {
-  const { theme, plot, layers, lineX, obstacles } = labelContext
-  const height = theme.fonts.tooltip.size + 8
-  const colorOf = (point: CrossSectionPoint) => resolveLineStyles(point.mark, theme).line.stroke
+  const { options, theme, plot, layers, lineX, obstacles } = labelContext
   const ended = points.filter((point) => point.ended)
   const current = points.filter((point) => !point.ended)
 
@@ -212,7 +291,7 @@ export function renderCrossSectionLabels(
   // Ended markers come first, so a current value is never covered by an old one.
   for (const point of [...ended, ...current]) {
     const { node, radius } = point.ended
-      ? endedMarker(point, colorOf(point), theme)
+      ? endedMarker(point, lineColor(point, theme), theme)
       : currentMarker(point, theme)
     node.dataset.crossSectionPoint = point.id ?? ''
     layers.points.append(node)
@@ -223,65 +302,84 @@ export function renderCrossSectionLabels(
       height: radius * 2,
     })
   }
+  if (!options.showLabels) return
 
-  const range = [plot.y, Math.max(plot.y, plot.y + plot.height - height)] as const
-  const targetTop = (label: Label) =>
-    Math.max(range[0], Math.min(range[1], label.point.y - height / 2))
+  const rangeOf = ({ height }: Label) =>
+    [plot.y, Math.max(plot.y, plot.y + plot.height - height)] as const
+  /** The position level with the points of the label, as far as the plot allows. */
+  function targetTop(label: Label) {
+    const [low, high] = rangeOf(label)
+    const ys = label.rows.map((row) => row.points[0].y)
+    const middle = (Math.min(...ys) + Math.max(...ys)) / 2
+    return Math.max(low, Math.min(high, middle - label.height / 2))
+  }
   function finish(label: Label) {
-    boxes.push({ x: label.left, y: label.top, width: label.width, height })
-    label.group.setAttribute('transform', `translate(${label.left} ${label.top})`)
-    const onLeft = label.left < label.point.x
-    layers.stems.append(
-      svgElement('line', {
-        x1: label.point.x,
-        y1: label.point.y,
-        x2: onLeft ? label.left + label.width - height / 2 : label.left + height / 2,
-        y2: label.top + height / 2,
-        stroke: label.color,
-        'stroke-width': 1,
-        'data-cross-section-stem': label.point.id ?? '',
-      }),
-    )
+    const { left, top, width, height, rows, rowY } = label
+    boxes.push({ x: left, y: top, width, height })
+    label.group.setAttribute('transform', `translate(${left} ${top})`)
+    // The stem ends below the rounded end of the label.
+    const inset = Math.min(height / 2, width / 2)
+    rows.forEach(({ points: [point] }, index) => {
+      layers.stems.append(
+        svgElement('line', {
+          x1: point.x,
+          y1: point.y,
+          x2: left < point.x ? left + width - inset : left + inset,
+          y2: top + rowY[index],
+          stroke: lineColor(point, theme),
+          'stroke-width': 1,
+          'data-cross-section-stem': point.id ?? '',
+        }),
+      )
+    })
   }
 
   const currentLabels = current
-    .map((point) => createLabel(point, point.value, [colorOf(point)], height, labelContext))
-    .sort(byY)
-  for (const label of currentLabels) {
-    const right = label.point.x + LABEL_OFFSET
-    const left = label.point.x - LABEL_OFFSET - label.width
+    .map((point) => ({
+      point,
+      label: createLabel([{ value: point.value, points: [point] }], labelContext),
+    }))
+    .sort((a, b) => a.point.y - b.point.y)
+  for (const { point, label } of currentLabels) {
+    const right = point.x + LABEL_OFFSET
+    const left = point.x - LABEL_OFFSET - label.width
     label.left = right + label.width > plot.x + plot.width && left >= plot.x ? left : right
     const target = targetTop(label)
-    label.top = freeTop(label.left, label.width, height, target, range, boxes) ?? target
+    label.top =
+      freeTop(label.left, label.width, label.height, target, rangeOf(label), boxes) ?? target
     finish(label)
   }
 
   // Labels of ended series give way: away from the selection first, and left out when crowded.
-  const maxShift = 2 * (height + LABEL_GAP)
   boxes.push({ x: lineX, y: plot.y, width: 0, height: plot.height })
-  const endedLabels = mergeEnded(ended, labelContext)
-    .map((group) =>
-      createLabel(
-        group.points[0],
-        group.text,
-        [...new Set(group.points.map(colorOf))],
-        height,
-        labelContext,
-      ),
-    )
-    .sort(byY)
-  for (const label of endedLabels) {
+
+  function place(label: Label, x: number) {
+    if (label.height > plot.height) return false
     const target = targetTop(label)
-    const position = [label.point.x - LABEL_OFFSET - label.width, label.point.x + LABEL_OFFSET]
+    const maxShift = Math.max(2 * (theme.fonts.tooltip.size + 12), label.height / 2)
+    const position = [x - LABEL_OFFSET - label.width, x + LABEL_OFFSET]
       .filter((left) => left >= plot.x && left + label.width <= plot.x + plot.width)
-      .map((left) => ({ left, top: freeTop(left, label.width, height, target, range, boxes) }))
+      .map((left) => ({
+        left,
+        top: freeTop(left, label.width, label.height, target, rangeOf(label), boxes),
+      }))
       .find(({ top }) => top !== undefined && Math.abs(top - target) <= maxShift)
-    if (position?.top === undefined) {
-      label.group.remove()
-      continue
-    }
+    if (position?.top === undefined) return false
     label.left = position.left
     label.top = position.top
-    finish(label)
+    return true
+  }
+
+  for (const { time, rows } of groupEnded(ended, labelContext)) {
+    // A label that is too high for its place may fit with its values in more columns.
+    const columns = Math.min(rows.length, MAX_COLUMNS)
+    for (let count = 1; count <= columns; count += 1) {
+      const label = createLabel(rows, labelContext, time, count)
+      if (place(label, rows[0].points[0].x)) {
+        finish(label)
+        break
+      }
+      label.group.remove()
+    }
   }
 }

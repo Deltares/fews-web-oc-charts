@@ -23,6 +23,9 @@ export interface PlotLabelBoxes {
   readonly now: Signal<NowLabel | undefined>
   /** Labels and triangles of the time markers. */
   readonly markers: Signal<readonly LabelBox[]>
+  /** The label of the selected time, and that of the pointer; both cover the axis labels. */
+  readonly selectedTime: Signal<LabelBox | undefined>
+  readonly pointerTime: Signal<LabelBox | undefined>
 }
 
 /** Space kept between labels. */
@@ -42,6 +45,9 @@ const sameBox = (left: LabelBox, right: LabelBox) =>
 const sameBoxes = (left: readonly LabelBox[], right: readonly LabelBox[]) =>
   left.length === right.length && left.every((box, index) => sameBox(box, right[index]))
 
+const sameOptionalBox = (left: LabelBox | undefined, right: LabelBox | undefined) =>
+  left === right || (!!left && !!right && sameBox(left, right))
+
 export function plotLabelBoxes(plot: Element): PlotLabelBoxes {
   let boxes = plots.get(plot)
   if (!boxes) {
@@ -58,6 +64,8 @@ export function plotLabelBoxes(plot: Element): PlotLabelBoxes {
             sameBoxes(left.texts, right.texts)),
       ),
       markers: reactive.signal<readonly LabelBox[]>([], sameBoxes),
+      selectedTime: reactive.signal<LabelBox | undefined>(undefined, sameOptionalBox),
+      pointerTime: reactive.signal<LabelBox | undefined>(undefined, sameOptionalBox),
     }
     plots.set(plot, boxes)
   }
@@ -108,18 +116,25 @@ export function moveAside(
   )
 }
 
-/** The axis labels, tick labels and title of a plot, as drawn now. */
-export function plotTextBoxes(plot: SVGSVGElement, size: Readonly<Size>): LabelBox[] {
+/** Measures drawn elements of a plot in its SVG coordinates. */
+export function elementBox(plot: SVGSVGElement, size: Readonly<Size>) {
   const origin = plot.getBoundingClientRect()
   // A CSS transform or zoom on the host scales client coordinates.
   const scale = origin.width > 0 && size.width > 0 ? size.width / origin.width : 1
-  return [...plot.querySelectorAll(':scope > text, :scope > [data-layer="axes"] text')]
-    .map((node) => node.getBoundingClientRect())
-    .filter((rect) => rect.width > 0)
-    .map((rect) => ({
+  return (node: Element): LabelBox => {
+    const rect = node.getBoundingClientRect()
+    return {
       x: (rect.x - origin.x) * scale,
       y: (rect.y - origin.y) * scale,
       width: rect.width * scale,
       height: rect.height * scale,
-    }))
+    }
+  }
+}
+
+/** The axis labels, tick labels and title of a plot, as drawn now. */
+export function plotTextBoxes(plot: SVGSVGElement, size: Readonly<Size>): LabelBox[] {
+  return [...plot.querySelectorAll(':scope > text, :scope > [data-layer="axes"] text')]
+    .map(elementBox(plot, size))
+    .filter((box) => box.width > 0)
 }

@@ -580,7 +580,7 @@ describe('cross-section select plugin', () => {
       expect(summary(interaction)).toEqual([['a', 4, 16, true]])
     })
 
-    test('merges equal labels and leaves out crowded ones, keeping every marker', async () => {
+    test('merges equal values at the same place', async () => {
       const interaction = crossSectionSelect(8, undefined, {
         x: 't',
         missing: 'ended',
@@ -590,18 +590,86 @@ describe('cross-section select plugin', () => {
         marks: [hourly('a', 0, [1, 2, 20, 20]), hourly('b', 0, [3, 4, 20, 20])],
       })
       expect(entries(plot)).toHaveLength(1)
+      expect(entries(plot)[0].textContent).toBe('20.0 · 3')
       expect(entries(plot)[0].querySelectorAll('[data-cross-section-swatch]')).toHaveLength(2)
       expect(ended(plot)).toHaveLength(2)
       expect(plot.element.querySelectorAll('[data-cross-section-stem]')).toHaveLength(1)
+    })
 
-      plot.update({
-        marks: Array.from({ length: 20 }, (_, k) => hourly(`s${k}`, 0, [1, 2, 3, 20 + k * 0.2])),
+    test.each(['neutral', 'series'] as const)(
+      'puts series that ended together in one box with the time once (%s)',
+      async (labelColor) => {
+        const interaction = crossSectionSelect(8, undefined, {
+          x: 't',
+          missing: 'ended',
+          labelColor,
+          formatEndedAt: (value) => `at ${value}`,
+        })
+        const { plot } = await setup(interaction, {
+          marks: [
+            hourly('low', 0, [1, 2, 3, 8]),
+            hourly('high', 0, [1, 2, 3, 30]),
+            hourly('middle', 0, [1, 2, 3, 18]),
+            hourly('later', 2, [35, 36, 37, 38]),
+            hourly('current', 0, [1, 2, 3, 4, 5, 6, 7, 8, 9]),
+          ],
+        })
+        const texts = entries(plot).map((entry) =>
+          [...entry.querySelectorAll('text')].map((text) => text.textContent),
+        )
+        expect(texts).toEqual([['9.0'], ['38.0 · at 5'], ['30.0', '18.0', '8.0', 'at 3']])
+        const box = entries(plot)[2]
+        expect(box.querySelectorAll('[data-cross-section-time]')).toHaveLength(1)
+        // Each value has the color of its series, also when the text itself has not.
+        const colors = [...box.querySelectorAll('[data-cross-section-swatch]')].map((swatch) =>
+          swatch.getAttribute('stroke'),
+        )
+        expect(colors).toHaveLength(3)
+        const background = box.querySelector('rect')!.getBoundingClientRect()
+        for (const text of box.querySelectorAll('text')) {
+          const rect = text.getBoundingClientRect()
+          expect(rect.left).toBeGreaterThanOrEqual(background.left)
+          expect(rect.right).toBeLessThanOrEqual(background.right)
+          expect(text.getAttribute('fill')).toBe(mutedTooltipColor(plot.theme.get()))
+        }
+        expect(plot.element.querySelectorAll('[data-cross-section-stem]')).toHaveLength(5)
+      },
+    )
+
+    test('uses more columns when a box is too high, and keeps every marker', async () => {
+      const interaction = crossSectionSelect(8, undefined, { x: 't', missing: 'ended' })
+      const { plot } = await setup(interaction, {
+        marks: Array.from({ length: 20 }, (_, k) => hourly(`s${k}`, 0, [1, 2, 3, 2 + k * 1.9])),
       })
-      await frame()
       expect(ended(plot)).toHaveLength(20)
+      expect(entries(plot)).toHaveLength(1)
+      const rows = [...entries(plot)[0].querySelectorAll('[data-cross-section-label]')]
+      expect(rows).toHaveLength(20)
+      expect(new Set(rows.map((row) => row.getAttribute('y'))).size).toBe(10)
+      const box = entries(plot)[0].getBoundingClientRect()
+      const origin = plot.element.parentElement!.getBoundingClientRect()
+      const region = plot.regions.get().plot
+      expect(box.height).toBeLessThanOrEqual(region.height)
+      expect(box.top - origin.top).toBeGreaterThanOrEqual(region.y - 1)
+    })
+
+    test('leaves out crowded labels, keeping every marker', async () => {
+      const interaction = crossSectionSelect(9.5, undefined, { x: 't', missing: 'ended' })
+      const { plot } = await setup(interaction, {
+        marks: Array.from({ length: 30 }, (_, k) =>
+          line({
+            id: `s${k}`,
+            x: 't',
+            y: 'q',
+            xValues: [3 + k * 0.1, 3.5 + k * 0.1],
+            yValues: [1, 20 + (k % 3)],
+          }),
+        ),
+      })
+      expect(ended(plot)).toHaveLength(30)
       const boxes = entries(plot).map((entry) => entry.getBoundingClientRect())
       expect(boxes.length).toBeGreaterThan(1)
-      expect(boxes.length).toBeLessThan(20)
+      expect(boxes.length).toBeLessThan(30)
       expect(plot.element.querySelectorAll('[data-cross-section-stem]')).toHaveLength(boxes.length)
       for (const [index, box] of boxes.entries()) {
         for (const other of boxes.slice(index + 1)) {
@@ -639,6 +707,24 @@ describe('cross-section select plugin', () => {
     interaction.update({ labelColor: 'series' })
     await frame()
     expect(plot.element.querySelector('[data-cross-section-swatch]')).toBeNull()
+  })
+
+  test('draws no value labels with showLabels: false, and keeps the rest', async () => {
+    const interaction = crossSectionSelect(5, undefined, { x: 't', showLabels: false })
+    const { plot } = await setup(interaction)
+    const count = (name: string) => plot.element.querySelectorAll(`[data-cross-section-${name}]`)
+    expect(count('entry')).toHaveLength(0)
+    expect(count('stem')).toHaveLength(0)
+    expect(count('point')).toHaveLength(2)
+    expect(count('callout')).toHaveLength(1)
+    expect(interaction.currentData.get().map(({ value }) => value)).toEqual(['20.0', '6.0'])
+    interaction.update({ showLabels: true })
+    await frame()
+    expect(count('entry')).toHaveLength(2)
+    interaction.update({ showLabels: false })
+    await frame()
+    expect(count('entry')).toHaveLength(0)
+    expect(() => interaction.update({ showLabels: 'no' as never })).toThrow('showLabels')
   })
 
   test('rejects unknown modes, tolerances and label colors', () => {

@@ -323,6 +323,7 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
   const binding = () => context.scales[handle.options.get().resolved.x]
 
   function hide() {
+    plotLabelBoxes(context.element).selectedTime.set(undefined)
     guide.setAttribute('display', 'none')
     stemLayer.replaceChildren()
     pointLayer.replaceChildren()
@@ -384,6 +385,11 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
     const calloutX = Math.max(0, Math.min(size.width - calloutWidth, x - calloutWidth / 2))
     const calloutY = Math.max(0, Math.min(size.height - calloutHeight, bottom))
     callout.setAttribute('transform', `translate(${calloutX} ${calloutY})`)
+    labelBoxes.selectedTime.set(
+      xBinding.scale.kind === 'time'
+        ? { x: calloutX, y: calloutY, width: calloutWidth, height: calloutHeight }
+        : undefined,
+    )
 
     stemLayer.replaceChildren()
     pointLayer.replaceChildren()
@@ -483,6 +489,7 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
       finish()
       stopValidation()
       publishCrossSectionData(handle, Object.freeze([]))
+      plotLabelBoxes(context.element).selectedTime.set(undefined)
       guide.remove()
     },
   }
