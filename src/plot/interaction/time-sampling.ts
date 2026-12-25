@@ -348,9 +348,10 @@ export function pointSampleAt(
   const points = pointRows(mark, y)
   if (!points) return undefined
   const { rows, dataIndex } = points
+  const precision = x.scale.kind === 'time' ? TIME_PRECISION : 0
   const { state, index, last, next } =
     tolerance === undefined
-      ? sampleRows(time, rows, x.scale.kind === 'time' ? TIME_PRECISION : 0)
+      ? sampleRows(time, rows, precision)
       : sampleWithin(time, rows, tolerance)
   const inData = (row: number | undefined) => (row === undefined ? undefined : dataIndex(row))
   return { state, index: inData(index), last: inData(last), next: inData(next) }
