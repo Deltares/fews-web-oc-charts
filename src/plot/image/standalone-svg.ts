@@ -102,6 +102,17 @@ function paintKey(source: Element) {
 const isDefinition = (source: Element) =>
   ['defs', 'clipPath', 'marker', 'mask', 'linearGradient', 'pattern'].includes(source.localName)
 
+/** Copies one element with its attributes and its own look, but without its children. */
+function copyElement(source: Element, attributes: Resolved['attributes'], target: Element) {
+  const copy = target.ownerDocument.createElementNS(svgNamespace, source.localName)
+  for (const { name, value } of Array.from(source.attributes)) {
+    if (!isOmitted(name)) copy.setAttribute(name, xmlText(value))
+  }
+  for (const [name, value] of attributes) copy.setAttribute(name, value)
+  target.append(copy)
+  return copy
+}
+
 /**
  * Copies a drawing on the page into the document of `target`, so that it no longer depends on the
  * page: colors, fonts and variables are resolved to presentation attributes. There are no `style`
@@ -121,16 +132,11 @@ export function appendStandalone(
     const resolved = (key && known.get(key)) || resolvePaint(source, parent, options)
     if (key) known.set(key, resolved)
     if (resolved.hidden && !isDefinition(source)) continue
-    const copy = target.ownerDocument.createElementNS(svgNamespace, source.localName)
-    for (const { name, value } of Array.from(source.attributes)) {
-      if (!isOmitted(name)) copy.setAttribute(name, xmlText(value))
-    }
-    for (const [name, value] of resolved.attributes) copy.setAttribute(name, value)
+    const copy = copyElement(source, resolved.attributes, target)
     if (source.childElementCount) {
       appendStandalone(copy, source.children, options, resolved.inherited)
     } else if (source.textContent) {
       copy.textContent = xmlText(source.textContent)
     }
-    target.append(copy)
   }
 }
