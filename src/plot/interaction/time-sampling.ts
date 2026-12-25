@@ -217,10 +217,8 @@ function compositeSamples(mark: BarMark | StackedAreaMark, context: Sampling) {
   const _version = mark.data.version
   if (!options.visible) return []
   const bars = isBarMark(mark)
-  const layout = bars ? barEndpoints(mark) : stackedAreaEndpoints(mark as StackedAreaMark)
-  const layers = bars
-    ? barLayers(mark.options.get().resolved)
-    : (mark as StackedAreaMark).options.get().resolved.layers
+  const layout = bars ? barEndpoints(mark) : stackedAreaEndpoints(mark)
+  const layers = bars ? barLayers(mark.options.get().resolved) : mark.options.get().resolved.layers
   return layout.layers.flatMap((endpoint) => {
     const layer = layers.find((candidate) => candidate.id === endpoint.id)
     if (!layer || layer.visible === false) return []

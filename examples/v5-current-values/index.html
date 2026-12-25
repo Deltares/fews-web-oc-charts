@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>v5: current values</title>
+  </head>
+  <body>
+    <nav aria-label="Examples">
+      <a href="/">All examples</a>
+      <a href="../v5-tooltip/">Tooltip</a>
+    </nav>
+    <h1>v5: current values</h1>
+    <p>
+      Three series end before the selected time and one has a gap. The tooltip and the labels only
+      show values of the time under the pointer or the selected time. Drag the selected time.
+    </p>
+    <fieldset class="controls">
+      <legend>Options</legend>
+      <label for="missing">
+        Series without a value
+        <select id="missing">
+          <option value="show">Muted row</option>
+          <option value="hide">No row</option>
+          <option value="nearest">Nearest value</option>
+        </select>
+      </label>
+      <label><input id="labels" type="checkbox" checked /> Value labels</label>
+    </fieldset>
+    <figure>
+      <div id="chart" class="plot-host"></div>
+    </figure>
+    <h2>Public API</h2>
+    <pre><code>tooltip({
+  missing: 'show',
+  formatMissing: ({ state, lastX }) =>
+    state === 'ended' ? `ended ${shortTime(lastX)}` : 'no value',
+})
+const selection = crossSectionSelect(time, onChange, { x: 'time', missing: 'ended' })
+selection.update({ showLabels: false })</code></pre>
+    <script type="module" src="./v5-current-values.ts"></script>
+  </body>
+</html>
