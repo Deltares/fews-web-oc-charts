@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'vite-plus/test'
-import { axis, createPlot, linearScale, timeScale, type Plot } from '../../src/index.js'
+import { scaleLog } from 'd3-scale'
+import { axis, createPlot, linearScale, logScale, timeScale, type Plot } from '../../src/index.js'
 import { fitTickLabels, type TickFitting } from '../../src/plot/axes/fit-ticks.js'
 
 const hour = 3_600_000
@@ -62,7 +63,7 @@ describe('fitTickLabels', () => {
         count: 3,
         ticks: (count) => days([7, 2, 1][count - 1]),
         position: (value) => (Number(value) / day) * 15,
-        dayNumber: (value) => Number(value) / day,
+        days: { ticks: () => days(1), number: (value) => Number(value) / day },
       }),
     )
     expect(ticks.map(({ value }) => Number(value) / day)).toEqual([0, 3, 6])
@@ -182,6 +183,94 @@ describe('time axis labels', () => {
       text: node.textContent,
       box: node.getBoundingClientRect(),
     }))
+    expect(row.length).toBeGreaterThan(1)
+    expect(smallestGap(row)).toBeGreaterThanOrEqual(7)
+  })
+})
+
+/** A time axis of 14.4 px labels on a plot that is about 373 px wide at a width of 413. */
+async function axisOf(width: number, style: 'classic' | 'default', locale = 'en-GB') {
+  const element = document.createElement('div')
+  element.style.setProperty('--fews-chart-font-size', '14.4px')
+  document.body.append(element)
+  hosts.push(element)
+  const t = timeScale({ domain: [start, start + day], timeZone: 'UTC', locale })
+  const plot = createPlot(element, {
+    width,
+    height: 300,
+    scales: { t, q: linearScale({ domain: [0, 10] }) },
+    axes: [axis('t', { position: 'bottom', style }), axis('q', { position: 'left', style })],
+  })
+  plots.push(plot)
+  await frame()
+  return async (from: number, span: number) => {
+    t.domain.set([from, from + span])
+    await frame()
+    // The dates: the tick labels of a classic axis, the second line of a default one.
+    return rows(plot, style)[style === 'classic' ? 0 : 1].map(({ text }) => text)
+  }
+}
+
+describe('time axis labels over many periods', () => {
+  test.each([413, 520])('never leave one date alone at a width of %i', async (width) => {
+    const labels = await axisOf(width, 'default')
+    const single: string[] = []
+    for (const days of [8, 10, 13, 16]) {
+      for (let offset = 0; offset < 31; offset += 1) {
+        const from = Date.UTC(2026, 4, 15, 6) + offset * day
+        const shown = await labels(from, days * day)
+        if (shown.length < 2) single.push(`${new Date(from).toISOString()} +${days}d`)
+      }
+    }
+    expect(single).toEqual([])
+  })
+
+  test.each(
+    (['classic', 'default'] as const).flatMap((style) =>
+      [405, 413, 421].map((width) => [style, width] as const),
+    ),
+  )(
+    'keep their step while a %s axis of width %i is panned',
+    async (style, width) => {
+      const labels = await axisOf(width, style, 'nl')
+      const span = 7.75 * day
+      const steps: number[] = []
+      // Over three screens, in steps of half a day or less.
+      for (let i = 0; i <= 60; i += 1) {
+        // Past 1 September, whose label is the long name of the month.
+        const shown = await labels(Date.UTC(2026, 7, 20, 6) + (i * 3 * span) / 60, span)
+        const dates = shown.map((text) => Number(/\d+/.exec(text)?.[0]))
+        // The smallest difference of the day numbers, which skips the turn of the month.
+        const differences = dates.slice(1).map((date, k) => date - dates[k])
+        steps.push(Math.min(...differences.filter((difference) => difference > 0)))
+      }
+      const changes = steps.slice(1).filter((step, i) => step !== steps[i])
+      expect(changes.length, steps.join()).toBeLessThanOrEqual(1)
+    },
+    30_000,
+  )
+})
+
+describe('log axis labels', () => {
+  test.each([900, 220])('thin without their gridlines at a width of %i', async (width) => {
+    const element = document.createElement('div')
+    element.style.setProperty('--fews-chart-font-size', '14.4px')
+    document.body.append(element)
+    hosts.push(element)
+    const plot = createPlot(element, {
+      width,
+      height: 200,
+      directions: { q: 'x', level: 'y' },
+      scales: { q: logScale({ domain: [1, 1000] }), level: linearScale() },
+      axes: [axis('q', { position: 'bottom', grid: true })],
+    })
+    plots.push(plot)
+    await frame()
+    const ticks = scaleLog().domain([1, 1000]).ticks(6).length
+    expect(plot.element.querySelectorAll('[data-layer="grid"] line')).toHaveLength(ticks)
+    const row = [...plot.element.querySelectorAll('[data-scale="q"] text')]
+      .filter((node) => node.textContent)
+      .map((node) => ({ text: node.textContent, box: node.getBoundingClientRect() }))
     expect(row.length).toBeGreaterThan(1)
     expect(smallestGap(row)).toBeGreaterThanOrEqual(7)
   })

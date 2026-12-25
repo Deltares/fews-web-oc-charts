@@ -314,6 +314,17 @@ describe('contrast on the tint of the future', () => {
     expect(contrast(color, background)).toBeGreaterThanOrEqual(3)
   })
 
+  test('gives up the tint before the tooltip when no color suits all three', () => {
+    const tokens: ThemeTokens = {
+      ...tinted,
+      tooltipBackground: '#ffffff',
+      futureTint: { color: '#66c2ff', opacity: 0.3 },
+    }
+    const color = resolveMarkColor('#8899aa', tokens)
+    expect(contrast(color, '#ffffff')).toBeGreaterThanOrEqual(3)
+    expect(contrast(color, background)).toBeGreaterThanOrEqual(3)
+  })
+
   test('leaves a plot alone that the tint darkens', () => {
     for (const tokens of [
       { ...tinted, background: '#ffffff', tooltipBackground: '#fff' },

@@ -85,7 +85,8 @@ const toChannels = (color: RGBColor): Channels => [color.r, color.g, color.b]
 
 /**
  * Adjusts lightness in OKLCH, reducing chroma only to stay within sRGB, until the color reaches
- * the minimum contrast against every background. If no lightness does, the first background counts.
+ * the minimum contrast against every background. If no lightness does, the last backgrounds are
+ * given up first; the first background always counts.
  */
 export function improveColorContrast(
   color: string,
@@ -143,7 +144,16 @@ export function improveColorContrast(
     [gamutMap(0, a, b), gamutMap(1, a, b)].sort(
       (left, right) => ratio(right, backdrops.slice(0, 1)) - ratio(left, backdrops.slice(0, 1)),
     )[0]
-  const [r, g, blue] = nearest(backdrops) ?? nearest(backdrops.slice(0, 1)) ?? best()
+  // Give up the last background first, then the second, and the first never.
+  const fallbacks = [
+    backdrops,
+    backdrops.slice(0, -1),
+    [backdrops[0], ...backdrops.slice(2)],
+    backdrops.slice(0, 1),
+  ].filter((subset) => subset.length > 0)
+  let adjusted: Channels | undefined
+  for (const subset of fallbacks) adjusted ??= nearest(subset)
+  const [r, g, blue] = adjusted ?? best()
   return rgb(r, g, blue, source.opacity).formatRgb()
 }
 
@@ -236,7 +246,7 @@ function backgroundsFor(role: ColorRole, tokens: ThemeTokens): string[] {
   const plot = resolvedColor(tokens.background, tokens)
   if (parseColor(plot).opacity !== 1) return [tooltip]
   const tinted = tintedBackground(plot, tokens)
-  return [...new Set([plot, ...(tinted ? [tinted] : []), tooltip])]
+  return [...new Set([plot, tooltip, ...(tinted ? [tinted] : [])])]
 }
 
 export function resolveMarkColor(

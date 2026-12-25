@@ -2,10 +2,16 @@ import type { AxisHandle, AxisOptions } from './axis.js'
 import type { PlotLayout } from '../../layout/layout.js'
 import type { ScaleBinding, ScaleValue } from '../../scales/scale.js'
 import { applyFont, type FontTokens, type ThemeTokens } from '../../theme/theme.js'
-import { formatZonedTickLabels, zoneOffset } from '../../time/zoned-time.js'
+import { formatZonedTickLabels, zonedTicks, zoneOffset } from '../../time/zoned-time.js'
 import { renderClassicAxis } from './classic-axis.js'
 import { renderClassicPolarAxes } from './classic-polar-axis.js'
-import { fitTickLabels, type AxisTickLabel } from './fit-ticks.js'
+import {
+  fitTickLabels,
+  tickMemory,
+  type AxisTickLabel,
+  type TickFitting,
+  type TickMemory,
+} from './fit-ticks.js'
 
 import { svgElement } from '../rendering/svg.js'
 export { svgElement, svgNamespace } from '../rendering/svg.js'
@@ -36,19 +42,23 @@ export function tickFormatter(
 export function axisTickLabels(
   binding: ScaleBinding,
   axis: AxisHandle,
-  count: number = axis.options.get().resolved.tickCount,
+  count: number | 'day' = axis.options.get().resolved.tickCount,
 ): readonly AxisTickLabel[] {
   const options = axis.options.get().resolved
   const config = binding.scale.options.get().resolved
   const timeZone = options.timeZone ?? config.timeZone
-  const ticks = binding.ticks(count, timeZone)
+  const domain = binding.scale.domain.get().map(Number)
+  const ticks =
+    count === 'day'
+      ? zonedTicks(timeZone, domain[0], domain[1], count)
+      : binding.ticks(count, timeZone)
   const horizontal = options.position === 'top' || options.position === 'bottom'
   if (binding.scale.kind === 'time' && !options.format && horizontal) {
     const labels = formatZonedTickLabels(
       timeZone,
       options.locale ?? config.locale,
       ticks.map(Number),
-      binding.scale.domain.get().map(Number),
+      domain,
       count,
     )
     return ticks.map((value, index) => ({
@@ -61,11 +71,30 @@ export function axisTickLabels(
   return ticks.map((value) => ({ value, primary: format(value), secondary: '' }))
 }
 
+type Fit = Pick<TickFitting, 'measure' | 'memory'>
+
+/** What a step of an axis depends on; panning changes none of it. */
+function stepKey(axis: AxisHandle, binding: ScaleBinding, font: FontTokens) {
+  const [from, to] = binding.scale.domain.get().map(Number)
+  const [start, end] = binding.range.get()
+  const { timeZone, locale } = binding.scale.options.get().resolved
+  return JSON.stringify([
+    axis.options.version,
+    (to - from).toPrecision(9),
+    Math.round(end - start),
+    font,
+    timeZone,
+    locale,
+  ])
+}
+
 export interface AxisMeasures {
   /** The measured thickness of an axis; used where the layout reserves no band (inset). */
   thickness?: (axis: AxisHandle) => number
   /** The width of a tick label; with it, horizontal axes keep their labels apart. */
   label?: (text: string) => number
+  /** The steps that horizontal axes took, kept between renders. */
+  memories?: WeakMap<AxisHandle, TickMemory>
 }
 
 export function renderAxes(
@@ -77,7 +106,17 @@ export function renderAxes(
   theme: ThemeTokens,
   measures: AxisMeasures = {},
 ) {
-  const { thickness = () => 0, label: measure } = measures
+  const { thickness = () => 0, label: measure, memories } = measures
+  const fitOf = (axis: AxisHandle): Fit | undefined => {
+    if (!measure) return undefined
+    const binding = bindings[axis.scale]
+    // Log steps are not distances, and band scales have no steps.
+    const remembers = memories && binding.scale.kind !== 'log' && binding.scale.kind !== 'band'
+    const memory = remembers
+      ? tickMemory(memories, axis, stepKey(axis, binding, theme.fonts.tick))
+      : undefined
+    return { measure, memory }
+  }
   axesLayer.replaceChildren()
   gridLayer.replaceChildren()
   axes.forEach((axis, index) => {
@@ -87,7 +126,7 @@ export function renderAxes(
       fill: 'currentColor',
     })
     if (axis.options.get().resolved.style === 'classic') {
-      renderClassicAxis(group, gridLayer, axis, regions, bindings, theme, measure)
+      renderClassicAxis(group, gridLayer, axis, regions, bindings, theme, fitOf(axis))
     } else {
       renderCartesianAxis(
         { group: group, gridLayer: gridLayer },
@@ -96,7 +135,7 @@ export function renderAxes(
         regions.axes[index] ?? insetBand(regions.plot, axis, thickness(axis)),
         theme,
         bindings,
-        measure,
+        fitOf(axis),
       )
     }
     axesLayer.append(group)
@@ -239,22 +278,40 @@ function renderCartesianCaption(
 function tickFitting(
   binding: ScaleBinding,
   axis: AxisHandle,
-  measure: (text: string) => number,
+  fit: Fit,
   font: FontTokens,
-) {
+): TickFitting {
   const options = axis.options.get().resolved
   const timeZone = options.timeZone ?? binding.scale.options.get().resolved.timeZone
-  const dayNumber = (value: ScaleValue) =>
+  const [from, to] = binding.scale.domain.get().map(Number)
+  const number = (value: ScaleValue) =>
     Math.floor((Number(value) + zoneOffset(timeZone, Number(value)) * 60_000) / 864e5)
+  // A shorter domain can lack a midnight.
+  const daily = binding.scale.kind === 'time' && to - from > 2 * 864e5
   return {
+    ...fit,
     count: options.tickCount,
     ticks: (count: number) => axisTickLabels(binding, axis, count),
     position: (value: ScaleValue) => binding.project(value),
-    measure,
     lineHeight: font.size,
     labelAngle: options.labelAngle,
-    dayNumber: binding.scale.kind === 'time' ? dayNumber : undefined,
+    days: daily ? { ticks: () => axisTickLabels(binding, axis, 'day'), number } : undefined,
   }
+}
+
+/** The ticks of a horizontal axis. A log scale keeps all of them and only thins the labels. */
+function horizontalTicks(
+  binding: ScaleBinding,
+  axis: AxisHandle,
+  fit: Fit,
+  font: FontTokens,
+): readonly AxisTickLabel[] {
+  const fitted = fitTickLabels(tickFitting(binding, axis, fit, font))
+  if (binding.scale.kind !== 'log') return fitted
+  const labelled = new Set(fitted.map(({ value }) => value))
+  return axisTickLabels(binding, axis).map((tick) =>
+    labelled.has(tick.value) ? tick : { ...tick, primary: '' },
+  )
 }
 
 function renderCartesianAxis(
@@ -264,7 +321,7 @@ function renderCartesianAxis(
   band: PlotLayout['plot'],
   theme: ThemeTokens,
   bindings: Readonly<Record<string, ScaleBinding>>,
-  measure: ((text: string) => number) | undefined,
+  fit: Fit | undefined,
 ) {
   const binding = bindings[axis.scale]
   const options = axis.options.get().resolved
@@ -283,10 +340,10 @@ function renderCartesianAxis(
       stroke: 'currentColor',
     }),
   )
-  const fit = geometry.horizontal && binding.scale.kind !== 'band' && measure
-  const ticks = fit
-    ? fitTickLabels(tickFitting(binding, axis, measure, theme.fonts.tick))
-    : axisTickLabels(binding, axis)
+  const ticks =
+    geometry.horizontal && binding.scale.kind !== 'band' && fit
+      ? horizontalTicks(binding, axis, fit, theme.fonts.tick)
+      : axisTickLabels(binding, axis)
   for (const tick of ticks) {
     const pixel = binding.project(tick.value) + binding.bandwidth / 2
     renderCartesianTick(group, tick, pixel, options, geometry, theme.fonts.tick)

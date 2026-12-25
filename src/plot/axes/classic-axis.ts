@@ -13,6 +13,8 @@ import { textAnchorForAngle } from '../../Utils/textAnchorForAngle.js'
 import { fitTickLabels, type AxisTickLabel, type TickFitting } from './fit-ticks.js'
 import { AxisOrientation } from '../../Axis/axisOrientation.js'
 
+const DAY = 86_400_000
+
 const numbers = formatLocale({
   decimal: '.',
   thousands: '\u2009',
@@ -101,16 +103,24 @@ function timeTicks(binding: ScaleBinding, options: Options) {
     .map((value) => new Date(Number(value) + zoneOffset(timeZone, Number(value)) * 60_000))
   const scale = scaleUtc().domain(offsetDomain)
   const offset = (value: number) => zoneOffset(timeZone, value) * 60_000
+  const format = (value: number) => options.format?.(value) ?? timeLabel(value, timeZone, locale)
   return {
     ticks(count: number) {
       // Two local times around a DST change can stand for the same instant.
       const values = new Set(scale.ticks(count).map((value) => +value - offset(+value)))
-      return labelled(
-        [...values],
-        (value) => options.format?.(value) ?? timeLabel(value, timeZone, locale),
-      )
+      return labelled([...values], format)
     },
-    dayNumber: (value: ScaleValue) => Math.floor((Number(value) + offset(Number(value))) / 864e5),
+    days: {
+      ticks() {
+        const [from, to] = offsetDomain.map((value) => Math.ceil(+value / DAY))
+        const midnights = Array.from({ length: to - from }, (_, i) => (from + i) * DAY)
+        return labelled(
+          midnights.map((value) => value - offset(value)),
+          format,
+        )
+      },
+      number: (value: ScaleValue) => Math.floor((Number(value) + offset(Number(value))) / DAY),
+    },
   }
 }
 
@@ -129,7 +139,7 @@ function numericTicks(
       const precision = precisionFixed(tickStep(Number(domain[0]), Number(domain[1]), count))
       return labelled(values, numbers.format(`,.${precision}f`))
     },
-    dayNumber: undefined,
+    days: undefined,
   }
 }
 
@@ -139,7 +149,7 @@ function configureTicks(
   binding: ScaleBinding,
   options: Options,
   numeric: ReturnType<typeof scaleLinear<number>>,
-  fitting: Pick<TickFitting, 'position' | 'measure' | 'lineHeight'> | undefined,
+  fitting: Pick<TickFitting, 'position' | 'measure' | 'lineHeight' | 'memory'> | undefined,
 ) {
   if (binding.scale.kind === 'band') {
     renderer.tickValues([...binding.scale.domain.get()])
@@ -286,7 +296,7 @@ export function renderClassicAxis(
   regions: PlotLayout,
   bindings: Readonly<Record<string, ScaleBinding>>,
   theme: ThemeTokens,
-  measure?: (text: string) => number,
+  fit?: Pick<TickFitting, 'measure' | 'memory'>,
 ) {
   const binding = bindings[handle.scale]
   const options = handle.options.get().resolved
@@ -299,9 +309,7 @@ export function renderClassicAxis(
   const { scale, numeric } = localScale(binding, horizontal, plot)
   const renderer = factories[position](scale)
   const fitting =
-    horizontal && measure
-      ? { position: scale, measure, lineHeight: theme.fonts.tick.size }
-      : undefined
+    horizontal && fit ? { ...fit, position: scale, lineHeight: theme.fonts.tick.size } : undefined
   configureTicks(renderer, binding, options, numeric, fitting)
   const local = svgElement('g', {
     transform: `translate(${plot.x},${plot.y})`,

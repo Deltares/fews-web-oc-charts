@@ -124,7 +124,8 @@ The comparison uses `--fews-chart-background` and `--fews-chart-tooltip-backgrou
 their theme defaults), never transparent outer margins or an external legend's host
 background. Changing either one recalculates the colors. In a dark plot with
 `currentTime({ futureTint: true })` the tint is lighter than the background, so mark colors also
-reach their target on the tinted background. A tint that darkens the background, as in light
+reach their target on the tinted background. When no color suits the plot, the tooltip and the
+tint, the tint gives way first. A tint that darkens the background, as in light
 plots, changes no color.
 A translucent plot background, or `none`, is left out of the comparison, because what is
 behind it is unknown; translucent tooltip backgrounds are rejected by automatic adjustment. If no
@@ -775,7 +776,10 @@ and zero line stay solid.
 Labels on a horizontal axis keep at least 8 pixels between them, on both lines of a time axis.
 When the `tickCount` of the axis does not fit the plot, the axis takes a coarser regular step,
 such as every second, third or fourth day at midnight instead of every day. Tick marks and
-gridlines follow the labels. A wider plot gets the requested ticks back.
+gridlines follow the labels. A wider plot gets the requested ticks back. A step with a single label
+is only taken when no step leaves two. While a plot is panned the axis does not return to a finer
+step, so that the labels don't jump; a new span, width or format starts afresh. A log axis in the
+default style keeps all its ticks and gridlines and only leaves out labels.
 
 ## Marking the current time
 
