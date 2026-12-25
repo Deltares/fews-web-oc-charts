@@ -114,6 +114,17 @@ function labelTextColor(point: CrossSectionPoint, { options, theme }: LabelConte
 const lineColor = (point: CrossSectionPoint, theme: ThemeTokens) =>
   resolveLineStyles(point.mark, theme).line.stroke
 
+/**
+ * Gives the labels an outline, for a drawing in which their shadow can be missing: WebKit leaves
+ * filters out of an SVG image.
+ */
+export function outlineCrossSectionLabels(plot: Element) {
+  for (const background of plot.querySelectorAll('[data-cross-section-entry] > rect')) {
+    background.setAttribute('stroke', 'currentColor')
+    background.setAttribute('stroke-opacity', '0.4')
+  }
+}
+
 /** Draws the marks in the series colors before a value; returns the x position after them. */
 function appendSwatches(
   group: SVGGElement,

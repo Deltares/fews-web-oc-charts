@@ -194,7 +194,7 @@ describe('plotToSvg', () => {
     expect(onPage).toBe('#ffff00')
 
     const light = await image(plot)
-    expect(light.root.querySelector('rect')!.getAttribute('fill')).toBe('#ffffff')
+    expect(light.root.querySelector('rect')!.getAttribute('fill')).toBe('rgb(255, 255, 255)')
     const markup = light.root.outerHTML
     expect(markup).not.toMatch(/rgb\(255, 255, 0\)|rgb\(16, 16, 16\)|rgb\(221, 221, 221\)/)
     const [sample] = light.header.querySelectorAll('line')
@@ -207,10 +207,60 @@ describe('plotToSvg', () => {
 
     const custom = await image(plot, {
       background: 'rgb(9, 8, 7)',
-      variables: { '--fews-chart-foreground': 'rgb(1, 2, 3)' },
+      variables: { '--fews-chart-foreground': 'rgb(201, 202, 203)' },
     })
     expect(custom.root.querySelector('rect')!.getAttribute('fill')).toBe('rgb(9, 8, 7)')
-    expect(custom.header.querySelector('text')!.outerHTML).toContain('rgb(1, 2, 3)')
+    expect(custom.header.querySelector('text')!.outerHTML).toContain('rgb(201, 202, 203)')
+  })
+
+  const rectFills = ({ root, drawing }: ReturnType<typeof parse>) => [
+    root.querySelector('rect')!.getAttribute('fill'),
+    drawing.querySelector('rect')?.getAttribute('fill'),
+  ]
+
+  test('has one background, which the colors stand out against', async () => {
+    const config: PlotConfig = {
+      theme: 'dark',
+      colorContrast: 'auto',
+      marks: [level('Dark', { line: { stroke: '#203040' } })],
+    }
+    const own = await setup(config, {
+      '--app-dark': 'rgb(32, 40, 48)',
+      '--fews-chart-background': 'var(--app-dark)',
+    })
+    const page = 'rgb(32, 40, 48)'
+    expect(rectFills(await image(own, { theme: 'dark' }))).toEqual([page, page])
+    // The color of the page does not count for an image with the other theme.
+    const white = 'rgb(255, 255, 255)'
+    expect(rectFills(await image(own))).toEqual([white, white])
+
+    const navy = 'rgb(0, 0, 60)'
+    const custom = await image(own, { background: navy, title: 'Title' })
+    expect(rectFills(custom)).toEqual([navy, navy])
+    // The default text of a light image is dark gray, and the line is dark as well.
+    const light = (color: string) => Math.max(...color.match(/\d+/g)!.slice(0, 3).map(Number)) > 110
+    const heading = custom.header.querySelector('text')!.closest('[fill]')!.getAttribute('fill')!
+    expect(light(heading)).toBe(true)
+    expect(light(custom.header.querySelector('line')!.getAttribute('stroke')!)).toBe(true)
+
+    // Without a color behind the plot, the page can have anything there.
+    const see = await setup(config, { '--fews-chart-background': 'transparent' })
+    expect(rectFills(await image(see, { theme: 'dark' }))[0]).toBe('rgb(10, 10, 10)')
+    const translucent = await image(see, { background: 'rgb(255 0 0 / 50%)' })
+    expect(translucent.root.querySelector('rect')!.getAttribute('fill')).toMatch(/50%|0\.5/)
+    expect(translucent.drawing.querySelector('rect')?.getAttribute('fill')).toBe('none')
+  })
+
+  test('outlines the value labels in the image only', async () => {
+    const plot = await setup({ plugins: [crossSectionSelect(times[5], undefined, { x: 't' })] })
+    expect(plot.element.querySelector('[data-cross-section-entry] > rect[stroke]')).toBeNull()
+    const { drawing } = await image(plot)
+    // The label of the selected time has corners of 3 pixels, and an outline on the page as well.
+    const box = [...drawing.querySelectorAll('g > rect')].find(
+      (node) => Number(node.getAttribute('rx')) > 3,
+    )
+    expect(box!.getAttribute('stroke')).toBe('rgb(82, 82, 82)')
+    expect(Number(box!.getAttribute('stroke-opacity'))).toBeCloseTo(0.4)
   })
 
   test('keeps the colors of a page that is light already', async () => {
@@ -446,6 +496,74 @@ describe('texts above the plot', () => {
         expect(overlap).toBe(false)
       }
     }
+  })
+
+  /** Boxes of the texts in the plot part of an image, relative to that part. */
+  function plotTextBoxes({ root }: ReturnType<typeof parse>) {
+    const element = host()
+    const copy = document.importNode(root, true)
+    element.append(copy)
+    const drawing = copy.querySelectorAll(':scope > svg')[1]
+    const origin = drawing.getBoundingClientRect()
+    const size = [drawing.getAttribute('width'), drawing.getAttribute('height')].map(Number)
+    // The box of a nested SVG is that of its content in some browsers.
+    const { x, y } = {
+      x: copy.getBoundingClientRect().left + Number(drawing.getAttribute('x')),
+      y: copy.getBoundingClientRect().top + Number(drawing.getAttribute('y')),
+    }
+    expect(origin.width).toBeGreaterThan(0)
+    return [...drawing.querySelectorAll('text')].map((node) => {
+      const box = node.getBoundingClientRect()
+      return {
+        text: node.textContent,
+        inside:
+          box.left >= x - 1 &&
+          box.top >= y - 1 &&
+          box.right <= x + size[0] + 1 &&
+          box.bottom <= y + size[1] + 1,
+      }
+    })
+  }
+
+  const days = () => timeScale({ domain: [start, start + 72 * hour], timeZone: 'UTC' })
+  test.each([
+    ['without a right axis', 1200, 675, {}],
+    ['without margins', 700, 400, { margins: { top: 0, right: 0, bottom: 0, left: 0 } }],
+    ['in the inset layout', 700, 400, { axisLayout: 'inset' as const, autoMargins: true }],
+  ])('labels at the ends of the time axis fit %s', async (_name, width, height, config) => {
+    const plot = await setup({
+      scales: { t: days(), q: linearScale({ domain: [0, 10] }) },
+      ...config,
+    })
+    const onPage = plot.element.outerHTML
+    const boxes = plotTextBoxes(await image(plot, { width, height }))
+    expect(boxes.filter(({ inside }) => !inside)).toEqual([])
+    expect(boxes.map(({ text }) => text).filter((label) => /4 Jan/.test(label))).toHaveLength(1)
+    expect(plot.element.outerHTML).toBe(onPage)
+  })
+
+  test('the caption of an axis fits, and makes the image higher when it has to', async () => {
+    const configure = (label: string) => ({
+      scales: {
+        t: days(),
+        q: linearScale({ domain: [0, 10] }),
+        r: linearScale({ domain: [0, 10] }),
+      },
+      axes: [
+        axis('t', { position: 'bottom' }),
+        axis('q', { position: 'left', label: 'Level', unit: 'm' }),
+        axis('r', { position: 'right', label, unit: 'm³/s' }),
+      ],
+    })
+    const plot = await setup(configure('Discharge'))
+    const options = { width: 400, height: 200, lines: ['one', 'two', 'three'], unit: 'm' }
+    const short = await image(plot, options)
+    expect(plotTextBoxes(short).filter(({ inside }) => !inside)).toEqual([])
+    const other = await setup(configure('Discharge at the upstream side of the lock'))
+    const long = await image(other, options)
+    expect(plotTextBoxes(long).filter(({ inside }) => !inside)).toEqual([])
+    const heights = [short, long].map(({ root }) => Number(root.getAttribute('height')))
+    expect(heights[1]).toBeGreaterThan(heights[0])
   })
 
   test('has the size that is asked for when it fits', async () => {
