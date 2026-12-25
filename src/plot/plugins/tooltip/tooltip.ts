@@ -33,6 +33,8 @@ export type TooltipMark =
 export interface TooltipFormatContext {
   readonly mark: TooltipMark
   readonly hit: Readonly<MarkHit>
+  /** The layer of a bar or stacked-area mark that the value is of. */
+  readonly layer: { readonly id: string; readonly label: string | undefined } | undefined
   /** Heatmap cell values use 'value', independently of their x/y coordinates. */
   readonly axis: 'x' | 'y' | 'value'
   /** Undefined for heatmap cell values, which have no positional scale. */

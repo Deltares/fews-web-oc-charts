@@ -12,6 +12,7 @@ import {
   stackedArea,
   tooltip,
   type Plot,
+  type TooltipFormatContext,
 } from '../../src/index.js'
 import { reactive } from '../../src/core/runtime.js'
 
@@ -685,7 +686,8 @@ describe('tooltip plugin', () => {
       layout: 'stacked',
     })
     const guide = crosshair({ mode: 'xy', snap: { mark, axis: 'xy' }, labels: { x: 't', y: 'q' } })
-    const interaction = tooltip({ marks: [mark], crosshair: guide })
+    const formatUnit = vi.fn(({ layer }: TooltipFormatContext) => `unit of ${layer?.id}`)
+    const interaction = tooltip({ marks: [mark], crosshair: guide, formatUnit })
     const plot = createPlot(host, {
       width: 100,
       height: 100,
@@ -715,6 +717,10 @@ describe('tooltip plugin', () => {
     expect(plot.element.querySelector('[data-crosshair-label="x"]')?.textContent).toBe('one')
     expect(plot.element.querySelector('[data-crosshair-label="y"]')?.textContent).toBe('4')
     expect(document.querySelector('[data-tooltip-entry]')?.textContent).toContain('Forecast')
+    expect(document.querySelector('[data-tooltip-entry]')?.textContent).toContain(
+      'unit of forecast',
+    )
+    expect(formatUnit.mock.lastCall![0].layer).toEqual({ id: 'forecast', label: 'Forecast' })
   })
 
   test('snaps linked crosshairs and tooltips to stacked-area layers', async () => {
