@@ -1,10 +1,9 @@
 import { registerMark } from '../marks.js'
 import type { ThemeTokens } from '../../../theme/theme.js'
-import { resolveMarkColor } from '../../../theme/color-contrast.js'
+import { isInDomain, OUTLINE_WIDTH, ruleColors } from './rule-style.js'
 import { isRuleMark, type RuleMark, rule as createRuleMark, type RuleOptions } from './rule.js'
 import { svgElement } from '../../axes/render-axes.js'
 import {
-  accent,
   createKeyCache,
   scaleKey,
   setMarkId,
@@ -16,40 +15,54 @@ import { applyStaticVisibility, isStaticMarkVisible, staticLegend } from '../sta
 
 function createRuleRenderer(): MarkRenderer<RuleMark> {
   const line = svgElement('line', { 'vector-effect': 'non-scaling-stroke', 'data-mark': 'rule' })
+  const outline = svgElement('line', {
+    'vector-effect': 'non-scaling-stroke',
+    'data-rule-outline': '',
+  })
+  const lines = [outline, line]
   const geometryKey = createKeyCache()
   const styleKey = createKeyCache()
   return {
     mount(layer, mark) {
       setMarkId(line, mark.id)
+      if (mark.outline) layer.append(outline)
+      else outline.remove()
       layer.append(line)
     },
     geometry(mark: RuleMark, context: MarkRenderContext) {
-      if (!applyStaticVisibility(mark, line)) return
+      if (!applyStaticVisibility(mark, ...lines)) return
       const scale = context.scales[mark.scale]
+      if (!isInDomain(mark, scale)) {
+        for (const node of lines) node.setAttribute('display', 'none')
+        // Hidden without its geometry, which is thus not up to date when it returns.
+        geometryKey.clear()
+        return
+      }
       const region = context.plot
       const key = [mark, ...scaleKey(scale), region.x, region.y, region.width, region.height]
       if (!geometryKey.changed(key)) return
       styleKey.clear()
       const position = scale.project(mark.value)
-      if (context.direction(mark.scale) === 'x') {
-        line.setAttribute('x1', String(position))
-        line.setAttribute('x2', String(position))
-        line.setAttribute('y1', String(region.y))
-        line.setAttribute('y2', String(region.y + region.height))
-      } else {
-        line.setAttribute('x1', String(region.x))
-        line.setAttribute('x2', String(region.x + region.width))
-        line.setAttribute('y1', String(position))
-        line.setAttribute('y2', String(position))
+      const [x1, x2, y1, y2] =
+        context.direction(mark.scale) === 'x'
+          ? [position, position, region.y, region.y + region.height]
+          : [region.x, region.x + region.width, position, position]
+      for (const node of lines) {
+        for (const [name, value] of Object.entries({ x1, x2, y1, y2 })) {
+          node.setAttribute(name, String(value))
+        }
       }
     },
     style(mark: RuleMark, tokens: ThemeTokens) {
-      if (!styleKey.changed([mark, mark.stroke, mark.strokeWidth, tokens])) return
-      line.setAttribute('stroke', resolveMarkColor(mark.stroke ?? accent(tokens), tokens))
+      if (!styleKey.changed([mark, tokens])) return
+      const colors = ruleColors(mark, tokens)
+      line.setAttribute('stroke', colors.stroke)
       line.setAttribute('stroke-width', String(mark.strokeWidth))
+      outline.setAttribute('stroke', colors.outline ?? 'none')
+      outline.setAttribute('stroke-width', String(mark.strokeWidth + 2 * OUTLINE_WIDTH))
     },
     destroy() {
-      line.remove()
+      for (const node of lines) node.remove()
     },
   }
 }
@@ -69,7 +82,7 @@ export const ruleDefinition: MarkDefinition<RuleMark> = {
   legend: (mark, tokens) =>
     staticLegend(mark, {
       type: 'rule',
-      stroke: resolveMarkColor(mark.stroke ?? accent(tokens), tokens),
+      ...ruleColors(mark, tokens),
       strokeWidth: mark.strokeWidth,
     }),
   // Rules annotate a scale but never contribute to its autoscaled domain.

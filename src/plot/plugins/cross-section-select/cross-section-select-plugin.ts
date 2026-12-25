@@ -345,8 +345,14 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
   let dragChanged = false
   const binding = () => context.scales[handle.options.get().resolved.x]
 
+  function clearLabelBoxes() {
+    const labelBoxes = plotLabelBoxes(context.element)
+    labelBoxes.selectedTime.set(undefined)
+    labelBoxes.values.set([])
+  }
+
   function hide() {
-    plotLabelBoxes(context.element).selectedTime.set(undefined)
+    clearLabelBoxes()
     guide.setAttribute('display', 'none')
     stemLayer.replaceChildren()
     pointLayer.replaceChildren()
@@ -452,8 +458,11 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
     pointLayer.replaceChildren()
     labelLayer.replaceChildren()
     const drawn = points.get()
-    if (!drawn.length) return
-    renderCrossSectionLabels(drawn, {
+    if (!drawn.length) {
+      labelBoxes.values.set([])
+      return
+    }
+    const values = renderCrossSectionLabels(drawn, {
       context,
       options,
       theme,
@@ -462,6 +471,7 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
       obstacles,
       layers: { stems: stemLayer, points: pointLayer, labels: labelLayer },
     })
+    labelBoxes.values.set(values)
   }
 
   let dragFrame: number | undefined
@@ -552,7 +562,7 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
       finish()
       stopValidation()
       disconnect()
-      plotLabelBoxes(context.element).selectedTime.set(undefined)
+      clearLabelBoxes()
       guide.remove()
     },
   }
