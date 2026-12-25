@@ -92,7 +92,7 @@ function sameState(left: ZoomState, right: ZoomState) {
     names.every((name) => {
       const other = right.domains[name]
       const domain = left.domains[name]
-      return other !== undefined && domain[0] === other[0] && domain[1] === other[1]
+      return domain[0] === other?.[0] && domain[1] === other?.[1]
     })
   )
 }

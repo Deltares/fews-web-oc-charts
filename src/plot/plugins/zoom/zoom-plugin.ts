@@ -3,6 +3,7 @@ import type { OptionPatch } from '../../../core/options.js'
 import {
   pauseScaleAutoscale,
   scaleStatus,
+  type ScaleBinding,
   type ScaleHandle,
   type ScaleValue,
 } from '../../../scales/scale.js'
@@ -22,7 +23,6 @@ import { isBrushHandle } from '../brush/brush.js'
 import { clamp, orderedBounds } from '../brush/brush-selection.js'
 import { isPanHandle } from '../pan/pan.js'
 import { dragMode, touchActionFor } from '../../interaction/gesture-modes.js'
-import type { ScaleBinding } from '../../../scales/scale.js'
 
 const autoModeThreshold = 25
 type ZoomSelectionMode = Exclude<ZoomOptions['mode'], 'auto'>
