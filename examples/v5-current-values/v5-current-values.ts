@@ -78,4 +78,22 @@ missing.addEventListener('change', () =>
   interaction.update({ missing: missing.value as 'show' | 'hide' | 'nearest' }),
 )
 labels.addEventListener('change', () => selection.update({ showLabels: labels.checked }))
-window.addEventListener('pagehide', () => plot.destroy(), { once: true })
+
+const empty = createPlot(required<HTMLElement>('#empty'), {
+  scales: { time: plot.scales.time.scale, level: linearScale() },
+  axes: [
+    axis('time', { position: 'bottom' }),
+    axis('level', { position: 'left', label: 'Discharge', grid: true, whenEmpty: 'blank' }),
+  ],
+  marks: [line({ x: 'time', y: 'level', xValues: [], yValues: [] })],
+  plugins: [crossSectionSelect(undefined, undefined, { x: 'time' })],
+  margins: { top: 8, right: 16, bottom: 8, left: 8 },
+})
+window.addEventListener(
+  'pagehide',
+  () => {
+    plot.destroy()
+    empty.destroy()
+  },
+  { once: true },
+)

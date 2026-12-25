@@ -3,7 +3,7 @@ import { precisionFixed, formatLocale } from 'd3-format'
 import { scaleLinear, scaleBand, scaleUtc } from 'd3-scale'
 import { tickStep } from 'd3-array'
 import { select } from 'd3-selection'
-import type { AxisHandle, AxisOptions } from './axis.js'
+import { isBlankAxis, type AxisHandle, type AxisOptions } from './axis.js'
 import type { ScaleBinding, ScaleOptions, ScaleValue } from '../../scales/scale.js'
 import type { PlotLayout } from '../../layout/layout.js'
 import { zoneOffset, zonedParts } from '../../time/zoned-time.js'
@@ -310,7 +310,8 @@ export function renderClassicAxis(
   const renderer = factories[position](scale)
   const fitting =
     horizontal && fit ? { ...fit, position: scale, lineHeight: theme.fonts.tick.size } : undefined
-  configureTicks(renderer, binding, options, numeric, fitting)
+  if (isBlankAxis(handle, binding.scale)) renderer.tickValues([])
+  else configureTicks(renderer, binding, options, numeric, fitting)
   const local = svgElement('g', {
     transform: `translate(${plot.x},${plot.y})`,
     'font-size': '1em',

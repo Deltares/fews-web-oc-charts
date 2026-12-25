@@ -6,7 +6,7 @@ import {
 import { optionSignal } from '../../core/runtime.js'
 import type { ReadonlySignal } from '../../core/reactive.js'
 import { finiteNonnegative, validateKeys } from '../../core/validation.js'
-import type { ScaleValue } from '../../scales/scale.js'
+import { scaleStatus, type ScaleHandle, type ScaleValue } from '../../scales/scale.js'
 import { setSemantics, splitSemantics, type AxisSemanticOptions } from '../semantics.js'
 
 export type AxisSide = 'top' | 'right' | 'bottom' | 'left' | 'angular' | 'radial'
@@ -24,6 +24,12 @@ export interface AxisOptions {
    */
   gridDasharray?: string
   tickCount: number
+  /**
+   * What to draw while the scale has neither data nor a configured `domain` or `defaultDomain`.
+   * 'domain' (the default) shows its fallback domain, such as 0 to 1. 'blank' leaves out the
+   * ticks, their labels and the gridlines; the axis line and its label stay.
+   */
+  whenEmpty: 'domain' | 'blank'
   labelAngle: number
   locale?: string
   timeZone?: string
@@ -47,6 +53,11 @@ export interface AxisHandle {
 const handles = new WeakSet<object>()
 const validators = new WeakMap<AxisHandle, Set<(options: Readonly<AxisOptions>) => void>>()
 export const isAxisHandle = (value: object): value is AxisHandle => handles.has(value)
+
+/** Whether the axis leaves out its ticks, because its scale has no data or configured domain. */
+export function isBlankAxis(axis: AxisHandle, scale: ScaleHandle): boolean {
+  return axis.options.get().resolved.whenEmpty === 'blank' && scaleStatus(scale).empty.get()
+}
 
 export function validateAxisUpdates(
   handle: AxisHandle,
@@ -99,6 +110,7 @@ export function axis(
     'grid',
     'gridDasharray',
     'tickCount',
+    'whenEmpty',
     'labelAngle',
     'locale',
     'timeZone',
@@ -115,6 +127,7 @@ export function axis(
       unit: '',
       grid: false,
       tickCount: 6,
+      whenEmpty: 'domain',
       labelAngle: 0,
     }),
     validate(options) {
@@ -124,6 +137,9 @@ export function axis(
       validateCrossAt(options.crossAt)
       if (!['top', 'right', 'bottom', 'left', 'angular', 'radial'].includes(options.position)) {
         throw new Error('axis.position must be a cartesian side, angular or radial.')
+      }
+      if (!['domain', 'blank'].includes(options.whenEmpty)) {
+        throw new Error('axis.whenEmpty must be domain or blank.')
       }
       finiteNonnegative(options.tickCount, 'axis.tickCount')
       if (!Number.isInteger(options.tickCount) || options.tickCount === 0) {

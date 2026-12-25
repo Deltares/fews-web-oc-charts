@@ -79,7 +79,7 @@ const plot = createPlot(host, {
 
 function updateStatus() {
   const series = traces.selectedOptions[0].textContent?.toLowerCase() ?? 'selected series'
-  status.textContent = `${series} at ${new Date(selection.value.get()).toISOString()}`
+  status.textContent = `${series} at ${new Date(selection.value.get()!).toISOString()}`
 }
 
 draggable.addEventListener('change', () => selection.update({ draggable: draggable.checked }))
