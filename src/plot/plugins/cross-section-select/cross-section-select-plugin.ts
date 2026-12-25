@@ -9,9 +9,7 @@ import {
   isCrossSectionMark,
   isCrossSectionSelectHandle,
   notifyCrossSectionChange,
-  noResult,
   connectCrossSection,
-  type CrossSectionResult,
   validateCrossSectionSelectUpdates,
   type CrossSectionMark,
   type CrossSectionPoint,
@@ -217,9 +215,10 @@ function labelText(
 }
 
 interface FoundSample {
-  readonly sample: CrossSectionSample
   /** Undefined when nothing is drawn for the series. */
   readonly point: CrossSectionPoint | undefined
+  /** Makes the entry for `samples`; only on request, because it can have to format a value. */
+  readonly sample: () => CrossSectionSample
 }
 
 /** Finds what a series has at the selection; undefined for a hidden series. */
@@ -233,20 +232,18 @@ function findSample(
   const xScale = context.scales[mark.x]
   const yScale = context.scales[mark.y]
   if (!xScale || !yScale) return undefined
-  // The same rule as in the tooltip, so that they never say different things about a series.
   const nearby = pointSampleAt(mark, value, { x: xScale, y: yScale }, options.tolerance)
   if (!nearby) return undefined
   const points = markValues(mark)
   const { length, xAt, yAt } = points
   const low = firstAtOrAfter(value, length, xAt)
-  const sample = drawnSample(nearby, low, points, options, () => {
+  const drawn = drawnSample(nearby, low, points, options, () => {
     if (low >= length) return undefined
     const logY = yScale.scale.kind === 'log'
     return interpolated(value, low, xAt, yAt, (x) => xScale.project(x), logY)
   })
-  const found = projectable(sample, xScale, yScale) ? sample : undefined
+  const found = projectable(drawn, xScale, yScale) ? drawn : undefined
   const { state } = nearby
-  const text = found && labelText(mark, found, yScale, options.formatValue)
   // The end of the series can be scrolled out of view, unlike the selection itself.
   const shown =
     inView &&
@@ -254,32 +251,33 @@ function findSample(
     inDomain(found.yValue, yScale) &&
     (!found.ended || inDomain(found.xValue, xScale))
   const id = isLineMark(mark) ? mark.id : mark.options.get().resolved.id
+  const text = (current: NumericSample) => labelText(mark, current, yScale, options.formatValue)
+  const point: CrossSectionPoint | undefined = shown
+    ? Object.freeze({
+        id,
+        mark,
+        index: found.index,
+        x: xScale.project(found.xValue),
+        y: yScale.project(found.yValue),
+        value: text(found),
+        data: Object.freeze({ x: found.xValue, y: found.yValue }),
+        ...(found.ended && { ended: true }),
+      })
+    : undefined
   const outside = { ended: nearby.last, notStarted: nearby.next, value: undefined, gap: undefined }
   const end = outside[state]
-  return {
-    sample: Object.freeze({
+  const sample = () =>
+    Object.freeze({
       id,
       name: nameOf(mark, context),
       mark,
       state,
       x: found?.xValue ?? (end === undefined ? undefined : Number(xAt(end))),
       y: found?.yValue,
-      value: text,
+      value: point?.value ?? (found && text(found)),
       shown,
-    }),
-    point: shown
-      ? Object.freeze({
-          id,
-          mark,
-          index: found.index,
-          x: xScale.project(found.xValue),
-          y: yScale.project(found.yValue),
-          value: text!,
-          data: Object.freeze({ x: found.xValue, y: found.yValue }),
-          ...(found.ended && { ended: true }),
-        })
-      : undefined,
-  }
+    })
+  return { point, sample }
 }
 
 /** The name that a tooltip without own `marks` shows. */
@@ -355,34 +353,44 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
     labelLayer.replaceChildren()
   }
 
-  function findResult(): CrossSectionResult {
+  function findSamples(): readonly FoundSample[] {
     const options = handle.options.get().resolved
     const value = handle.value.get()
     const xBinding = binding()
-    if (value === undefined || !xBinding || !hasPlace(xBinding)) return noResult
+    if (value === undefined || !xBinding || !hasPlace(xBinding)) return []
     const inView = inDomain(value, xBinding)
-    const found = marksForRender(options, context.options.get().resolved.marks)
+    return marksForRender(options, context.options.get().resolved.marks)
       .map((mark) => findSample(mark, value, inView, context, options))
       .filter((item) => item !== undefined)
-    return Object.freeze({
-      points: Object.freeze(found.map(({ point }) => point).filter((point) => point !== undefined)),
-      samples: Object.freeze(found.map(({ sample }) => sample)),
-    })
   }
 
-  let lastResult = noResult
+  let lastFound: readonly FoundSample[] = []
   /** A failing formatter is kept, so that only drawing reports it. */
   const found = context.scope.run(() =>
-    reactive.computed<{ readonly result: CrossSectionResult; readonly error?: Error }>(() => {
+    reactive.computed<{ readonly series: readonly FoundSample[]; readonly error?: Error }>(() => {
       // A plot that does not draw keeps what it shows.
-      if (context.suspended.get()) return { result: lastResult }
+      if (context.suspended.get()) return { series: lastFound }
       try {
-        lastResult = findResult()
-        return { result: lastResult }
+        lastFound = findSamples()
+        return { series: lastFound }
       } catch (error) {
-        return { result: noResult, error: error as Error }
+        return { series: [], error: error as Error }
       }
     }),
+  )
+  const points = context.scope.run(() =>
+    reactive.computed(() =>
+      Object.freeze(
+        found
+          .get()
+          .series.map(({ point }) => point)
+          .filter((point) => point !== undefined),
+      ),
+    ),
+  )
+  // Not read by the plot itself, so without a reader no values out of view are formatted.
+  const samples = context.scope.run(() =>
+    reactive.computed(() => Object.freeze(found.get().series.map(({ sample }) => sample()))),
   )
 
   function render() {
@@ -393,14 +401,13 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
     const plot = context.regions.get().plot
     const size = context.size.get()
     const theme = context.theme.get()
-    const { result, error } = found.get()
+    const { error } = found.get()
     if (error) throw error
     if (value === undefined || !xBinding || !hasPlace(xBinding) || !inDomain(value, xBinding)) {
       hide()
       return
     }
     const x = xBinding.project(value)
-    const { points } = result
     const labelBoxes = plotLabelBoxes(context.element)
     const now = labelBoxes.now.get()
     const obstacles = [...(now?.fixed ? [now.box] : []), ...labelBoxes.markers.get()]
@@ -444,8 +451,9 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
     stemLayer.replaceChildren()
     pointLayer.replaceChildren()
     labelLayer.replaceChildren()
-    if (!points.length) return
-    renderCrossSectionLabels(points, {
+    const drawn = points.get()
+    if (!drawn.length) return
+    renderCrossSectionLabels(drawn, {
       context,
       options,
       theme,
@@ -535,10 +543,8 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
   )
   current()
   const disconnect = connectCrossSection(handle, {
-    get: () => found.get().result,
-    get version() {
-      return found.version
-    },
+    points: () => points.get(),
+    samples: () => samples.get(),
   })
   context.scope.run(() => reactive.effect(render))
   return {

@@ -330,9 +330,14 @@ function pixelReach(x: ScaleBinding, position: number) {
   return { precision: duration(POINTER_PRECISION), reach: duration(END_REACH) }
 }
 
+/** Dates are whole milliseconds, so a fraction is only rounding, as of a time from a pixel. */
+const TIME_PRECISION = 0.5
+
 /**
- * What a line or series has at `time`, by the same rule as in the tooltip, with indices in its
- * data; undefined when it is hidden. A `tolerance` replaces the rule by a fixed distance.
+ * What a line or series has at exactly `time`, with indices in its data; undefined when it is
+ * hidden. The rule is that of the tooltip, without its tolerances in pixels: those are for a
+ * pointer, and would make the state depend on the zoom. A `tolerance` replaces the rule by a
+ * fixed distance.
  */
 export function pointSampleAt(
   mark: PointMark,
@@ -343,10 +348,9 @@ export function pointSampleAt(
   const points = pointRows(mark, y)
   if (!points) return undefined
   const { rows, dataIndex } = points
-  const { precision, reach } = pixelReach(x, x.project(time))
   const { state, index, last, next } =
     tolerance === undefined
-      ? sampleRows(time, rows, precision, reach)
+      ? sampleRows(time, rows, x.scale.kind === 'time' ? TIME_PRECISION : 0)
       : sampleWithin(time, rows, tolerance)
   const inData = (row: number | undefined) => (row === undefined ? undefined : dataIndex(row))
   return { state, index: inData(index), last: inData(last), next: inData(next) }

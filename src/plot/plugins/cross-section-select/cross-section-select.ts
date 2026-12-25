@@ -29,16 +29,15 @@ export interface CrossSectionSelectOptions {
   /**
    * What to show for a series without a value at the selection. `last` (the default) shows the
    * first point at or after the selection, and falls back to the last valid point, as if its
-   * value were current. The other modes find the value like the tooltip does: the nearest one, at
-   * most half a step away, and none before the start or after the end of the series, except within
-   * 4 pixels. For a series that ended before the selection, `ended` then shows an open marker at
+   * value were current. The other modes show the nearest value, at most half a step away, and none
+   * exactly on a missing value, before the start or after the end of the series. For a series that ended before the selection, `ended` then shows an open marker at
    * its last valid point with a muted label, and `hide` shows nothing. A gap, and a series that
    * has not started yet, show nothing in both.
    */
   missing: CrossSectionMissing
   /**
    * How far from the selection the nearest valid point still counts as current, in x units
-   * (milliseconds on a time scale), inclusive. By default the rule of the tooltip counts. Does not
+   * (milliseconds on a time scale), inclusive. By default that is half a step. Does not
    * change what `missing: 'last'` draws.
    */
   tolerance?: number
@@ -132,7 +131,8 @@ export interface CrossSectionSelectHandle {
   readonly currentData: ReadonlySignal<readonly CrossSectionPoint[]>
   /**
    * One entry per visible series in `marks`, also without a value at the selection; empty when
-   * nothing is selected. Changes in the same frame as the plot.
+   * nothing is selected. Changes in the same frame as the plot. The state depends only on the data
+   * and the selected value, not on the zoom.
    */
   readonly samples: ReadonlySignal<readonly CrossSectionSample[]>
   update(patch: OptionPatch<CrossSectionSelectOptions>): void
@@ -148,15 +148,15 @@ const validators = new WeakMap<
   CrossSectionSelectHandle,
   Set<(options: Readonly<CrossSectionSelectOptions>, value: number | undefined) => void>
 >()
-/** What a plot finds at the selection. */
-export interface CrossSectionResult {
-  readonly points: readonly CrossSectionPoint[]
-  readonly samples: readonly CrossSectionSample[]
+/** Reads what a plot finds at the selection. */
+export interface CrossSectionSource {
+  points(this: void): readonly CrossSectionPoint[]
+  samples(this: void): readonly CrossSectionSample[]
 }
 
 const connections = new WeakMap<
   CrossSectionSelectHandle,
-  (source: ReadonlySignal<CrossSectionResult>) => () => void
+  (source: CrossSectionSource) => () => void
 >()
 const handleCallbacks = new WeakMap<
   CrossSectionSelectHandle,
@@ -209,11 +209,6 @@ function sameItem<T extends object>(left: T, right: T) {
 /** Whether two lists have the same content, so there is nothing to report. */
 const sameItems = <T extends object>(left: readonly T[], right: readonly T[]) =>
   left.length === right.length && left.every((item, index) => sameItem(item, right[index]))
-
-export const noResult: CrossSectionResult = Object.freeze({
-  points: Object.freeze([]),
-  samples: Object.freeze([]),
-})
 
 /** A view that keeps the same list, and version, for as long as its content is the same. */
 function stableView<T extends object>(read: () => readonly T[]): ReadonlySignal<readonly T[]> {
@@ -270,9 +265,9 @@ export function crossSectionSelect(
     (options: Readonly<CrossSectionSelectOptions>, value: number | undefined) => void
   >()
   const value = reactive.signal(first)
-  const sources = reactive.signal<readonly ReadonlySignal<CrossSectionResult>[]>([])
+  const sources = reactive.signal<readonly CrossSectionSource[]>([])
   // Derived, not published by the plot, so subscribers get a change in the frame that draws it.
-  const result = () => sources.get().at(-1)?.get() ?? noResult
+  const source = () => sources.get().at(-1)
   const state = createOptionState<CrossSectionSelectOptions>(initial, {
     defaults: () => ({
       x: 'x',
@@ -331,8 +326,8 @@ export function crossSectionSelect(
         return value.version
       },
     }),
-    currentData: stableView(() => result().points),
-    samples: stableView(() => result().samples),
+    currentData: stableView(() => source()?.points() ?? []),
+    samples: stableView(() => source()?.samples() ?? []),
     update(patch: OptionPatch<CrossSectionSelectOptions>) {
       validateKeys(patch, optionKeys, 'crossSectionSelect')
       if (state.update(patch)) optionState.publish()
@@ -346,9 +341,9 @@ export function crossSectionSelect(
   })
   handles.add(handle)
   validators.set(handle, consumers)
-  connections.set(handle, (source) => {
-    sources.update((current) => [...current, source])
-    return () => sources.update((current) => current.filter((item) => item !== source))
+  connections.set(handle, (added) => {
+    sources.update((current) => [...current, added])
+    return () => sources.update((current) => current.filter((item) => item !== added))
   })
   handleCallbacks.set(handle, callback)
   return handle
@@ -357,7 +352,7 @@ export function crossSectionSelect(
 /** Lets a handle read what a plot finds; returns a disposer. */
 export function connectCrossSection(
   handle: CrossSectionSelectHandle,
-  source: ReadonlySignal<CrossSectionResult>,
+  source: CrossSectionSource,
 ): () => void {
   const connect = connections.get(handle)
   if (!connect) throw new Error('Expected a cross-section select handle.')

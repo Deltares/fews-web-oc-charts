@@ -9,7 +9,6 @@ import {
   series,
   subscribe,
   timeScale,
-  tooltip,
   type CrossSectionSelectHandle,
   type CrossSectionSelectOptions,
   type Plot,
@@ -105,51 +104,6 @@ describe('series that have not started at the selection', () => {
     },
   )
 
-  test('are marked within a marker radius of the first value, like the tooltip', async () => {
-    const interaction = tooltip({ missing: 'show', formatMissing: ({ state }) => state })
-    const selection = crossSectionSelect(at(5), undefined, { x: 't', missing: 'ended' })
-    const { plot } = await setup(5, {}, { plugins: [selection, interaction] })
-    const { t } = plot.scales
-    const rect = plot.element.getBoundingClientRect()
-    for (const [pixels, state] of [
-      [3, 'value'],
-      [6, 'notStarted'],
-    ] as const) {
-      const x = t.project(at(6)) - pixels
-      plot.element.dispatchEvent(
-        new PointerEvent('pointermove', {
-          clientX: rect.left + x,
-          clientY: rect.top + 100,
-          isPrimary: true,
-        }),
-      )
-      selection.setValue(Number(t.invert(x)))
-      await frames()
-      expect(states(selection).late).toBe(state)
-      expect(markers(plot).includes('late')).toBe(state === 'value')
-      const row = [
-        ...document.querySelectorAll<HTMLElement>('[data-layer="tooltip"] [data-tooltip-entry]'),
-      ].find((node) => node.textContent?.startsWith('late'))
-      expect(row?.dataset.tooltipState).toBe(state)
-    }
-  })
-
-  test('never count for more than half a step before the first value', async () => {
-    // A step is 2 pixels wide here.
-    const dense = line({
-      id: 'dense',
-      x: 't',
-      y: 'q',
-      xValues: Array.from({ length: 60 }, (_, index) => at(5 + index / 30)),
-      yValues: Array.from({ length: 60 }, () => 5),
-    })
-    const { selection } = await setup(5 - 0.8 / 60, {}, { marks: [dense] })
-    expect(states(selection).dense).toBe('value')
-    selection.setValue(at(5 - 2 / 60))
-    await frames()
-    expect(states(selection).dense).toBe('notStarted')
-  })
-
   test('still count within an explicit tolerance, and by default show their first value', async () => {
     const { plot, selection } = await setup(5.5, { tolerance: hour })
     expect(states(selection).late).toBe('value')
@@ -176,38 +130,95 @@ describe('the rule for a current value', () => {
     unordered: [[5, 2, 3, 4, 7]],
   }
 
-  test.each(Object.keys(shapes))('is that of the tooltip: %s', async (id) => {
-    const [hours, values = hours.map((_, index) => index / 2)] = shapes[id]
-    const mark = line({ id, x: 't', y: 'q', xValues: hours.map(at), yValues: values })
-    const { plot, selection } = await setup(0, { showLabels: false }, { marks: [mark] })
-    const { scales } = plot
-    const seen = new Set<string>()
-    for (let x = 0; x <= 600; x += 1) {
-      const [expected] = timeSamples(mark, { scales, point: { x, y: 0 } })!
-      selection.setValue(Number(scales.t.invert(x)))
-      const [sample] = selection.samples.get()
-      seen.add(sample.state)
-      expect([x, sample.state]).toEqual([x, expected.state])
-      if (expected.state === 'value') {
-        expect(sample).toMatchObject({ x: expected.hit!.x, y: expected.hit!.y, shown: true })
-        expect(selection.currentData.get()[0].index).toBe(expected.hit!.index)
-      } else if (expected.state === 'ended') expect(sample.x).toBe(expected.lastX)
-      else if (expected.state === 'notStarted') expect(sample.x).toBe(expected.nextX)
-    }
-    expect([...seen]).toEqual(expect.arrayContaining(['notStarted', 'value', 'ended']))
-  })
+  test.each(Object.keys(shapes))(
+    'is that of the tooltip, up to its reach in pixels: %s',
+    async (id) => {
+      const [hours, values = hours.map((_, index) => index / 2)] = shapes[id]
+      const mark = line({ id, x: 't', y: 'q', xValues: hours.map(at), yValues: values })
+      const { plot, selection } = await setup(0, { showLabels: false }, { marks: [mark] })
+      const { scales } = plot
+      const seen = new Set<string>()
+      for (let x = 0; x <= 600; x += 1) {
+        const [expected] = timeSamples(mark, { scales, point: { x, y: 0 } })!
+        selection.setValue(Number(scales.t.invert(x)))
+        const [sample] = selection.samples.get()
+        seen.add(sample.state)
+        if (sample.state !== expected.state) {
+          // The pointer is near a value that the selection is just outside of.
+          expect([x, expected.state]).toEqual([x, 'value'])
+          expect(Math.abs(scales.t.project(expected.hit!.x as number) - x)).toBeLessThanOrEqual(4)
+          continue
+        }
+        if (expected.state === 'value') {
+          expect(sample).toMatchObject({ x: expected.hit!.x, y: expected.hit!.y, shown: true })
+          expect(selection.currentData.get()[0].index).toBe(expected.hit!.index)
+        } else if (expected.state === 'ended') expect(sample.x).toBe(expected.lastX)
+        else if (expected.state === 'notStarted') expect(sample.x).toBe(expected.nextX)
+      }
+      expect([...seen]).toEqual(expect.arrayContaining(['notStarted', 'value', 'ended']))
+    },
+  )
 
-  test('ends a series just after its last value, also when interpolating', async () => {
-    const { plot, selection } = await setup(5, { interpolate: true }, { marks: [marks()[1]] })
-    const { t } = plot.scales
-    const last = t.project(at(2))
-    for (const [pixels, state] of [
-      [3, 'value'],
-      [6, 'ended'],
-    ] as const) {
-      selection.setValue(Number(t.invert(last + pixels)))
-      expect(selection.samples.get()[0]).toMatchObject({ state, x: at(2), y: 3 })
-      expect(selection.currentData.get()[0].ended).toBe(state === 'ended' ? true : undefined)
+  // A pixel is 75 seconds, half an hour and two hours.
+  test.each([12.5, 300, 1200])('does not depend on the zoom: %d hours in view', async (hours) => {
+    const minute = 60_000
+    const nullRow = line({
+      id: 'null row',
+      x: 't',
+      y: 'q',
+      xValues: Array.from({ length: 41 }, (_, row) => at(5) + row * 1.5 * minute),
+      yValues: Array.from({ length: 41 }, (_, row) => (row === 20 ? null : row / 10)),
+    })
+    const missing = at(5) + 30 * minute
+    for (const interpolate of [false, true]) {
+      for (const mode of ['ended', 'hide', 'last'] as const) {
+        const { plot, selection } = await setup(
+          0,
+          { missing: mode, interpolate },
+          {
+            marks: [nullRow],
+            scales: {
+              t: timeScale({ domain: [at(0), at(hours)], timeZone: 'UTC' }),
+              q: linearScale({ domain: [0, 10] }),
+            },
+          },
+        )
+        const sample = (time: number) => {
+          selection.setValue(time)
+          return selection.samples.get()[0]
+        }
+        expect(sample(missing).state).toBe('gap')
+        if (mode !== 'last') {
+          expect(selection.currentData.get()).toEqual([])
+          expect(sample(missing).x).toBeUndefined()
+          // Between two values the nearest one, at its own time.
+          const between = sample(at(5) + 0.5 * minute)
+          if (!interpolate) expect(between).toMatchObject({ state: 'value', x: at(5), y: 0 })
+        }
+        // Within a millisecond is rounding, as of a time that comes from a pixel.
+        for (const [time, state] of [
+          [at(5) - 1, 'notStarted'],
+          [at(5) - 0.01, 'value'],
+          [at(5), 'value'],
+          [missing + 0.9 * minute, 'value'],
+          [at(6), 'value'],
+          [at(6) + 0.01, 'value'],
+          [at(6) + 1, 'ended'],
+          [at(6) + 15 * minute, 'ended'],
+        ] as const) {
+          expect([time - at(5), sample(time).state]).toEqual([time - at(5), state])
+        }
+        selection.setValue(at(6) + minute)
+        await frames()
+        expect(markers(plot)).toHaveLength(
+          mode === 'hide' || (mode === 'last' && interpolate) ? 0 : 1,
+        )
+        const open = plot.element.querySelectorAll('[data-cross-section-ended]')
+        expect(open).toHaveLength(mode === 'ended' ? 1 : 0)
+        // Keeps the next plot in view, because others do not draw.
+        plot.element.parentElement!.remove()
+        plots.pop()!.destroy()
+      }
     }
   })
 
@@ -255,6 +266,51 @@ describe('the rule for a current value', () => {
       expect(reads / long.length).toBeLessThan(200)
     },
   )
+})
+
+describe('formatting', () => {
+  test('happens only for values that are drawn or read', async () => {
+    const formatValue = vi.fn((value: number) => value.toFixed(1))
+    const { plot, selection } = await setup(5, { formatValue })
+    expect(new Set(formatValue.mock.calls.map(([value]) => value))).toEqual(new Set([5, 3]))
+    formatValue.mockClear()
+    plot.scales.t.scale.update({ domain: [at(6), at(9)] })
+    selection.setValue(at(4))
+    await frames()
+    expect(selection.currentData.get()).toEqual([])
+    expect(formatValue).not.toHaveBeenCalled()
+    expect(selection.samples.get()[0]).toMatchObject({ y: 4, value: '4.0', shown: false })
+    expect(formatValue).toHaveBeenCalled()
+  })
+
+  test('that fails out of view does not stop the plot, and is told to a reader', async () => {
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const formatValue = vi.fn((value: number) => {
+      if (value > 8) throw new Error('Too high')
+      return String(value)
+    })
+    const { plot, selection } = await setup(
+      5,
+      { formatValue },
+      {
+        marks: [marks()[0]],
+        scales: {
+          t: timeScale({ domain: [at(0), at(8)], timeZone: 'UTC' }),
+          q: linearScale({ domain: [0, 10] }),
+        },
+      },
+    )
+    selection.setValue(at(9))
+    await frames()
+    const layer = plot.element.querySelector('[data-layer="cross-section-select"]')
+    expect(layer?.getAttribute('display')).toBe('none')
+    expect(report).not.toHaveBeenCalled()
+    expect(() => selection.samples.get()).toThrow('Too high')
+    selection.setValue(at(3))
+    await frames()
+    expect(markers(plot)).toEqual(['whole'])
+    expect(selection.samples.get()[0]).toMatchObject({ value: '3' })
+  })
 })
 
 describe('samples at the selection', () => {
