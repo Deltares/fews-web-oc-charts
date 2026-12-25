@@ -9,6 +9,7 @@ import { svgElement } from '../../rendering/svg.js'
 import type { LabelBox } from '../label-boxes.js'
 import type { PlotContext } from '../plugin-definition.js'
 import type { CrossSectionPoint, CrossSectionSelectOptions } from './cross-section-select.js'
+import { columnTops } from './label-column.js'
 
 const LABEL_GAP = 4
 /** Horizontal distance between a point and its label. */
@@ -315,11 +316,11 @@ export function renderCrossSectionLabels(
   }
   if (!options.showLabels) return
 
-  const rangeOf = ({ height }: Label) =>
+  const rangeOf = (height: number) =>
     [plot.y, Math.max(plot.y, plot.y + plot.height - height)] as const
   /** The position level with the points of the label, as far as the plot allows. */
   function targetTop(label: Label) {
-    const [low, high] = rangeOf(label)
+    const [low, high] = rangeOf(label.height)
     const ys = label.rows.map((row) => row.points[0].y)
     const middle = (Math.min(...ys) + Math.max(...ys)) / 2
     return Math.max(low, Math.min(high, middle - label.height / 2))
@@ -351,14 +352,26 @@ export function renderCrossSectionLabels(
       label: createLabel([{ value: point.value, points: [point] }], labelContext),
     }))
     .sort((a, b) => a.point.y - b.point.y)
+  const sides: Record<'left' | 'right', Label[]> = { left: [], right: [] }
   for (const { point, label } of currentLabels) {
     const right = point.x + LABEL_OFFSET
     const left = point.x - LABEL_OFFSET - label.width
-    label.left = right + label.width > plot.x + plot.width && left >= plot.x ? left : right
-    const target = targetTop(label)
-    label.top =
-      freeTop(label.left, label.width, label.height, target, rangeOf(label), boxes) ?? target
-    finish(label)
+    const side = right + label.width > plot.x + plot.width && left >= plot.x ? 'left' : 'right'
+    label.left = side === 'left' ? left : right
+    sides[side].push(label)
+  }
+  // On each side the labels have the order of their points, so their stems don't cross.
+  for (const labels of [sides.right, sides.left]) {
+    const tops = columnTops(
+      labels.map((label) => ({ ...label, target: targetTop(label) })),
+      rangeOf,
+      [boxes, obstacles],
+      LABEL_GAP,
+    )
+    labels.forEach((label, index) => {
+      label.top = tops[index]
+      finish(label)
+    })
   }
 
   // Labels of ended series give way: away from the selection first, and left out when crowded.
@@ -372,7 +385,7 @@ export function renderCrossSectionLabels(
       .filter((left) => left >= plot.x && left + label.width <= plot.x + plot.width)
       .map((left) => ({
         left,
-        top: freeTop(left, label.width, label.height, target, rangeOf(label), boxes),
+        top: freeTop(left, label.width, label.height, target, rangeOf(label.height), boxes),
       }))
       .find(({ top }) => top !== undefined && Math.abs(top - target) <= maxShift)
     if (position?.top === undefined) return false
