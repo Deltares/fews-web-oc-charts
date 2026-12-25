@@ -118,7 +118,7 @@ function* dayMultiples(
 function* coarser(first: Ticks, fitting: TickFitting) {
   const { count, days } = fitting
   // The tick sets skip the steps between two days and a week.
-  const daily = days && stepOf(first) < 4.5 * DAY ? days.ticks() : undefined
+  const daily = days && stepOf(first) < 8 * DAY ? days.ticks() : undefined
   let pending = daily
   for (let next = count - 1; next > 0; next -= 1) {
     const ticks = fitting.ticks(next)
@@ -178,6 +178,11 @@ export function fitTickLabels(fitting: TickFitting): Ticks {
     if (!result) continue
     if (result.length > 1) return take(ticks, result)
     single ??= result
+  }
+  // A remembered step that no longer leaves two labels is forgotten.
+  if (memory?.step !== undefined) {
+    memory.step = undefined
+    return fitTickLabels(fitting)
   }
   return single ?? thinned(first, fitting)
 }
