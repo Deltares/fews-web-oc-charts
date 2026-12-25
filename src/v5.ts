@@ -49,6 +49,7 @@ export type {
   ZoomMode,
   ZoomOptions,
   ZoomResetMode,
+  ZoomState,
   ZoomWheelMode,
 } from './plot/plugins/zoom/zoom.js'
 export { pan } from './plot/plugins/pan/pan-plugin.js'

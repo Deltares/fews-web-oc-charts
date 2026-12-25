@@ -1,10 +1,16 @@
 import { registerPlugin } from '../plugins.js'
 import type { OptionPatch } from '../../../core/options.js'
-import { pauseScaleAutoscale, type ScaleHandle, type ScaleValue } from '../../../scales/scale.js'
+import {
+  pauseScaleAutoscale,
+  scaleStatus,
+  type ScaleHandle,
+  type ScaleValue,
+} from '../../../scales/scale.js'
 import { reactive, withSource } from '../../../core/runtime.js'
 import { matchesModifierKey } from '../../../Utils/modifierKey.js'
 import type { PlotContext, PluginDefinition } from '../plugin-definition.js'
 import {
+  connectZoomTarget,
   isZoomHandle,
   type ZoomHandle,
   type ZoomOptions,
@@ -31,7 +37,10 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
       { scale, domain: scale.options.get().explicit.domain },
     ]),
   )
-  const toggledDomains = new Map<string, readonly ScaleValue[]>()
+  const toggledDomains = new Map<
+    string,
+    { readonly domain: readonly ScaleValue[]; readonly zoomed: boolean }
+  >()
   let toggled = false
   const layer = svgElement('g', { 'data-layer': 'zoom', 'pointer-events': 'none' })
   const selection = svgElement('rect', {
@@ -292,27 +301,74 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
   function resetScale(reset: string, name: string, binding: ScaleBinding) {
     if (reset === 'toggle' && toggled) {
       const previous = toggledDomains.get(name)
-      if (previous) withSource('reset', () => binding.scale.update({ domain: previous }))
+      if (previous?.zoomed) scaleStatus(binding.scale).restoreZoom(previous.domain)
+      else if (previous) {
+        withSource('reset', () => binding.scale.update({ domain: previous.domain }))
+      }
       toggledDomains.delete(name)
       return
     }
-    if (reset === 'toggle') toggledDomains.set(name, binding.scale.domain.get())
+    if (reset === 'toggle') toggledDomains.set(name, zoomedDomain(binding.scale))
+    resetHome(reset, name, binding)
+  }
+
+  const zoomedDomain = (scale: ScaleHandle) => ({
+    domain: scale.domain.get(),
+    zoomed: scaleStatus(scale).zoomed.get(),
+  })
+
+  function resetHome(reset: string, name: string, binding: ScaleBinding) {
     const initial = initialDomains.get(name)
     const domain =
       reset === 'initial' && initial?.scale === binding.scale ? initial?.domain : undefined
     withSource('reset', () => binding.scale.update({ domain }))
   }
 
+  function resetAxes(mode: ZoomOptions['mode']) {
+    const axes = new Set<'x' | 'y'>()
+    if (mode === 'auto' || mode.includes('x')) axes.add('x')
+    if (mode === 'auto' || mode.includes('y')) axes.add('y')
+    return axes
+  }
+
+  const disconnect = connectZoomTarget(handle, {
+    scales: () =>
+      Object.entries(context.options.get().resolved.scales)
+        .filter(
+          ([name, scale]) => scale.kind !== 'band' && ['x', 'y'].includes(context.direction(name)),
+        )
+        .map(([name, scale]) => ({ name, scale })),
+    prepareReset() {
+      const { mode, reset } = handle.options.get().resolved
+      const axes = resetAxes(mode)
+      const plan = zoomableScales(new Set(['x', 'y'])).map((item) => ({
+        ...item,
+        before: zoomedDomain(item.binding.scale),
+      }))
+      return () => {
+        finish()
+        toggledDomains.clear()
+        for (const { name, binding, orientation, before } of plan) {
+          if (axes.has(orientation) || before.zoomed) {
+            if (reset === 'toggle') toggledDomains.set(name, before)
+            resetHome(reset, name, binding)
+          } else if (binding.scale.options.get().resolved.follow === undefined) {
+            // A box zoom holds the range of the other axis; let it follow the data again.
+            withSource('reset', () => binding.scale.update({}))
+          }
+        }
+        toggled = reset === 'toggle'
+      }
+    },
+  })
+
   context.on('dblclick', (event) => {
     if (event.button !== 0) return
     const config = handle.options.get().resolved
     if (!context.locate(event)?.inside) return
     finish()
-    const axes = new Set<'x' | 'y'>()
-    const mode = config.mode === 'auto' ? 'xy' : config.mode
-    if (mode.includes('x')) axes.add('x')
-    if (mode.includes('y')) axes.add('y')
-    for (const { name, binding } of zoomableScales(axes)) resetScale(config.reset, name, binding)
+    for (const { name, binding } of zoomableScales(resetAxes(config.mode)))
+      resetScale(config.reset, name, binding)
     toggled = config.reset === 'toggle' && !toggled
     event.preventDefault()
   })
@@ -320,6 +376,7 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
   return {
     destroy() {
       finish()
+      disconnect()
       layer.remove()
       if (
         appliedTouchAction === undefined ||
