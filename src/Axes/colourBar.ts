@@ -15,15 +15,20 @@ export interface ColourMapValue {
 export type ColourMap = ColourMapValue[]
 
 /**
- * A single value in a colour map
+ * Options for configuring a {@link ColourBar}.
  */
 export interface ColourBarOptions {
-  /** The lower value of this segment */
+  /** Interpolate segment colours with linear gradients instead of solid bands. */
   useGradients: boolean
-  /** Colour associated with this segment */
+  /** Side of the bar on which the axis ticks are drawn. */
   position: AxisPosition
   title?: string
   type: string
+  /**
+   * Approximate number of ticks to display (`5` by default for `type: 'nonlinear'`).
+   * On nonlinear colour bars, `0` omits all labels, and `1` (or `2`) labels both endpoints
+   * (or the single value when the colour map has only one entry).
+   */
   ticks?: number
   tickValues?: number[] | Date[]
 }
@@ -55,27 +60,21 @@ function selectStepIndices(
     if (i + step < last && collides(i, i + step)) return undefined
     indices.push(i)
   }
-  while (indices.length > 1) {
-    const previous = indices.at(-1)!
-    if (last - previous > step / 2 && !collides(previous, last)) break
+  while (indices.length > 1 && collides(indices.at(-1)!, last)) {
     indices.pop()
   }
   return [...indices, last]
 }
 
-function preferEvenStep(
-  last: number,
-  startStep: number,
-  selection: number[],
-  collides: (i: number, j: number) => boolean,
-): number[] {
-  if (last % startStep === 0) return selection
-  for (let step = startStep + 1; step <= last; step += 1) {
-    if (last % step !== 0) continue
-    const candidate = selectStepIndices(last, step, collides)
-    if (candidate && candidate.length >= selection.length - 1) return candidate
+function createNonlinearScale(tickValues: number[], sizeAlongAxis: number, isHorizontal: boolean) {
+  const scale = d3.scaleLinear()
+  if (tickValues.length === 1) {
+    const range = isHorizontal ? [0, sizeAlongAxis] : [sizeAlongAxis, 0]
+    return scale.domain([tickValues[0], tickValues[0]]).range(range)
   }
-  return selection
+  const range = tickValues.map((_d, i) => (i * sizeAlongAxis) / (tickValues.length - 1))
+  if (!isHorizontal) range.reverse()
+  return scale.domain(tickValues).range(range)
 }
 
 /**
@@ -207,19 +206,14 @@ export class ColourBar {
 
   private createScale() {
     const tickValues = this.colourMap.map((val: ColourMapValue) => val.lowerValue)
-    const scale = d3.scaleLinear()
-    if (this.options.type === 'nonlinear' && tickValues.length > 1) {
-      let range = tickValues.map((_d, i) => {
-        return (i * this.sizeAlongAxis) / (tickValues.length - 1)
-      })
-      if (!this.isHorizontal) range = range.reverse()
-      scale.domain(tickValues).range(range)
-    } else {
-      scale
-        .domain([this.minimum, this.maximum])
-        .range(this.isHorizontal ? [0, this.sizeAlongAxis] : [this.sizeAlongAxis, 0])
+    if (this.options.type === 'nonlinear') {
+      this.scale = createNonlinearScale(tickValues, this.sizeAlongAxis, this.isHorizontal)
+      return
     }
-    this.scale = scale
+    this.scale = d3
+      .scaleLinear()
+      .domain([this.minimum, this.maximum])
+      .range(this.isHorizontal ? [0, this.sizeAlongAxis] : [this.sizeAlongAxis, 0])
   }
 
   /**
@@ -331,6 +325,7 @@ export class ColourBar {
     if (count <= 0 || tickValues.length === 0) return []
     const last = tickValues.length - 1
     if (last === 0 || tickValues[0] === tickValues[last]) return [tickValues[0]]
+    if (count <= 2) return [tickValues[0], tickValues[last]]
 
     const positions = tickValues.map((value) => Number(this.scale(value)))
     const extents = tickValues.map((value) =>
@@ -340,14 +335,13 @@ export class ColourBar {
     const collides = (i: number, j: number) =>
       Math.abs(positions[j] - positions[i]) < (extents[i] + extents[j]) / 2 + gap
 
-    let step = Math.max(1, Math.round(last / Math.max(1, count - 1)))
+    let step = Math.max(1, Math.round(tickValues.length / count))
     let selection = selectStepIndices(last, step, collides)
     while (!selection && step < last) {
       step += 1
       selection = selectStepIndices(last, step, collides)
     }
-    if (!selection) return [tickValues[0], tickValues[last]]
-    return preferEvenStep(last, step, selection, collides).map((index) => tickValues[index])
+    return (selection ?? [0, last]).map((index) => tickValues[index])
   }
 
   private initAxis(scale: any, options: ColourBarOptions) {
