@@ -778,12 +778,18 @@ resetButton.addEventListener('click', () => navigation.reset())
 `zoomed` becomes true by box zoom, wheel, pan and brush-driven domains, and `zoomedScales` names
 the scales. It becomes false by a double click, `reset()`, `resumeFollow()`, or another domain
 set by the application. Writing the zoomed domain back, as an application that stores it does,
-changes nothing. Shared scales share their state, also between zoom handles.
+changes nothing; on a time scale it may differ by less than a millisecond, so it can be stored as
+`Date`. Shared scales share their state, also between zoom handles.
 
-`reset()` does what a double click does with the `reset` option, but never zooms back in with
-`reset: 'toggle'`. It also resets panned scales outside `mode` and lets a held axis follow its
-data again. Without a zoom it does nothing. With `reset: 'initial'` both return to the `domain`
-that the scale had when the plugin was installed.
+A box zoom along one axis holds the range of the other axis. That ends together with the zoom, so
+also when the application sets another domain, and the axis then follows its data again. A live
+time axis that was paused by the box zoom resumes.
+
+`reset()` works like a double click with the `reset` option, but never zooms back in with
+`reset: 'toggle'`, and it also resets panned scales outside `mode`. Without a zoom it does
+nothing. With `reset: 'initial'` it returns to the `domain` that the application set last. A
+double click differs there: it returns to the `domain` that the scale had when the plugin was
+installed, so it also undoes later domains from the application.
 
 ## Overview brushes bound to detail scales
 

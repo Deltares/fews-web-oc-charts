@@ -250,9 +250,13 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
         const inactiveAxes = new Set<'x' | 'y'>()
         if (!axes.has('x')) inactiveAxes.add('x')
         if (!axes.has('y')) inactiveAxes.add('y')
-        for (const { binding } of zoomableScales(inactiveAxes)) pauseScaleAutoscale(binding.scale)
+        const causes = changes.map(({ binding }) => binding.scale)
+        const others = zoomableScales(inactiveAxes).map(({ binding }) => binding.scale)
+        for (const scale of others) pauseScaleAutoscale(scale, causes)
+        for (const { binding, domain } of changes) binding.scale.update({ domain })
+        // A box over the whole range zooms nothing.
+        for (const scale of others) scaleStatus(scale).releaseAfterZoom()
       }
-      for (const { binding, domain } of changes) binding.scale.update({ domain })
     })
     if (changes.length) toggled = false
     event.preventDefault()
@@ -309,7 +313,11 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
       return
     }
     if (reset === 'toggle') toggledDomains.set(name, zoomedDomain(binding.scale))
-    resetHome(reset, name, binding)
+    const initial = initialDomains.get(name)
+    resetTo(
+      reset === 'initial' && initial?.scale === binding.scale ? initial.domain : undefined,
+      binding,
+    )
   }
 
   const zoomedDomain = (scale: ScaleHandle) => ({
@@ -317,10 +325,7 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
     zoomed: scaleStatus(scale).zoomed.get(),
   })
 
-  function resetHome(reset: string, name: string, binding: ScaleBinding) {
-    const initial = initialDomains.get(name)
-    const domain =
-      reset === 'initial' && initial?.scale === binding.scale ? initial?.domain : undefined
+  function resetTo(domain: readonly ScaleValue[] | undefined, binding: ScaleBinding) {
     withSource('reset', () => binding.scale.update({ domain }))
   }
 
@@ -351,10 +356,10 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
         for (const { name, binding, orientation, before } of plan) {
           if (axes.has(orientation) || before.zoomed) {
             if (reset === 'toggle') toggledDomains.set(name, before)
-            resetHome(reset, name, binding)
-          } else if (binding.scale.options.get().resolved.follow === undefined) {
-            // A box zoom holds the range of the other axis; let it follow the data again.
-            withSource('reset', () => binding.scale.update({}))
+            const domain = reset === 'initial' ? scaleStatus(binding.scale).home() : undefined
+            resetTo(domain, binding)
+          } else {
+            withSource('reset', () => scaleStatus(binding.scale).release())
           }
         }
         toggled = reset === 'toggle'

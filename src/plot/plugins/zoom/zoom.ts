@@ -28,7 +28,7 @@ export interface ZoomOptions {
 export interface ZoomState {
   /** Whether a zoom, wheel, pan or brush changed a domain that was not reset since. */
   readonly zoomed: boolean
-  /** The names of the scales that this applies to. */
+  /** The names of the scales that this applies to, or else of those that a zoom still holds. */
   readonly zoomedScales: readonly string[]
   /** The visible domain of every continuous x and y scale, by name. */
   readonly domains: Readonly<Record<string, NumericDomain>>
@@ -41,9 +41,9 @@ export interface ZoomHandle {
    */
   readonly state: ReadonlySignal<ZoomState>
   /**
-   * Shows the unzoomed domains again, as a double click does with the `reset` option; with
-   * 'toggle' it never zooms back in. Also resets panned scales outside `mode`. Does nothing when
-   * nothing is zoomed.
+   * Shows the unzoomed domains again according to the `reset` option: with 'initial' the domain
+   * that the application set last, and with 'toggle' it never zooms back in. Also resets panned
+   * scales outside `mode`. Does nothing when nothing is zoomed.
    */
   reset(): void
   readonly options: ReadonlySignal<OptionStateSnapshot<ZoomOptions>>
@@ -72,14 +72,18 @@ export function connectZoomTarget(handle: ZoomHandle, target: ZoomTarget): () =>
 function readState(targets: readonly ZoomTarget[]): ZoomState {
   const domains: Record<string, NumericDomain> = {}
   const zoomedScales = new Set<string>()
+  const heldScales = new Set<string>()
   for (const { name, scale } of targets.flatMap((target) => target.scales())) {
     const [from, to] = scale.domain.get().map(Number)
     if (!Object.hasOwn(domains, name)) domains[name] = Object.freeze([from, to] as const)
     if (scaleStatus(scale).zoomed.get()) zoomedScales.add(name)
+    if (scaleStatus(scale).held.get()) heldScales.add(name)
   }
+  // The zoom that holds a scale may be in another plot, or of a scale that was replaced.
+  const names = zoomedScales.size ? zoomedScales : heldScales
   return Object.freeze({
-    zoomed: zoomedScales.size > 0,
-    zoomedScales: Object.freeze([...zoomedScales]),
+    zoomed: names.size > 0,
+    zoomedScales: Object.freeze([...names]),
     domains: Object.freeze(domains),
   })
 }

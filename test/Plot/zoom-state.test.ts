@@ -3,6 +3,9 @@ import {
   createPlot,
   line,
   linearScale,
+  createSeries,
+  series,
+  timeScale,
   pan,
   subscribe,
   ModifierKey,
@@ -138,6 +141,126 @@ describe('zoom state', () => {
     expect(interaction.state.get().zoomed).toBe(false)
     interaction.reset()
     expect(scale.domain.get()).toEqual([30, 40])
+  })
+
+  test.each(['another domain', 'no domain', 'a double click'])(
+    'lets the other axis follow its data again after %s',
+    async (change) => {
+      const interaction = zoom({ mode: 'x' })
+      const plot = await setup(interaction)
+      const { scale } = plot.scales.x
+      const data = (top: number) => ({
+        marks: [line({ x: 'x', y: 'y', xValues: [0, 360], yValues: [0, top] })],
+      })
+      await drag(plot, [100, 100], [300, 100])
+      plot.update(data(500))
+      await frame()
+      expect(interaction.state.get().domains.y).toEqual([0, 260])
+      if (change === 'another domain') scale.update({ domain: [0, 180] })
+      else if (change === 'no domain') scale.update({ domain: undefined })
+      else await doubleClick(plot)
+      await frame()
+      expect(interaction.state.get()).toMatchObject({ zoomed: false, domains: { y: [0, 500] } })
+      plot.update(data(600))
+      await frame()
+      expect(interaction.state.get().domains.y).toEqual([0, 600])
+    },
+  )
+
+  test('counts an axis that is still held as zoomed, and releases it with reset()', async () => {
+    const interaction = zoom({ mode: 'x' })
+    const plot = await setup(interaction)
+    const { y } = plot.options.get().resolved.scales
+    await drag(plot, [100, 100], [300, 100])
+    plot.update({
+      scales: { x: linearScale({ domain: [0, 360] }), y },
+      marks: [line({ x: 'x', y: 'y', xValues: [0, 360], yValues: [0, 500] })],
+    })
+    await frame()
+    expect(interaction.state.get()).toMatchObject({
+      zoomed: true,
+      zoomedScales: ['y'],
+      domains: { x: [0, 360], y: [0, 260] },
+    })
+    interaction.reset()
+    await frame()
+    expect(interaction.state.get()).toMatchObject({ zoomed: false, domains: { y: [0, 500] } })
+  })
+
+  test('holds an axis for as long as one of the zoomed scales is', async () => {
+    const interaction = zoom({ mode: 'x' })
+    const scales = {
+      x: linearScale({ domain: [0, 360] }),
+      x2: linearScale({ domain: [0, 100] }),
+      y: linearScale(),
+    }
+    const plot = await setup(interaction, { directions: { x: 'x', x2: 'x', y: 'y' }, scales })
+    await drag(plot, [100, 100], [300, 100])
+    plot.update({ marks: [line({ x: 'x', y: 'y', xValues: [0, 360], yValues: [0, 500] })] })
+    scales.x.update({ domain: [0, 180] })
+    expect(interaction.state.get()).toMatchObject({
+      zoomedScales: ['x2'],
+      domains: { y: [0, 260] },
+    })
+    scales.x2.update({ domain: [0, 50] })
+    expect(interaction.state.get()).toMatchObject({ zoomed: false, domains: { y: [0, 500] } })
+  })
+
+  test('resumes a live time axis that the box zoom of another axis paused', async () => {
+    const interaction = zoom({ mode: 'y' })
+    const data = createSeries({ x: [1000, 2000], y: [0, 10] })
+    const x = timeScale({ follow: { window: 1000 } })
+    const y = linearScale({ domain: [0, 10] })
+    const plot = await setup(interaction, {
+      scales: { x, y },
+      marks: [series(data, { x: 'x', y: 'y' })],
+    })
+    await drag(plot, [100, 100], [100, 200])
+    data.append({ x: [3000], y: [5] })
+    expect(x.domain.get()).toEqual([1000, 2000])
+    y.update({ domain: [0, 20] })
+    expect(x.following.get()).toBe(true)
+    expect(x.domain.get()).toEqual([2000, 3000])
+  })
+
+  test('reset() returns to the domain that the application set last', async () => {
+    const interaction = zoom({ mode: 'x' })
+    const plot = await setup(interaction)
+    const { scale } = plot.scales.x
+    scale.update({ domain: [10, 20] })
+    await drag(plot, [100, 100], [300, 100])
+    interaction.reset()
+    expect(scale.domain.get()).toEqual([10, 20])
+    scale.update({ domain: undefined })
+    await drag(plot, [100, 100], [300, 100])
+    interaction.reset()
+    expect(scale.domain.get()).toEqual([0, 360])
+    // A double click keeps its meaning: the domain at installation.
+    scale.update({ domain: [10, 20] })
+    await drag(plot, [100, 100], [300, 100])
+    await doubleClick(plot)
+    expect(scale.domain.get()).toEqual([0, 360])
+  })
+
+  test('stays zoomed when a time domain comes back in whole milliseconds', async () => {
+    const interaction = zoom({ mode: 'x' })
+    const start = Date.UTC(2030, 0, 1)
+    const x = timeScale({ domain: [start, start + 3_600_001] })
+    const plot = await setup(interaction, {
+      scales: { x, y: linearScale() },
+      marks: [line({ x: 'x', y: 'y', xValues: [start, start + 3_600_001], yValues: [0, 260] })],
+    })
+    await drag(plot, [101, 100], [298, 100])
+    const zoomed = x.domain.get().map(Number) as [number, number]
+    const stored = zoomed.map((time) => new Date(time).getTime()) as [number, number]
+    expect(stored).not.toEqual(zoomed)
+    x.update({ domain: stored })
+    expect(interaction.state.get().zoomed).toBe(true)
+    interaction.reset()
+    expect(x.domain.get()).toEqual([start, start + 3_600_001])
+    await drag(plot, [101, 100], [298, 100])
+    x.update({ domain: [stored[0] + 2, stored[1]] })
+    expect(interaction.state.get().zoomed).toBe(false)
   })
 
   test('with reset: toggle, reset() never zooms in but a double click still can', async () => {
