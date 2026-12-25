@@ -100,6 +100,44 @@ describe('axis without data', () => {
     expect(texts(plot, 'left').length).toBeGreaterThan(2)
   })
 
+  test.each(['default', 'classic'] as const)(
+    'can be blank with a configured range too (%s)',
+    async (style) => {
+      const data = createSeries({ x: [], y: [] })
+      const axes = [axis('q', { position: 'left', style, grid: true, whenEmpty: 'blank-always' })]
+      const marks = [series(data, { x: 't', y: 'q' })]
+      for (const range of [
+        { domain: [0, 5] },
+        { defaultDomain: [0, 5] },
+        { autoscale: 'fixed' },
+        {},
+      ] as const) {
+        const guide = crosshair({ mode: 'xy', labels: { y: 'q' } })
+        const plot = await setup(linearScale(range), { axes, marks, plugins: [guide] }, style)
+        expect(texts(plot, 'left')).toEqual([])
+        expect(gridlines(plot)).toBe(0)
+        move(plot)
+        await frame()
+        expect(plot.element.querySelector('[data-crosshair-label="y"]')).toBeNull()
+        // The domain itself does not change when data arrives.
+        data.append({ x: [start, start + hour], y: [1, 2] })
+        await frame()
+        expect(texts(plot, 'left').length).toBeGreaterThan(2)
+        expect(gridlines(plot)).toBeGreaterThan(1)
+        data.clear()
+        await frame()
+        expect(texts(plot, 'left')).toEqual([])
+        axes[0].update({ whenEmpty: 'domain' })
+        await frame()
+        expect(texts(plot, 'left').length).toBeGreaterThan(2)
+        axes[0].update({ whenEmpty: 'blank-always' })
+        plot.destroy()
+        plot.element.parentElement?.remove()
+        plots.pop()
+      }
+    },
+  )
+
   test('keeps its numbers by default', async () => {
     const plot = await setup(linearScale(), { axes: [axis('q', { position: 'left' })] })
     expect(texts(plot, 'left')).toContain('0.2')
