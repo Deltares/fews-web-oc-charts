@@ -24,29 +24,34 @@ test('aligns natural bounds, handles different widths and shrinks after changes 
   expect(() => first.report(500, 40, 20)).toThrow(/disposed/)
 })
 
-test('ignores zero-width members until they have a width, validates inputs and supports empty plot areas', () => {
+test('keeps the last positive-width bounds on width 0, ignores members without a width and validates inputs', () => {
   const group = alignGroup()
   const first = connectAlignGroup(group)
   const second = connectAlignGroup(group)
   try {
     first.report(0, 10, 20)
     expect(group.bounds.get()).toBeUndefined()
-    const version = group.bounds.version
+    const initialVersion = group.bounds.version
     expect(() => first.report(NaN, 10, 20)).toThrow()
     expect(() => first.report(100, -1, 20)).toThrow()
-    expect(group.bounds.version).toBe(version)
+    expect(group.bounds.version).toBe(initialVersion)
 
     first.report(500, 40, 20)
     second.report(500, 80, 30)
     expect(group.bounds.get()).toEqual({ left: 80, right: 470 })
+    const alignedVersion = group.bounds.version
 
+    // Losing width keeps the last positive-width layout so visible peers do not jump or collapse.
     second.report(0, 80, 30)
-    expect(group.bounds.get()).toEqual({ left: 40, right: 480 })
-
-    second.report(500, 80, 30)
     expect(group.bounds.get()).toEqual({ left: 80, right: 470 })
+    expect(group.bounds.version).toBe(alignedVersion)
+
+    second.report(500, 90, 30)
+    expect(group.bounds.get()).toEqual({ left: 90, right: 470 })
 
     second.dispose()
+    expect(group.bounds.get()).toEqual({ left: 40, right: 480 })
+
     first.report(20, 15, 15)
     expect(group.bounds.get()).toEqual({ left: 15, right: 15 })
   } finally {

@@ -979,13 +979,13 @@ function createPlotInternal(
       const current = options.get().resolved
       const measuredSize = viewportSize.get() ?? measured.get()
       reconcile()
-      const nextWidth = viewportSize.get()?.width ?? current.width ?? measuredSize.width
-      const nextHeight = viewportSize.get()?.height ?? current.height ?? measuredSize.height
-      if (nextWidth === 0) alignment?.member.report(0, 0, 0)
       const scaleDependencies = scaleBindings.trackDependencies()
       const nextDependencies: PlotDependencySnapshot = {
         layout: {
-          size: [nextWidth, nextHeight],
+          size: [
+            viewportSize.get()?.width ?? current.width ?? measuredSize.width,
+            viewportSize.get()?.height ?? current.height ?? measuredSize.height,
+          ],
           options: [
             current.title,
             current.axisLayout,

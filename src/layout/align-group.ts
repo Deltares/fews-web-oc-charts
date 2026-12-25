@@ -72,10 +72,7 @@ export function alignGroup(): AlignGroup {
         finiteNonnegative(width, 'alignment.width')
         finiteNonnegative(left, 'alignment.left')
         finiteNonnegative(right, 'alignment.right')
-        if (width === 0) {
-          if (members.delete(id)) publish()
-          return
-        }
+        if (width === 0) return
         members.set(id, { width, left, right })
         publish()
       },
