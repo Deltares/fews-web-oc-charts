@@ -1,6 +1,6 @@
 import { registerMark } from '../marks.js'
 import type { ThemeTokens } from '../../../theme/theme.js'
-import { isInDomain, OUTLINE_WIDTH, ruleColors } from './rule-style.js'
+import { innerWidth, isInDomain, ruleColors } from './rule-style.js'
 import { isRuleMark, type RuleMark, rule as createRuleMark, type RuleOptions } from './rule.js'
 import { svgElement } from '../../axes/render-axes.js'
 import {
@@ -57,9 +57,10 @@ function createRuleRenderer(): MarkRenderer<RuleMark> {
       if (!styleKey.changed([mark, tokens])) return
       const colors = ruleColors(mark, tokens)
       line.setAttribute('stroke', colors.stroke)
-      line.setAttribute('stroke-width', String(mark.strokeWidth))
+      const width = colors.outline ? innerWidth(mark.strokeWidth) : mark.strokeWidth
+      line.setAttribute('stroke-width', String(width))
       outline.setAttribute('stroke', colors.outline ?? 'none')
-      outline.setAttribute('stroke-width', String(mark.strokeWidth + 2 * OUTLINE_WIDTH))
+      outline.setAttribute('stroke-width', String(mark.strokeWidth))
     },
     destroy() {
       for (const node of lines) node.remove()

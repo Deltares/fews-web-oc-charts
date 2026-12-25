@@ -17,19 +17,23 @@ export interface RuleOptions extends StaticLegendOptions {
   /**
    * Keeps the exact `stroke`, also with `colorContrast: 'auto'`, and gives a line that has less
    * than 3:1 contrast with the background a thin outline in a darker or lighter shade that has.
+   * The outline is part of `strokeWidth`.
    * Default: false.
    */
   outline?: boolean
-  /** Text drawn on the line, at the edge of the plot. Not the name in the legend: see `label`. */
+  /** Text drawn on the line, at the edge of the plot if it has room there. Not the name in the legend: see `label`. */
   text?: string
   /**
    * The edge at which the text is drawn: `start` is the left of a horizontal line and the top of
    * a vertical one. Default: `end`.
    */
   textAnchor?: 'start' | 'end'
-  /** Whether the text may go to the other edge when its own has no room. Default: false. */
+  /**
+   * Whether the text may go to the other edge when its own has no room. Without it the text only
+   * moves within its own half of the line. Default: false.
+   */
   textFlip?: boolean
-  /** Of texts that would overlap, the one with the highest priority is drawn. Default: `value`. */
+  /** Of texts that would overlap, the one with the highest priority goes first. Default: `value`. */
   textPriority?: number
 }
 

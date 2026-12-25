@@ -1,17 +1,16 @@
 import type { ReadonlySignal } from '../../../core/reactive.js'
-import type { PlotLayout, Region } from '../../../layout/layout.js'
+import type { PlotLayout, Region, Size } from '../../../layout/layout.js'
 import type { ScaleBinding } from '../../../scales/scale.js'
 import { applyFont, type ThemeTokens } from '../../../theme/theme.js'
-import { overlaps, plotLabelBoxes, type LabelBox } from '../../plugins/label-boxes.js'
+import type { AxisSide } from '../../axes/axis.js'
+import { plotLabelBoxes, plotTextBoxes, type LabelBox } from '../../plugins/label-boxes.js'
 import { svgElement } from '../../rendering/svg.js'
 import { createKeyCache, setMarkId, type Orientation } from '../mark-definition.js'
 import { isStaticMarkVisible } from '../static-legend.js'
-import { isInDomain, OUTLINE_WIDTH, ruleColors } from './rule-style.js'
+import { placeText, type TextPlace } from './rule-places.js'
+import { isInDomain, ruleColors } from './rule-style.js'
 import { isRuleMark, type RuleMark } from './rule.js'
 
-/** Distance to the edge of the plot. */
-const EDGE_GAP = 4
-const LABEL_GAP = 1
 const PADDING = 5
 const DOT_RADIUS = 3.5
 
@@ -20,30 +19,30 @@ export interface RuleLabelsContext {
   /** The layer that the labels are drawn directly above. */
   readonly below: Element
   readonly marks: () => readonly object[]
+  readonly size: ReadonlySignal<Readonly<Size>>
   readonly regions: ReadonlySignal<PlotLayout>
   readonly theme: ReadonlySignal<ThemeTokens>
   readonly suspended: ReadonlySignal<boolean>
   readonly scales: () => Readonly<Record<string, ScaleBinding>>
   direction(this: void, scale: string): Orientation
-}
-
-interface Size {
-  readonly width: number
-  readonly height: number
+  /** Whether an axis has its tick labels on this side of the plot. */
+  hasAxis(this: void, side: AxisSide): boolean
 }
 
 interface DrawnLabel {
   /** Draws the text and colors when they changed, and returns the size. */
   draw(mark: RuleMark, tokens: ThemeTokens): Size
+  /** Where the label is; undefined when it is hidden. */
+  readonly current: TextPlace | undefined
   /** Shows the label at a place; undefined hides it. */
-  place(box: LabelBox | undefined): void
+  place(place: TextPlace | undefined): void
   remove(): void
 }
 
 function createLabel(layer: SVGGElement): DrawnLabel {
   const group = svgElement('g', { 'data-rule-label': '' })
   const background = svgElement('rect', { rx: 3, 'fill-opacity': 0.92 })
-  const dot = svgElement('circle', { cx: PADDING + DOT_RADIUS, r: DOT_RADIUS })
+  const dot = svgElement('circle', { cx: PADDING + DOT_RADIUS, 'stroke-width': 1 })
   const text = svgElement('text', {
     x: 2 * PADDING + 2 * DOT_RADIUS,
     'dominant-baseline': 'central',
@@ -52,6 +51,7 @@ function createLabel(layer: SVGGElement): DrawnLabel {
   layer.append(group)
   const key = createKeyCache()
   let size: Size = { width: 0, height: 0 }
+  let current: TextPlace | undefined
 
   return {
     draw(mark, tokens) {
@@ -66,7 +66,7 @@ function createLabel(layer: SVGGElement): DrawnLabel {
       background.setAttribute('fill', tokens.tooltipBackground)
       dot.setAttribute('fill', stroke)
       dot.setAttribute('stroke', outline ?? 'none')
-      dot.setAttribute('stroke-width', String(OUTLINE_WIDTH))
+      dot.setAttribute('r', String(outline ? DOT_RADIUS - 0.5 : DOT_RADIUS))
       const length = text.getComputedTextLength()
       const height = tokens.fonts.tooltip.size + 6
       size = { width: length && length + 3 * PADDING + 2 * DOT_RADIUS, height }
@@ -76,47 +76,20 @@ function createLabel(layer: SVGGElement): DrawnLabel {
       text.setAttribute('y', String(height / 2))
       return size
     },
-    place(box) {
-      if (box) group.setAttribute('transform', `translate(${box.x} ${box.y})`)
+    get current() {
+      return current
+    },
+    place(place) {
+      current = place
+      if (place) group.setAttribute('transform', `translate(${place.box.x} ${place.box.y})`)
       else group.setAttribute('display', 'none')
     },
     remove: () => group.remove(),
   }
 }
 
-const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value))
-
-/** The places of a label on its line, the one that was asked for first. */
-function places(
-  mark: RuleMark,
-  position: number,
-  horizontal: boolean,
-  { width, height }: Size,
-  plot: Readonly<Region>,
-): readonly LabelBox[] {
-  const right = plot.x + plot.width
-  const bottom = plot.y + plot.height
-  if (width > plot.width - 2 * EDGE_GAP || height > plot.height - 2 * EDGE_GAP) return []
-  const at = (anchor: 'start' | 'end'): LabelBox =>
-    horizontal
-      ? {
-          x: anchor === 'start' ? plot.x + EDGE_GAP : right - EDGE_GAP - width,
-          y: clamp(position - height / 2, plot.y, bottom - height),
-          width,
-          height,
-        }
-      : {
-          x: clamp(position - width / 2, plot.x, right - width),
-          y: anchor === 'start' ? plot.y + EDGE_GAP : bottom - EDGE_GAP - height,
-          width,
-          height,
-        }
-  const other = mark.textAnchor === 'start' ? 'end' : 'start'
-  return mark.textFlip ? [at(mark.textAnchor), at(other)] : [at(mark.textAnchor)]
-}
-
 /**
- * Draws the `text` of the rules, on their line at the edge of the plot. They are the last labels
+ * Draws the `text` of the rules, on their line. They are the last labels
  * to get a place, and nothing depends on them, so they cannot cause another layout.
  */
 export function createRuleLabels(context: RuleLabelsContext) {
@@ -128,14 +101,47 @@ export function createRuleLabels(context: RuleLabelsContext) {
   const labels = new Map<string | RuleMark, DrawnLabel>()
   const boxes = plotLabelBoxes(context.element)
 
+  let lastPlot: Readonly<Region> | undefined
+
   function visibleRules() {
     const scales = context.scales()
     return context
       .marks()
       .filter(isRuleMark)
-      .filter((mark) => mark.text && isStaticMarkVisible(mark))
-      .filter((mark) => isInDomain(mark, scales[mark.scale]))
-      .sort((a, b) => b.textPriority - a.textPriority)
+      .filter((mark) => isStaticMarkVisible(mark) && isInDomain(mark, scales[mark.scale]))
+      .map((mark) => ({
+        mark,
+        horizontal: context.direction(mark.scale) !== 'x',
+        position: scales[mark.scale].project(mark.value),
+        width: mark.strokeWidth,
+      }))
+  }
+
+  /** The texts outside the plot, measured only when a text has to stick out of it. */
+  function outsideTexts() {
+    let texts: readonly LabelBox[] | undefined
+    return (horizontal: boolean, side: 'before' | 'after') => {
+      const sides = horizontal ? (['top', 'bottom'] as const) : (['left', 'right'] as const)
+      const place = sides[side === 'before' ? 0 : 1]
+      // Tick labels move with the plot, so a text between them would come and go.
+      if (context.hasAxis(place)) return undefined
+      texts ??= plotTextBoxes(context.element, context.size.get())
+      return texts
+    }
+  }
+
+  const isInside = ({ x, y, width, height }: LabelBox) => {
+    const size = context.size.get()
+    return x >= 0 && y >= 0 && x + width <= size.width && y + height <= size.height
+  }
+
+  /** The places of the labels from before; in another plot size they say nothing. */
+  function keepsPlaces(plot: Readonly<Region>) {
+    const same =
+      !!lastPlot &&
+      (['x', 'y', 'width', 'height'] as const).every((key) => lastPlot![key] === plot[key])
+    lastPlot = plot
+    return same
   }
 
   function occupiedBoxes(): LabelBox[] {
@@ -150,8 +156,13 @@ export function createRuleLabels(context: RuleLabelsContext) {
   return {
     render() {
       if (context.suspended.get()) return
-      const rules = visibleRules()
-      const keys = new Set(rules.map((mark) => mark.id ?? mark))
+      // Most plots have no texts, and then nothing else is looked at.
+      const texts = context.marks().some((mark) => isRuleMark(mark) && mark.text)
+      const lines = texts ? visibleRules() : []
+      const rules = lines
+        .filter(({ mark }) => mark.text)
+        .sort((a, b) => b.mark.textPriority - a.mark.textPriority)
+      const keys = new Set(rules.map(({ mark }) => mark.id ?? mark))
       for (const [key, label] of labels) {
         if (keys.has(key)) continue
         label.remove()
@@ -164,19 +175,29 @@ export function createRuleLabels(context: RuleLabelsContext) {
       if (!layer.isConnected) context.below.after(layer)
       const { plot } = context.regions.get()
       const tokens = context.theme.get()
-      const occupied = occupiedBoxes()
-      for (const mark of rules) {
+      const obstacles = occupiedBoxes()
+      const keeps = keepsPlaces(plot)
+      const outside = outsideTexts()
+      for (const rule of rules) {
+        const { mark, horizontal, position } = rule
         const key = mark.id ?? mark
         const label = labels.get(key) ?? createLabel(layer)
         labels.set(key, label)
-        const size = label.draw(mark, tokens)
-        const position = context.scales()[mark.scale].project(mark.value)
-        const horizontal = context.direction(mark.scale) !== 'x'
-        const box = places(mark, position, horizontal, size, plot).find(
-          (place) => !occupied.some((other) => overlaps(place, other, LABEL_GAP)),
-        )
-        label.place(box)
-        if (box) occupied.push(box)
+        const place = placeText({
+          size: label.draw(mark, tokens),
+          horizontal,
+          position,
+          anchor: mark.textAnchor,
+          flip: mark.textFlip,
+          plot,
+          obstacles,
+          lines: lines.filter((line) => line !== rule && line.horizontal === horizontal),
+          outside: (side) => outside(horizontal, side),
+          previous: keeps ? label.current : undefined,
+        })
+        const drawn = place && isInside(place.box) ? place : undefined
+        label.place(drawn)
+        if (drawn) obstacles.push(drawn.box)
       }
     },
   }

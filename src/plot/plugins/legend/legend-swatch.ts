@@ -1,5 +1,6 @@
 import type { SymbolPrimitiveSpec, SymbolSpec } from './legend.js'
 import { svgElement } from '../../rendering/svg.js'
+import { innerWidth } from '../../marks/rule/rule-style.js'
 import { markerSymbolPath, markerSymbolRotation } from '../../marks/line/marker-symbol.js'
 
 export interface LegendSwatchOptions {
@@ -245,8 +246,11 @@ export function legendSymbolPrimitives(
               opacity: part.opacity,
             },
           })
-        if (part.outline) drawLine(part.outline, strokeWidth + 2)
-        drawLine(part.stroke ?? 'currentColor', strokeWidth)
+        if (part.outline) drawLine(part.outline, strokeWidth)
+        drawLine(
+          part.stroke ?? 'currentColor',
+          part.outline ? innerWidth(strokeWidth) : strokeWidth,
+        )
         return
       }
       case 'arrow': {

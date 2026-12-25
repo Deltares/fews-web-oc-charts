@@ -136,21 +136,29 @@ describe('text of rules', () => {
     }
   })
 
-  test('is left out where it would overlap one with a higher priority', async () => {
+  test('moves on its line, or is left out, for one with a higher priority', async () => {
     const plot = await setup([level('4.0', 4), level('4.1', 4.1), level('8', 8)])
-    expect(ids(plot)).toEqual(expect.arrayContaining(['8', '4.1']))
-    expect(ids(plot)).toHaveLength(2)
-    expect(plot.element.querySelectorAll('[data-mark="rule"]:not([display])')).toHaveLength(3)
+    const left = (id: string) => box(plot, label(plot, id)).left
+    const center = (id: string) =>
+      box(plot, label(plot, id)).y + box(plot, label(plot, id)).height / 2
+    expect(ids(plot)).toHaveLength(3)
+    expect(left('4.1')).toBeGreaterThan(box(plot, label(plot, '4.0')).right)
+    expect(center('4.0')).toBeCloseTo(plot.scales.y.project(4), 0)
 
     plot.update({ marks: [level('4.0', 4, { textPriority: 9 }), level('4.1', 4.1)] })
     await frames()
-    expect(ids(plot)).toEqual(['4.0'])
+    expect(left('4.0')).toBeGreaterThan(box(plot, label(plot, '4.1')).right)
+    // With `textFlip` the other edge comes first.
     plot.update({ marks: [level('4.0', 4, { textFlip: true }), level('4.1', 4.1)] })
     await frames()
-    expect(ids(plot)).toHaveLength(2)
-    expect(box(plot, label(plot, '4.0')).right).toBeLessThan(box(plot, label(plot, '4.1')).left)
+    expect(left('4.0')).toBeCloseTo(plot.regions.get().plot.x + 4, 0)
+
+    const long = 'A long text '.repeat(4)
+    plot.update({ marks: [level('4.0', 4, { text: long }), level('4.1', 4.1, { text: long })] })
+    await frames()
+    expect(ids(plot)).toEqual(['4.1'])
+    expect(plot.element.querySelectorAll('[data-mark="rule"]:not([display])')).toHaveLength(2)
     // Zoomed in there is room for both.
-    plot.update({ marks: [level('4.0', 4), level('4.1', 4.1)] })
     plot.scales.y.scale.domain.set([3.8, 4.3])
     await frames()
     expect(ids(plot)).toHaveLength(2)
@@ -171,17 +179,34 @@ describe('text of rules', () => {
         '[data-cross-section-entry], [data-cross-section-point], [data-time-marker-label]',
       ),
     ]
+    const atEdge = (id: string) => {
+      const region = plot.regions.get().plot
+      return Math.abs(box(plot, label(plot, id)).right - (region.x + region.width - 4)) < 1
+    }
+    const clear = () =>
+      labelNodes(plot).every((node) => {
+        const text = box(plot, node)
+        return values().every((value) => {
+          const other = box(plot, value)
+          return (
+            text.right <= other.left ||
+            other.right <= text.left ||
+            text.bottom <= other.top ||
+            other.bottom <= text.top
+          )
+        })
+      })
     expect(values()).toHaveLength(2)
-    expect(ids(plot)).toEqual(['b'])
+    expect([atEdge('a'), atEdge('b'), clear()]).toEqual([false, true, true])
     selection.setValue(200)
     await frames()
-    expect(ids(plot)).toHaveLength(2)
+    expect(atEdge('a')).toBe(true)
     selection.setValue(970)
     await frames()
-    expect(ids(plot)).toEqual(['b'])
+    expect([atEdge('a'), clear()]).toEqual([false, true])
     selection.setValue(undefined)
     await frames()
-    expect(ids(plot)).toHaveLength(2)
+    expect(atEdge('a')).toBe(true)
 
     // No margin above the plot, so these labels are inside it.
     const time = sharedClock({ initial: 960 })
@@ -195,10 +220,10 @@ describe('text of rules', () => {
         margins: { top: 0 },
       })
       await frames()
-      expect(ids(plot)).toEqual(['b'])
+      expect([atEdge('top'), atEdge('b'), clear()]).toEqual([false, true, true])
       plot.update({ plugins: [] })
       await frames()
-      expect(ids(plot)).toHaveLength(2)
+      expect(atEdge('top')).toBe(true)
     }
     time.destroy()
   })

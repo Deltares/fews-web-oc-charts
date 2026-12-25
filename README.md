@@ -1012,20 +1012,31 @@ rule({
 
 | Option         | Default | Meaning                                                                                  |
 | -------------- | ------- | ---------------------------------------------------------------------------------------- |
-| `text`         | -       | Text on the line, at the edge of the plot. Without it nothing is drawn.                  |
+| `text`         | -       | Text on the line. Without it nothing is drawn.                                           |
 | `textAnchor`   | `'end'` | `'start'`: the left of a horizontal line, the top of a vertical one. `'end'`: the other. |
 | `textFlip`     | `false` | Whether the text may go to the other edge when there is no room at its own.              |
-| `textPriority` | `value` | Of texts that would overlap, the one with the highest priority is drawn.                 |
+| `textPriority` | `value` | Of texts that would overlap, the one with the highest priority goes first.               |
 | `outline`      | `false` | Keep the exact color, with an outline where that is needed.                              |
 
-The text stays at the edge while panning and zooming. It has the colors of the tooltip, with a dot
-in the color of the line. It is left out, and never moved away from its line, when it would cover
-a text with a higher priority, a value label or point of `crossSectionSelect`, or the label of
-`currentTime` or `timeMarkers`. A text that is wider than the plot is left out as well. The line
-always stays. Of three close levels the lowest can have a text while the middle one has none.
-Vertical lines, such as the selection or the current time, can run through a text. Set
-`textPriority` when a plot has both horizontal and vertical rules with a text:
-a time is a much higher number than a level.
+The text has the colors of the tooltip, with a dot in the color of the line. It is always on its
+own line. It gives way to a text with a higher priority, a value label or point of
+`crossSectionSelect`, and the label of `currentTime` or `timeMarkers`, and takes the first of these
+places that is free:
+
+1. the edge of `textAnchor`;
+2. the other edge, with `textFlip`;
+3. beside what is in the way, as near to its own edge as possible. Without `textFlip` it stays in
+   its own half of the line, so that with an axis on both sides it is still nearest to its own.
+
+Without such a place, or when it is wider than the plot, the text is left out. The line always
+stays. While panning or on a refresh the text keeps its place until it has to move, and only
+returns to a better one when there is ample room.
+
+At the very top or bottom of the plot the text moves inside. When it would then cover another rule,
+which it would seem to name, it sticks out of the plot instead, if there is room and no axis on that
+side; else it is left out. Vertical lines, such as the selection or the current time, can run
+through a text. Set `textPriority` when a plot has both horizontal and vertical rules with a text: a
+time is a much higher number than a level.
 
 A rule outside the domain of its axis has no line and no text. Hiding it in the legend hides both.
 Rules are not found by the tooltip, the crosshair, a selection or `hitTest`.
@@ -1044,8 +1055,9 @@ linearScale({
 
 **Bright colors.** With `colorContrast: 'auto'`, yellow becomes olive on a white plot. A rule with
 `outline: true` keeps its exact color, with or without that setting. When it has less than 3:1
-contrast, it gets an outline of 1 pixel on both sides, in the nearest shade of the same color that
-does have 3:1. The dot at the text and the symbol in the legend have the same outline.
+contrast, it gets an outline on both sides, in the nearest shade of the same color that does have
+3:1. The outline is part of `strokeWidth`: a quarter on each side, so that all rules look equally
+heavy. The dot at the text and the symbol in the legend have the same outline.
 
 **Screen readers.** The texts are hidden from them, like all of the drawing. Give each rule a
 `label` and show the legend, or mention the values near the plot.

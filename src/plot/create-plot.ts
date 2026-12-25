@@ -953,11 +953,16 @@ function createPlotInternal(
           element,
           below: axesLayer,
           marks: () => options.get().resolved.marks,
+          size,
           regions,
           theme,
           suspended,
           scales: () => scaleBindings.scales,
           direction: (name) => direction(options.get().resolved, name),
+          hasAxis: (side) =>
+            options
+              .get()
+              .resolved.axes.some((item) => item.options.get().resolved.position === side),
         })
       : undefined
 
