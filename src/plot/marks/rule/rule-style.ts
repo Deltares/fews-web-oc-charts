@@ -4,8 +4,11 @@ import type { ThemeTokens } from '../../../theme/theme.js'
 import { accent } from '../mark-definition.js'
 import type { RuleMark } from './rule.js'
 
-/** Pixels of the outline on each side of the line. */
-export const OUTLINE_WIDTH = 1
+/**
+ * The width of the line inside its outline. Both together are as wide as a line without one, so
+ * that a level does not look heavier for having a light color.
+ */
+export const innerWidth = (strokeWidth: number) => strokeWidth / 2
 
 /** The color of a rule, and that of its outline when the line needs one. */
 export function ruleColors(mark: RuleMark, tokens: ThemeTokens) {

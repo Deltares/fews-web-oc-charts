@@ -57,7 +57,7 @@ export type SymbolPrimitiveSpec =
       /** Vertical line through the swatch centre. */
       readonly type: 'rule'
       readonly stroke?: string
-      /** Color of a thin outline, for a line that is hard to see on the background. */
+      /** Color of a thin outline within `strokeWidth`, for a line that is hard to see. */
       readonly outline?: string
       readonly strokeWidth?: number
       readonly strokeDasharray?: string
