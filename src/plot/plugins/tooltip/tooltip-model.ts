@@ -116,6 +116,9 @@ function formatterText(value: string, hook: string): string {
   return value
 }
 
+const hitLayer = (hit: TooltipHit) =>
+  'layerId' in hit ? { id: hit.layerId, label: hit.layerLabel } : undefined
+
 function tooltipFormatter(
   mark: TooltipMark,
   hit: TooltipHit,
@@ -129,6 +132,7 @@ function tooltipFormatter(
   ): TooltipFormatContext => ({
     mark,
     hit,
+    layer: hitLayer(hit),
     axis,
     scale: axis === 'value' ? undefined : mark[axis],
     digits,
@@ -402,11 +406,8 @@ function seriesDraft(setup: DraftSetup, inspection: CrosshairInspection | undefi
     accessibleDetails.push(...extra)
   }
   const kind = composite ? 'layer' : 'series'
-  const layerContext = composite
-    ? { id: composite.layerId, label: composite.layerLabel }
-    : undefined
   return draft(
-    entryContext(kind, item, legend, { layer: layerContext }),
+    entryContext(kind, item, legend, { layer: hitLayer(hit) }),
     layerEntryName(setup.name, legend, composite?.layerLabel),
     details,
     rowSymbol(mark, legend, tokens, composite?.layerId),
