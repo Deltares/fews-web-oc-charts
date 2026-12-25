@@ -1,9 +1,12 @@
-import type { ScaleValue } from '../../scales/scale.js'
+import type { ScaleKind, ScaleValue } from '../../scales/scale.js'
+import type { AxisOptions } from './axis.js'
 
-/** The smallest space between two tick labels on a horizontal axis. */
+/** The smallest space between two tick labels beside each other. */
 const MIN_GAP = 8
-/** The smallest space between the lines of two rotated labels. */
+/** The smallest space between two tick labels above each other. */
 const MIN_LINE_GAP = 2
+/** The height of a line of text, as a part of its font size. */
+const LINE_HEIGHT = 1.2
 const DAY = 86_400_000
 /** Steps of days that d3 and the calendar ticks skip, between two days and a week. */
 const DAY_STEPS = [3, 4]
@@ -23,7 +26,10 @@ export interface TickFitting {
   readonly position: (value: ScaleValue) => number
   readonly measure: (text: string) => number
   lineHeight: number
+  /** The angle in degrees between the text and the axis: 90 for upright text on a vertical axis. */
   labelAngle?: number
+  /** Whether the ticks are multiples of one step, so that every nth one is regular as well. */
+  regular?: boolean
   /** For time scales that span a few days or more. */
   days?: {
     /** A tick at every midnight of the domain. */
@@ -33,6 +39,20 @@ export interface TickFitting {
   }
   /** The step that the axis took before, updated with the one it takes now. */
   memory?: TickMemory
+}
+
+/** How the labels of an axis lie along it: beside each other, or above each other. */
+export function labelLines(
+  { position, labelAngle }: Pick<AxisOptions, 'position' | 'labelAngle'>,
+  fontSize: number,
+  kind: ScaleKind,
+): Pick<TickFitting, 'lineHeight' | 'labelAngle' | 'regular'> {
+  const horizontal = position === 'top' || position === 'bottom'
+  return {
+    lineHeight: horizontal ? fontSize : fontSize * LINE_HEIGHT,
+    labelAngle: horizontal ? labelAngle : labelAngle + 90,
+    regular: kind !== 'time' && kind !== 'log',
+  }
 }
 
 /** The step of an axis, for as long as `key` holds: its span, width and formats. */
@@ -114,9 +134,17 @@ function* dayMultiples(
   for (const step of steps) yield daily.filter(({ value }) => number(value) % step === 0)
 }
 
+/** Every nth tick, counted from zero so that zero stays. */
+function* everyNth(ticks: Ticks) {
+  const step = stepOf(ticks)
+  for (let n = 2; n < ticks.length; n += 1) {
+    yield ticks.filter(({ value }) => Math.round(Number(value) / step) % n === 0)
+  }
+}
+
 /** Ticks at ever larger regular steps. */
 function* coarser(first: Ticks, fitting: TickFitting) {
-  const { count, days } = fitting
+  const { count, days, regular } = fitting
   // The tick sets skip the steps between two days and a week.
   const daily = days && stepOf(first) < 8 * DAY ? days.ticks() : undefined
   let pending = daily
@@ -134,6 +162,8 @@ function* coarser(first: Ticks, fitting: TickFitting) {
     const longer = daily.map((_, i) => i + 1).filter((step) => step > 4)
     yield* dayMultiples(daily, days!.number, longer)
   }
+  // Steps such as 40, for where 20 is too close and 50 leaves a single label.
+  if (regular) yield* everyNth(first)
 }
 
 /** Leaves out every label that would touch the one before it. */
@@ -153,8 +183,8 @@ function thinned(ticks: Ticks, fitting: TickFitting): Ticks {
 }
 
 /**
- * The ticks of a horizontal axis, at the first regular step at which the labels keep their
- * distance: the requested count when it fits, and fewer when the plot is too narrow for it.
+ * The ticks of an axis, at the first regular step at which the labels keep their distance: the
+ * requested count when it fits, and fewer when the plot is too narrow or too low for it.
  * A coarser step with a single label is only taken when no step leaves two. With a `memory`,
  * the axis does not return to a finer step, so that labels don't jump while panning.
  */

@@ -10,7 +10,7 @@ import { zoneOffset, zonedParts } from '../../time/zoned-time.js'
 import { svgElement } from '../rendering/svg.js'
 import { applyFont, type FontTokens, type ThemeTokens } from '../../theme/theme.js'
 import { textAnchorForAngle } from '../../Utils/textAnchorForAngle.js'
-import { fitTickLabels, type AxisTickLabel, type TickFitting } from './fit-ticks.js'
+import { fitTickLabels, labelLines, type AxisTickLabel, type TickFitting } from './fit-ticks.js'
 import { AxisOrientation } from '../../Axis/axisOrientation.js'
 
 const DAY = 86_400_000
@@ -143,13 +143,13 @@ function numericTicks(
   }
 }
 
-/** Sets the ticks of the axis; `fitting` thins them on a horizontal axis. */
+/** Sets the ticks of the axis; `fitting` thins them where the labels would touch. */
 function configureTicks(
   renderer: ClassicRenderer,
   binding: ScaleBinding,
   options: Options,
   numeric: ReturnType<typeof scaleLinear<number>>,
-  fitting: Pick<TickFitting, 'position' | 'measure' | 'lineHeight' | 'memory'> | undefined,
+  fitting: Omit<TickFitting, 'count' | 'ticks' | 'days'> | undefined,
 ) {
   if (binding.scale.kind === 'band') {
     renderer.tickValues([...binding.scale.domain.get()])
@@ -159,10 +159,8 @@ function configureTicks(
     binding.scale.kind === 'time'
       ? timeTicks(binding, options)
       : numericTicks(binding, options, numeric)
-  const { tickCount: count, labelAngle } = options
-  const labels = fitting
-    ? fitTickLabels({ ...fitting, ...source, count, labelAngle })
-    : source.ticks(count)
+  const { tickCount: count } = options
+  const labels = fitting ? fitTickLabels({ ...fitting, ...source, count }) : source.ticks(count)
   const texts = new Map(labels.map(({ value, primary }) => [value, primary]))
   renderer.tickValues(labels.map(({ value }) => value)).tickFormat((value) => texts.get(value)!)
 }
@@ -308,8 +306,11 @@ export function renderClassicAxis(
   const plot = regions.plot
   const { scale, numeric } = localScale(binding, horizontal, plot)
   const renderer = factories[position](scale)
-  const fitting =
-    horizontal && fit ? { ...fit, position: scale, lineHeight: theme.fonts.tick.size } : undefined
+  const fitting = fit && {
+    ...fit,
+    position: scale,
+    ...labelLines(options, theme.fonts.tick.size, binding.scale.kind),
+  }
   if (isBlankAxis(handle, binding.scale)) renderer.tickValues([])
   else configureTicks(renderer, binding, options, numeric, fitting)
   const local = svgElement('g', {

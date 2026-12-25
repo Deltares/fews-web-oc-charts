@@ -7,6 +7,7 @@ import { renderClassicAxis } from './classic-axis.js'
 import { renderClassicPolarAxes } from './classic-polar-axis.js'
 import {
   fitTickLabels,
+  labelLines,
   tickMemory,
   type AxisTickLabel,
   type TickFitting,
@@ -98,9 +99,9 @@ function stepKey(axis: AxisHandle, binding: ScaleBinding, font: FontTokens) {
 export interface AxisMeasures {
   /** The measured thickness of an axis; used where the layout reserves no band (inset). */
   thickness?: (axis: AxisHandle) => number
-  /** The width of a tick label; with it, horizontal axes keep their labels apart. */
+  /** The width of a tick label; with it, axes keep their labels apart. */
   label?: (text: string) => number
-  /** The steps that horizontal axes took, kept between renders. */
+  /** The steps that axes took, kept between renders. */
   memories?: WeakMap<AxisHandle, TickMemory>
 }
 
@@ -300,14 +301,13 @@ function tickFitting(
     count: options.tickCount,
     ticks: (count: number) => axisTickLabels(binding, axis, count),
     position: (value: ScaleValue) => binding.project(value),
-    lineHeight: font.size,
-    labelAngle: options.labelAngle,
+    ...labelLines(options, font.size, binding.scale.kind),
     days: daily ? { ticks: () => axisTickLabels(binding, axis, 'day'), number } : undefined,
   }
 }
 
-/** The ticks of a horizontal axis. A log scale keeps all of them and only thins the labels. */
-function horizontalTicks(
+/** The ticks of an axis with labels that keep apart. A log scale keeps all of them and only thins the labels. */
+function fittedTicks(
   binding: ScaleBinding,
   axis: AxisHandle,
   fit: Fit,
@@ -347,10 +347,10 @@ function renderCartesianAxis(
       stroke: 'currentColor',
     }),
   )
-  const fitted = horizontal && binding.scale.kind !== 'band' && !isBlankAxis(axis, binding.scale)
+  const fitted = binding.scale.kind !== 'band' && !isBlankAxis(axis, binding.scale)
   const ticks =
     fitted && fit
-      ? horizontalTicks(binding, axis, fit, theme.fonts.tick)
+      ? fittedTicks(binding, axis, fit, theme.fonts.tick)
       : axisTickLabels(binding, axis)
   for (const tick of ticks) {
     const pixel = binding.project(tick.value) + binding.bandwidth / 2
