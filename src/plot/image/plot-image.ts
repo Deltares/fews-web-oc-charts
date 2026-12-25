@@ -1,10 +1,12 @@
 import { validateKeys } from '../../core/validation.js'
 import { reactive, settle } from '../../core/runtime.js'
 import { createTextMeasurer } from '../../layout/layout.js'
-import { defaultTheme } from '../../theme/theme.js'
+import { resolveMarkColor } from '../../theme/color-contrast.js'
+import { defaultTheme, resolveTheme } from '../../theme/theme.js'
 import { createImagePlot, type Plot, type PolarPlot, type SkewTPlot } from '../create-plot.js'
 import type { LegendEntry } from '../plugins/legend/legend.js'
 import { svgElement, svgNamespace } from '../rendering/svg.js'
+import { captionHeight, fitTickLabels, moveCaptionsInside } from './fit-axes.js'
 import {
   fontFaceRules,
   imageFontFamilies,
@@ -13,6 +15,7 @@ import {
 } from './image-fonts.js'
 import { renderHeader, type PlotImageLegendItem } from './image-header.js'
 import { rasterize } from './rasterize.js'
+import { outlineCrossSectionLabels } from '../plugins/cross-section-select/cross-section-labels.js'
 import { appendStandalone, xmlText } from './standalone-svg.js'
 
 /** The legend of an image, or a function that makes it from the entries of the plot. */
@@ -26,12 +29,17 @@ export interface PlotImageOptions {
   width?: number
   /**
    * Height of the whole image in CSS pixels. Defaults to room for the plot at its own height. The
-   * image becomes higher when the texts above the plot leave it less than 120 pixels.
+   * image becomes higher when the texts above the plot leave it less than 120 pixels, or less than
+   * the caption of an axis needs.
    */
   height?: number
   /** The colors of the image, whatever the page has. Defaults to `light`. */
   theme?: 'light' | 'dark'
-  /** Color of the image around the plot. Defaults to white, or almost black for a dark image. */
+  /**
+   * Color behind the whole image. Defaults to `--fews-chart-background` when the plot already has
+   * this theme and that is an opaque color, and to that of the theme otherwise. With the option
+   * `colorContrast: 'auto'` of the plot, the text gets enough contrast with this color.
+   */
   background?: string
   /**
    * CSS variables for this image, such as `--fews-chart-accent`, or a variable of the application
@@ -199,12 +207,78 @@ function createStage(
   return stage
 }
 
+/** The color as the browser computes it when it is opaque. */
+function opaqueColor(stage: HTMLElement, color: string) {
+  stage.style.backgroundColor = color
+  const computed = getComputedStyle(stage).backgroundColor
+  stage.style.backgroundColor = ''
+  const context = document.createElement('canvas').getContext('2d')
+  if (!context) throw new Error('A 2D context is required to make a plot image.')
+  context.fillStyle = computed
+  context.fillRect(0, 0, 1, 1)
+  return context.getImageData(0, 0, 1, 1).data[3] === 255 ? computed : undefined
+}
+
+/**
+ * Gives the plot the background of the whole image, so that its colors are adjusted to what is
+ * really behind them, and returns that background.
+ */
+function applyBackground(
+  stage: HTMLElement,
+  plot: Plot,
+  theme: 'light' | 'dark',
+  wanted: string | undefined,
+) {
+  const variable = '--fews-chart-background'
+  const page = getComputedStyle(stage).getPropertyValue(variable).trim()
+  const opaque = opaqueColor(stage, wanted ?? page)
+  if (wanted === undefined) {
+    const background = opaque ?? opaqueColor(stage, defaultTheme(theme, false).background)!
+    stage.style.setProperty(variable, background)
+    return background
+  }
+  // A plot over a translucent image must not add the color a second time.
+  stage.style.setProperty(variable, opaque ?? 'none')
+  if (opaque) {
+    const { colorContrast } = plot.options.get().resolved
+    const tokens = resolveTheme(stage, theme, false, colorContrast)
+    const foreground = resolveMarkColor(tokens.foreground, tokens, 'plotText')
+    stage.style.setProperty('--fews-chart-foreground', foreground)
+  }
+  return opaque ?? wanted
+}
+
 interface PlotImage {
   readonly root: SVGSVGElement
   readonly width: number
   readonly height: number
   /** The `@font-face` rules of the fonts in the image. */
   readonly fontFaces?: string
+}
+
+function settleImage() {
+  const errors: unknown[] = []
+  settle((error) => errors.push(error))
+  if (errors.length) throw new Error('Cannot draw the plot image.', { cause: errors[0] })
+}
+
+/** Draws the plot so that the texts of its axes fit, and returns its height. */
+function drawPlot(image: Plot, width: number, height: { wanted: number; minimum: number }) {
+  const draw = (size: { width: number; height: number }) => {
+    image.update(size)
+    settleImage()
+    fitTickLabels(image, size, settleImage)
+    return size
+  }
+  let size = draw({ width, height: Math.max(height.wanted, height.minimum) })
+  const captions = Math.ceil(captionHeight(image, size))
+  // A tiny image keeps its size: there is no room for a caption anyway.
+  if (captions > size.height && height.minimum >= MIN_PLOT_HEIGHT) {
+    size = draw({ width, height: captions })
+  }
+  moveCaptionsInside(image, size)
+  outlineCrossSectionLabels(image.element)
+  return size.height
 }
 
 /** Makes the drawing in one go, so nothing can change meanwhile and nothing of it is painted. */
@@ -218,7 +292,7 @@ function drawImage(plot: Plot, options: PlotImageOptions): PlotImage {
   const stage = createStage(plot, theme, variables, fontFamily)
   let image: Plot | undefined
   try {
-    const errors: unknown[] = []
+    const background = applyBackground(stage, plot, theme, options.background)
     image = createImagePlot(stage, plot, { theme, crossSection })
     const tokens = image.theme.get()
     const shown = plot.size.get()
@@ -238,15 +312,11 @@ function drawImage(plot: Plot, options: PlotImageOptions): PlotImage {
       createTextMeasurer(),
     )
     const wanted = options.height ?? top + plotSize.height + padding
-    const plotHeight = Math.max(
-      wanted - top - padding,
-      Math.min(wanted - 2 * padding, MIN_PLOT_HEIGHT),
-      1,
-    )
+    const plotHeight = drawPlot(image, innerWidth, {
+      wanted: wanted - top - padding,
+      minimum: Math.max(1, Math.min(wanted - 2 * padding, MIN_PLOT_HEIGHT)),
+    })
     const height = top + plotHeight + padding
-    image.update({ width: innerWidth, height: plotHeight })
-    settle((error) => errors.push(error))
-    if (errors.length) throw new Error('Cannot draw the plot image.', { cause: errors[0] })
 
     // An inert document, so that a policy of the page against inline styles does not apply to it.
     const { documentElement } = document.implementation.createDocument(svgNamespace, 'svg')
@@ -254,11 +324,11 @@ function drawImage(plot: Plot, options: PlotImageOptions): PlotImage {
     root.setAttribute('viewBox', `0 0 ${width} ${height}`)
     root.setAttribute('role', 'img')
     if (title) root.setAttribute('aria-label', xmlText(title))
-    const background = root.ownerDocument.createElementNS(svgNamespace, 'rect')
-    background.setAttribute('width', String(width))
-    background.setAttribute('height', String(height))
-    background.setAttribute('fill', options.background ?? defaultTheme(theme, false).background)
-    root.append(background)
+    const backdrop = root.ownerDocument.createElementNS(svgNamespace, 'rect')
+    backdrop.setAttribute('width', String(width))
+    backdrop.setAttribute('height', String(height))
+    backdrop.setAttribute('fill', background)
+    root.append(backdrop)
     image.element.setAttribute('x', String(padding))
     image.element.setAttribute('y', String(top))
     appendStandalone(root, [header, image.element], { fontFamily })

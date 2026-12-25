@@ -153,6 +153,25 @@ async function check(name, browser) {
   )
   assert.match(tooLarge, /cannot make a plot image of 300000 × 300000 pixels/)
 
+  // The time axis ends on a midnight, so its last label is wide. The texts must be in the image, and
+  // measured with the font that they are drawn in.
+  const cutOff = await page.evaluate(async (o) => {
+    const markup = await globalThis.plotImage.svg(o)
+    const parsed = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement
+    const node = document.importNode(parsed, true)
+    document.body.append(node)
+    const image = node.getBoundingClientRect()
+    const outside = [...node.querySelectorAll('text')].filter((text) => {
+      const box = text.getBoundingClientRect()
+      // The plot itself has 12 pixels around it, and cuts off what is outside.
+      return box.left < image.left + 11 || box.right > image.right - 11
+    })
+    const result = outside.map((text) => text.textContent)
+    node.remove()
+    return result
+  }, options)
+  assert.deepEqual(cutOff, [], 'no text is cut off')
+
   const violations = await page.evaluate(() => globalThis.plotImage.violations)
   assert.deepEqual(violations, [], 'the page policy is respected')
   assert.deepEqual(errors, [])

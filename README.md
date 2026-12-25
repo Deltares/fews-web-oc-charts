@@ -1028,7 +1028,7 @@ not resized, and no events are sent.
 | `height`       | plot + header  | Height of the whole image. It grows if the header leaves the plot less than 120 px. |
 | `scale`        | `2`            | PNG only: pixels per CSS pixel.                                                     |
 | `theme`        | `light`        | `light` or `dark`, whatever the page has. `colorContrast` follows it.               |
-| `background`   | by theme       | Color of the image.                                                                 |
+| `background`   | by theme       | Color behind the whole image.                                                       |
 | `variables`    | -              | CSS variables for the image, such as `{ '--fews-chart-accent': '#0a5' }`.           |
 | `title`        | plot title     | Title above the plot. It wraps, as do the lines and the legend.                     |
 | `lines`        | -              | Lines of text below the title. For example, the time zone of the time axis.         |
@@ -1050,7 +1050,9 @@ await plotToPng(plot, {
 ```
 
 **Colors.** When the plot already has the wanted theme, the image uses the `--fews-chart-*` colors
-of the page. Otherwise it uses the defaults of the library. Give mark colors that come from a
+of the page. Otherwise it uses the defaults of the library. Frame and plot have one background, and
+with `colorContrast: 'auto'` the colors are adjusted to it. With a `background` of your own, that
+includes the text. Give mark colors that come from a
 variable of the application, such as `var(--brand)`, their light value in `variables`.
 
 **Fonts.** An image cannot use the web fonts of the page. Without `fonts`, the text gets the next
@@ -1063,10 +1065,17 @@ await plotToPng(plot, { fonts: [{ family: 'Example Sans', source: '/fonts/exampl
 The page must be allowed to fetch it (`connect-src`). Digits do not get `tabular-nums` in an image.
 
 **Content-Security-Policy.** `'unsafe-inline'` is not needed. `plotToPng()` needs `blob:` or `data:`
-in `img-src`.
+in `img-src`. With `fonts`, the string of `plotToSvg()` has one `<style>` element, for `@font-face`.
+A strict policy blocks it when you put that string into the page with `innerHTML`, and the text
+then gets another font. A PNG, and an SVG file or `<img>`, are not affected.
+
+**Axes.** The margins become wider where tick labels, such as the date at the end of a time axis,
+would be cut off. The image grows when the caption of an axis does not fit. In an image that is
+hardly larger than its labels, they can still be cut off.
 
 **Limits.** Marks with `renderer: 'canvas'` become shapes in the image, so a very large heatmap
-takes longer and makes a large SVG. WebKit does not draw the soft shadow of value labels. The
+takes longer and makes a large SVG. WebKit does not draw the soft shadow of value labels; in an image they
+have a thin outline as well. The
 promise is rejected with the reason when an option is not valid, a font cannot be loaded, the plot
 is destroyed, or the browser cannot make a canvas of this size.
 
