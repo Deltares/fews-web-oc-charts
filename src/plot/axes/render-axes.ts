@@ -306,7 +306,10 @@ function tickFitting(
   }
 }
 
-/** The ticks of an axis with labels that keep apart. A log scale keeps all of them and only thins the labels. */
+/**
+ * The ticks of an axis with labels that keep apart. A log scale keeps all its ticks and only thins
+ * the labels, unless the labels are at other values than those ticks.
+ */
 function fittedTicks(
   binding: ScaleBinding,
   axis: AxisHandle,
@@ -315,10 +318,11 @@ function fittedTicks(
 ): readonly AxisTickLabel[] {
   const fitted = fitTickLabels(tickFitting(binding, axis, fit, font))
   if (binding.scale.kind !== 'log') return fitted
+  const all = axisTickLabels(binding, axis)
+  const values = new Set(all.map(({ value }) => value))
+  if (!fitted.every(({ value }) => values.has(value))) return fitted
   const labelled = new Set(fitted.map(({ value }) => value))
-  return axisTickLabels(binding, axis).map((tick) =>
-    labelled.has(tick.value) ? tick : { ...tick, primary: '' },
-  )
+  return all.map((tick) => (labelled.has(tick.value) ? tick : { ...tick, primary: '' }))
 }
 
 function renderCartesianAxis(

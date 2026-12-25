@@ -1,3 +1,4 @@
+import { scaleLog } from 'd3-scale'
 import { afterEach, describe, expect, test } from 'vite-plus/test'
 import {
   axis,
@@ -228,6 +229,78 @@ test('a log axis in the default style keeps its gridlines', async () => {
   expect(labels(plot)).toEqual(['1', '10', '100', '1,000'])
   expect(gridLines(plot, 'default')).toBe(28)
 })
+
+test('a log axis in the default style has two labels wherever two of its ticks have room', async () => {
+  const scale = logScale({ domain: [1, 10] })
+  const plot = await plotOf(scale, { height: 150, style: 'default' })
+  const failures: string[] = []
+  for (const domain of [
+    [1.058, 2.646],
+    [10.42, 26.06],
+    [3.321, 4.982],
+    [0.2303, 0.3455],
+    [1e-4, 1e6],
+    [0.5, 30],
+    [1.4, 5.6],
+    [70, 1300],
+  ] as [number, number][]) {
+    for (const height of [300, 150, 90, 60, 40]) {
+      scale.domain.set(domain)
+      plot.update({ height: height + 40 })
+      await frame()
+      const name = `${domain.join()} ${height}px`
+      const pixels = scaleLog()
+        .domain(domain)
+        .ticks(6)
+        .map((value) => plot.scales.q.project(value))
+      const count = labels(plot).length
+      const fontSize = Number.parseFloat(getComputedStyle(labelNodes(plot)[0]).fontSize)
+      const room = Math.max(...pixels) - Math.min(...pixels) >= fontSize + 2
+      if (room && count < 2) failures.push(`${name}: ${count} labels`)
+      if (smallestGap(plot) < 1.5) failures.push(`${name}: overlap`)
+      const grid = gridLines(plot, 'default')
+      if (grid !== tickLines(plot, 'default') || grid < count) failures.push(`${name}: gridlines`)
+    }
+  }
+  expect(failures).toEqual([])
+})
+
+test('a log axis draws the ticks of its labels when they are not among all its ticks', async () => {
+  const scale = logScale({ domain: [1.058, 2.646] })
+  const plot = await plotOf(scale, { height: 150, style: 'default' })
+  expect(labels(plot).length).toBeGreaterThan(1)
+  const lines = [...plot.element.querySelectorAll('[data-layer="grid"] line')].map((line) =>
+    Number(line.getAttribute('y1')),
+  )
+  for (const text of labels(plot)) {
+    const pixel = plot.scales.q.project(Number(text))
+    expect(Math.min(...lines.map((y) => Math.abs(y - pixel)))).toBeLessThan(0.01)
+  }
+})
+
+test.each(['classic', 'default'] as const)(
+  'an axis in the %s style crosses a log scale at the value of crossAt',
+  async (style) => {
+    const element = document.createElement('div')
+    document.body.append(element)
+    hosts.push(element)
+    const plot = createPlot(element, {
+      width: 400,
+      height: 300,
+      directions: { x: 'x', q: 'y' },
+      scales: { x: linearScale({ domain: [0, 10] }), q: logScale({ domain: [1, 1000] }) },
+      axes: [axis('x', { position: 'bottom', style, crossAt: { scale: 'q', value: 10 } })],
+    })
+    plots.push(plot)
+    await frame()
+    const line = plot.element
+      .querySelector(`[data-scale="x"] ${style === 'classic' ? '.domain' : 'line'}`)!
+      .getBoundingClientRect()
+    const top = plot.element.getBoundingClientRect().top
+    // The classic axis line has end ticks of 6 pixels below it.
+    expect(Math.abs(line.top - top - plot.scales.q.project(10))).toBeLessThanOrEqual(1)
+  },
+)
 
 test('a classic log axis has its ticks where the marks have the value', async () => {
   const plot = await plotOf(logScale({ domain: [1, 1000] }), { height: 90 })

@@ -386,4 +386,33 @@ describe('log axis labels', () => {
       expect(labels).toEqual(['0.5', '1', '2', '5', '10', '20'])
     },
   )
+
+  test('show more than one label within a decade with bounds that are not round', async () => {
+    const element = document.createElement('div')
+    document.body.append(element)
+    hosts.push(element)
+    const q = logScale({ domain: [1.058, 2.646] })
+    const plot = createPlot(element, {
+      width: 200,
+      height: 200,
+      directions: { q: 'x', level: 'y' },
+      scales: { q, level: linearScale() },
+      axes: [axis('q', { position: 'bottom' })],
+    })
+    plots.push(plot)
+    for (const domain of [
+      [1.058, 2.646],
+      [10.42, 26.06],
+      [3.321, 4.982],
+      [0.2303, 0.3455],
+    ] as [number, number][]) {
+      q.domain.set(domain)
+      await frame()
+      const row = [...plot.element.querySelectorAll('[data-scale="q"] text')]
+        .filter((node) => node.textContent)
+        .map((node) => ({ text: node.textContent, box: node.getBoundingClientRect() }))
+      expect(row.length).toBeGreaterThan(1)
+      expect(smallestGap(row)).toBeGreaterThanOrEqual(7)
+    }
+  })
 })
