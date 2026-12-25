@@ -170,6 +170,11 @@ reset.addEventListener(
 )
 eventStatus.textContent = 'Waiting for a domainchange event.'
 const statusEffect = effect(updateStatus)
+const resetButton = document.querySelector<HTMLButtonElement>('#reset-zoom')!
+resetButton.addEventListener('click', () => interaction.reset())
+plot.subscribe(interaction.state, ({ zoomed }) => {
+  resetButton.disabled = !zoomed
+})
 
 function dispose() {
   events.abort()
