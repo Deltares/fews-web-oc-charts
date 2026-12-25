@@ -7,7 +7,7 @@ const TOLERANCE = 0.5
 
 const axisTexts = (plot: Plot, captions: boolean) =>
   Array.from(plot.element.querySelectorAll<SVGTextElement>('[data-layer="axes"] text')).filter(
-    (text) => text.textContent && text.hasAttribute('data-axis-caption') === captions,
+    (text) => text.textContent && 'axisCaption' in text.dataset === captions,
   )
 
 /** How far the tick labels stick out of the drawing on every side. */
