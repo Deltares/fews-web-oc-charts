@@ -132,6 +132,31 @@ export interface TooltipMissingContext {
   readonly nextX: number | undefined
 }
 
+/** A row as `sortEntries` gets it, after `formatEntry` and `formatMissing`. */
+export interface TooltipSortContext {
+  readonly state: TooltipSampleState
+  /** The row's name. */
+  readonly name: string
+  /** What the row describes; undefined for a series without a value. */
+  readonly kind: TooltipEntryKind | undefined
+  readonly mark: TooltipMark
+  readonly markLabel: string | undefined
+  readonly layer: { readonly id: string; readonly label: string | undefined } | undefined
+  /** The sample with its values; undefined for a series without a value. */
+  readonly hit: Readonly<MarkHit> | undefined
+}
+
+/** Orders two rows as for `Array.sort`: negative puts `a` first, 0 keeps the order. */
+export type TooltipEntryComparator = (a: TooltipSortContext, b: TooltipSortContext) => number
+
+export interface TooltipMoreContext {
+  /** The number of rows that are left out. */
+  readonly hidden: number
+}
+
+/** Returns the text of the last line, for the rows that are left out, or '' for no line. */
+export type TooltipMoreFormatter = (context: TooltipMoreContext) => string
+
 /** Returns the text after the name, e.g. when the series ended, or `null` to hide the row. */
 export type TooltipMissingFormatter = (context: TooltipMissingContext) => string | null
 
@@ -213,6 +238,15 @@ export interface TooltipOptions {
   /** Text of a row without a value, for `missing: 'show'`. Default: '–'. */
   formatMissing?: TooltipMissingFormatter
   /**
+   * The order of the rows: 'values-first' puts series without a value last, and a function
+   * compares two rows. Rows that are left out are the last ones. Default: the order of the marks.
+   */
+  sortEntries?: 'values-first' | TooltipEntryComparator
+  /** The most rows to show. Rows that do not fit in the window are left out in any case. */
+  maxRows?: number
+  /** Text of the line for the rows that are left out. Default: '+' and their number. */
+  formatMore?: TooltipMoreFormatter
+  /**
    * 'inline' follows each name with its details; 'columns' aligns names and right-aligns
    * details in a grid, so tabular figures line up. Default: 'inline'.
    */
@@ -246,6 +280,9 @@ const optionKeys = [
   'maxDistance',
   'missing',
   'formatMissing',
+  'sortEntries',
+  'maxRows',
+  'formatMore',
   'layout',
 ]
 
@@ -288,6 +325,19 @@ export function isTooltipHandle(value: object): value is TooltipHandle {
   return handles.has(value)
 }
 
+function validateRows({ sortEntries, maxRows }: Readonly<TooltipOptions>) {
+  if (
+    sortEntries !== undefined &&
+    sortEntries !== 'values-first' &&
+    typeof sortEntries !== 'function'
+  ) {
+    throw new TypeError('tooltip.sortEntries must be values-first or a function.')
+  }
+  if (maxRows !== undefined && (!Number.isInteger(maxRows) || maxRows < 1)) {
+    throw new RangeError('tooltip.maxRows must be a positive integer.')
+  }
+}
+
 function validateLayout(options: Readonly<TooltipOptions>) {
   if (
     options.maxDistance !== undefined &&
@@ -313,6 +363,7 @@ function validateFormatting(options: Readonly<TooltipOptions>) {
     'formatEntry',
     'formatHeader',
     'formatMissing',
+    'formatMore',
   ] as const) {
     if (options[key] !== undefined && typeof options[key] !== 'function') {
       throw new TypeError(`tooltip.${key} must be a function.`)
@@ -327,6 +378,7 @@ function validateFormatting(options: Readonly<TooltipOptions>) {
     throw new TypeError('tooltip.coordinateLabels must be boolean.')
   }
   validateLayout(options)
+  validateRows(options)
   if (options.bounds !== undefined && !['always', 'stacked', 'never'].includes(options.bounds)) {
     throw new Error('tooltip.bounds must be always, stacked or never.')
   }
@@ -369,6 +421,9 @@ export function tooltip(initial: OptionPatch<TooltipOptions> = {}): TooltipHandl
       maxDistance: undefined,
       missing: 'hide',
       formatMissing: undefined,
+      sortEntries: undefined,
+      maxRows: undefined,
+      formatMore: undefined,
       layout: 'inline',
     }),
     validate(options) {

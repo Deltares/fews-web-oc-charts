@@ -13,6 +13,7 @@ import type {
   TooltipOptions,
   TooltipPlacementPosition,
   TooltipSampleState,
+  TooltipSortContext,
 } from './tooltip.js'
 import { isLineMark } from '../../marks/line/line.js'
 import { isSeriesMark } from '../../marks/line/series.js'
@@ -82,13 +83,19 @@ export interface TooltipModel {
   readonly position: TooltipPlacementPosition
   readonly layout: TooltipLayout
   readonly header: string | undefined
+  /** All rows in their order, also those that may not fit. */
   readonly entries: readonly TooltipEntry[]
+  readonly maxRows: number | undefined
+  /** Text of the line for the rows that are left out. */
+  moreText(this: void, hidden: number): string
+  /** Names all rows, also those that are left out. */
   readonly accessibleLabel: string
 }
 
 export const isTooltipMark: (mark: object) => mark is TooltipMark = isHoverMark
 
-function label(mark: TooltipMark, index: number, legend: MarkLegend | undefined) {
+/** The name of a mark in a tooltip: its label, id, or a default. */
+export function markName(mark: TooltipMark, index: number, legend: MarkLegend | undefined) {
   if (legend?.label) return legend.label
   if (isSeriesMark(mark)) return mark.id || `Series ${index + 1}`
   if (isBarMark(mark) || isStackedAreaMark(mark)) return mark.id || `Mark ${index + 1}`
@@ -420,7 +427,7 @@ function draftEntry(
     options,
     format: tooltipFormatter(item.mark, item.hit, context, options),
     legend,
-    name: label(item.mark, item.index, legend),
+    name: markName(item.mark, item.index, legend),
     showX: options.showX ?? options.axis !== 'x',
     showY: options.showY ?? options.axis !== 'y',
     coordinate: (axis, text) =>
@@ -458,7 +465,10 @@ function checkedOverride(result: unknown): TooltipEntryOverride | undefined {
   return override
 }
 
-type FinishedEntry = TooltipEntry & { readonly text: TooltipHeaderEntry }
+type FinishedEntry = TooltipEntry & {
+  readonly text: TooltipHeaderEntry
+  readonly sort: TooltipSortContext
+}
 
 /** Applies `formatEntry`; returns undefined for a hidden row. */
 function finishEntry(
@@ -487,6 +497,15 @@ function finishEntry(
       override?.accessibleLabel ?? [name, ...accessibleDetails.map(detailText)].join(' · '),
     symbol: entry.symbol,
     text: Object.freeze({ name, details: Object.freeze(details), state: 'value' }),
+    sort: Object.freeze({
+      state: 'value',
+      name,
+      kind: entry.context.kind,
+      mark: entry.context.mark,
+      markLabel: entry.context.markLabel,
+      layer: entry.context.layer,
+      hit: entry.context.hit,
+    }),
   }
 }
 
@@ -500,7 +519,7 @@ function missingEntry(
   const { state, layer, lastX, nextX } = sample
   if (state === 'value') return undefined
   const legend = markDefinition(mark).legend?.(mark, tokens)
-  const name = layerEntryName(label(mark, index, legend), legend, layer?.label)
+  const name = layerEntryName(markName(mark, index, legend), legend, layer?.label)
   const context: TooltipMissingContext = Object.freeze({
     state,
     mark,
@@ -525,7 +544,30 @@ function missingEntry(
     accessibleLabel: text ? `${name} · ${text}` : name,
     symbol: rowSymbol(mark, legend, tokens, layer?.id),
     text: Object.freeze({ name, details, state }),
+    sort: Object.freeze({
+      state,
+      name,
+      kind: undefined,
+      mark,
+      markLabel: context.markLabel,
+      layer,
+      hit: undefined,
+    }),
   }
+}
+
+/** Orders the rows; rows that compare equal keep the order of the marks. */
+function sorted(entries: readonly FinishedEntry[], order: TooltipOptions['sortEntries']) {
+  if (!order) return entries
+  const missing = (entry: FinishedEntry) => Number(entry.state !== 'value')
+  if (order === 'values-first') return [...entries].sort((a, b) => missing(a) - missing(b))
+  return [...entries].sort((a, b) => {
+    const result = order(a.sort, b.sort)
+    if (typeof result !== 'number') {
+      throw new TypeError('tooltip.sortEntries must return a number.')
+    }
+    return result
+  })
 }
 
 interface InspectedX {
@@ -627,7 +669,7 @@ export function computeTooltipModel(
     (item) => maxDistance === undefined || !('hit' in item) || item.hit.distance <= maxDistance,
   )
   const inspected = inspectedX(target, context, options, selected[0])
-  const finished = selected
+  const unsorted = selected
     .flatMap((item) => {
       if (!('hit' in item)) return [missingEntry(item, Number(inspected.x), options, tokens)]
       const own = ownX(item, inspected, context)
@@ -643,7 +685,8 @@ export function computeTooltipModel(
       )
     })
     .filter((entry) => entry !== undefined)
-  const entries = finished.map(({ text: _text, ...entry }) => entry)
+  const finished = sorted(unsorted, options.sortEntries)
+  const entries = finished.map(({ text: _text, sort: _sort, ...entry }) => entry)
   const header = headerText(
     options,
     inspected,
@@ -659,6 +702,11 @@ export function computeTooltipModel(
     layout: options.layout,
     header,
     entries,
+    maxRows: options.maxRows,
+    moreText: (hidden) =>
+      options.formatMore
+        ? formatterText(options.formatMore(Object.freeze({ hidden })), 'formatMore')
+        : `+${hidden}`,
     accessibleLabel: [header, ...entries.map((entry) => entry.accessibleLabel)]
       .filter(Boolean)
       .join('; '),

@@ -13,15 +13,13 @@ import {
   tooltip as createTooltipHandle,
 } from './tooltip.js'
 import { TooltipPosition } from '../../../Tooltip/tooltip.js'
-import {
-  calculateTooltipPlacement,
-  type TooltipPlacement,
-  type TooltipPlacementInput,
-} from '../../../Utils/tooltipPlacement.js'
 import { positionTooltipArrow } from '../../../Utils/tooltipArrow.js'
 import { computeTooltipModel, type TooltipEntry, type TooltipModel } from './tooltip-model.js'
+import { fitTooltip, tooltipSize, visibleViewport, type TooltipParts } from './tooltip-fit.js'
+import { placeTooltip, type PlacementMemory, type Point } from './tooltip-placement.js'
 import { createLegendSwatch } from '../legend/legend-swatch.js'
 import { applyFont } from '../../../theme/theme.js'
+import { mutedTooltipColor } from '../../../theme/color-contrast.js'
 
 let nextTooltipId = 0
 
@@ -31,86 +29,48 @@ const tooltipTransforms: Partial<Record<TooltipPosition, string>> = {
   [TooltipPosition.Left]: 'translate(calc(-100% - 6px), -50%)',
 }
 
-const TOOLTIP_GAP = 6
-
-function coversPointer(
-  { x, y, position }: TooltipPlacement,
-  { tooltipWidth: width, tooltipHeight: height }: PlacementInput,
-  pointer: { readonly x: number; readonly y: number },
-) {
-  let left = x - width / 2
-  let top = y - height / 2
-  if (position === TooltipPosition.Left) left = x - width - TOOLTIP_GAP
-  else if (position === TooltipPosition.Right) left = x + TOOLTIP_GAP
-  else if (position === TooltipPosition.Top) top = y - height - TOOLTIP_GAP
-  else top = y + TOOLTIP_GAP
-  return (
-    pointer.x >= left && pointer.x <= left + width && pointer.y >= top && pointer.y <= top + height
-  )
+const preferredPositions: Record<TooltipPlacementPosition, TooltipPosition> = {
+  bottom: TooltipPosition.Bottom,
+  left: TooltipPosition.Left,
+  right: TooltipPosition.Right,
+  top: TooltipPosition.Top,
 }
 
-type PlacementInput = Omit<TooltipPlacementInput, 'preferredPosition'>
-
-/**
- * Near an edge a large tooltip is moved back into view, and beside a snapped point it can reach
- * the pointer. The other sides are then tried, so the pointer keeps what it points at in view.
- */
-function uncoveredPlacement(
-  input: PlacementInput,
-  preferred: TooltipPosition,
-  pointer: { readonly x: number; readonly y: number },
-): TooltipPlacement {
-  const placements = [
-    preferred,
-    TooltipPosition.Right,
-    TooltipPosition.Left,
-    TooltipPosition.Bottom,
-    TooltipPosition.Top,
-  ].map((preferredPosition) => calculateTooltipPlacement({ ...input, preferredPosition }))
-  return placements.find((placement) => !coversPointer(placement, input, pointer)) ?? placements[0]
-}
-
+/** Positions the tooltip in view; returns the side it is on, for the next time. */
 function positionTooltip(
   element: HTMLDivElement,
   context: PlotContext,
-  { point, pointer, position: preferred }: TooltipModel,
-) {
+  { point, pointer, position }: TooltipModel,
+  memory: PlacementMemory | undefined,
+): PlacementMemory | undefined {
   const rect = context.element.getBoundingClientRect()
   const size = context.size.get()
-  if (rect.width <= 0 || rect.height <= 0 || size.width <= 0 || size.height <= 0) return
-  const client = ({ x, y }: { readonly x: number; readonly y: number }) => ({
-    x: rect.left + (x / size.width) * rect.width,
-    y: rect.top + (y / size.height) * rect.height,
-  })
-  const anchor = client(point)
-  const mouse = client(pointer)
-  const tooltipRect = element.getBoundingClientRect()
-  const style = getComputedStyle(element)
+  if (rect.width <= 0 || rect.height <= 0 || size.width <= 0 || size.height <= 0) return undefined
   // Body zoom scales fixed-position CSS coordinates, but client rectangles are already scaled.
-  const scaleX = tooltipRect.width / Number.parseFloat(style.width)
-  const scaleY = tooltipRect.height / Number.parseFloat(style.height)
-  const preferredPosition: Record<TooltipPlacementPosition, TooltipPosition> = {
-    bottom: TooltipPosition.Bottom,
-    left: TooltipPosition.Left,
-    right: TooltipPosition.Right,
-    top: TooltipPosition.Top,
-  }
-  const input = {
-    x: anchor.x / scaleX,
-    y: anchor.y / scaleY,
-    containerWidth: window.innerWidth / scaleX,
-    containerHeight: window.innerHeight / scaleY,
-    tooltipWidth: tooltipRect.width / scaleX,
-    tooltipHeight: tooltipRect.height / scaleY,
-  }
-  const position = uncoveredPlacement(input, preferredPosition[preferred], {
-    x: mouse.x / scaleX,
-    y: mouse.y / scaleY,
+  const { width, height, scaleX, scaleY } = tooltipSize(element)
+  const viewport = visibleViewport()
+  const inViewport = ({ x, y }: Point) => ({
+    x: (rect.left + (x / size.width) * rect.width - viewport.x) / scaleX,
+    y: (rect.top + (y / size.height) * rect.height - viewport.y) / scaleY,
   })
-  element.style.left = `${position.x}px`
-  element.style.top = `${position.y}px`
-  element.style.transform = tooltipTransforms[position.position] ?? 'translate(6px, -50%)'
-  positionTooltipArrow(element, position, input.x, input.y)
+  const preferred = preferredPositions[position]
+  const { placement, anchor } = placeTooltip(
+    {
+      ...inViewport(point),
+      containerWidth: viewport.width / scaleX,
+      containerHeight: viewport.height / scaleY,
+      tooltipWidth: width,
+      tooltipHeight: height,
+    },
+    preferred,
+    inViewport(pointer),
+    memory,
+  )
+  element.style.left = `${placement.x + viewport.x / scaleX}px`
+  element.style.top = `${placement.y + viewport.y / scaleY}px`
+  element.style.transform = tooltipTransforms[placement.position] ?? 'translate(6px, -50%)'
+  positionTooltipArrow(element, placement, anchor.x, anchor.y)
+  return { preferred, used: placement.position }
 }
 
 function renderHeader(content: HTMLDivElement, header: string) {
@@ -121,6 +81,7 @@ function renderHeader(content: HTMLDivElement, header: string) {
   line.style.paddingBottom = '2px'
   line.textContent = header
   content.append(line)
+  return line
 }
 
 function renderEntry(content: HTMLDivElement, entry: TooltipEntry, columns: boolean) {
@@ -150,13 +111,45 @@ function renderEntry(content: HTMLDivElement, entry: TooltipEntry, columns: bool
   }
   row.append(symbol, name, values)
   content.append(row)
+  return { row, name, values }
 }
 
-function renderTooltip(element: HTMLDivElement, context: PlotContext, model: TooltipModel) {
+/** Renders the rows that may be shown, and leaves out what does not fit in the viewport. */
+function renderRows(parts: TooltipParts, model: TooltipModel, color: string) {
+  const { content, rows, columns } = parts
+  let more: HTMLDivElement | undefined
+  const setMore = (hidden: number) => {
+    const text = model.moreText(hidden)
+    if (!text) return
+    if (!more) {
+      more = document.createElement('div')
+      more.dataset.tooltipMore = ''
+      more.style.color = color
+      // Below the names.
+      if (columns) more.style.gridColumn = '2 / -1'
+      else more.style.paddingInlineStart = '25px'
+      content.append(more)
+    }
+    more.textContent = text
+  }
+  const hiddenBefore = model.entries.length - rows.length
+  if (hiddenBefore) setMore(hiddenBefore)
+  const count = fitTooltip(parts, () => setMore(model.entries.length))
+  for (const { row } of rows.slice(count)) row.remove()
+  if (count < rows.length) setMore(model.entries.length - count)
+}
+
+function renderTooltip(
+  element: HTMLDivElement,
+  context: PlotContext,
+  model: TooltipModel,
+  memory: PlacementMemory | undefined,
+): PlacementMemory | undefined {
   const theme = context.theme.get()
   applyFont(element, theme.fonts.tooltip)
   element.style.backgroundColor = theme.tooltipBackground
   element.style.color = theme.tooltipColor
+  element.style.maxWidth = ''
   const columns = model.layout === 'columns'
   const content = document.createElement('div')
   content.dataset.tooltipContent = ''
@@ -167,19 +160,22 @@ function renderTooltip(element: HTMLDivElement, context: PlotContext, model: Too
     content.style.columnGap = '5px'
     content.style.alignItems = 'center'
   }
-  if (model.header) renderHeader(content, model.header)
-  for (const entry of model.entries) renderEntry(content, entry, columns)
+  const header = model.header ? renderHeader(content, model.header) : undefined
+  const rows = model.entries
+    .slice(0, model.maxRows)
+    .map((entry) => renderEntry(content, entry, columns))
   element.replaceChildren(content)
   element.setAttribute('aria-label', model.accessibleLabel)
-  if (!model.entries.length) {
-    element.style.visibility = 'hidden'
-    element.setAttribute('aria-hidden', 'true')
-    return
-  }
   element.style.visibility = 'hidden'
-  positionTooltip(element, context, model)
+  if (!model.entries.length) {
+    element.setAttribute('aria-hidden', 'true')
+    return undefined
+  }
+  renderRows({ element, content, header, rows, columns }, model, mutedTooltipColor(theme))
+  const placed = positionTooltip(element, context, model, memory)
   element.style.visibility = 'visible'
   element.setAttribute('aria-hidden', 'false')
+  return placed
 }
 
 function installTooltip(handle: TooltipHandle, context: PlotContext) {
@@ -206,6 +202,8 @@ function installTooltip(handle: TooltipHandle, context: PlotContext) {
     boxShadow: '0 1px 5px rgb(0 0 0 / 25%)',
     lineHeight: '1.4',
     whiteSpace: 'nowrap',
+    // Not the room that is left at the right of its last position.
+    width: 'max-content',
   })
   const describedBy = new Set(
     (context.element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean),
@@ -214,6 +212,7 @@ function installTooltip(handle: TooltipHandle, context: PlotContext) {
   context.element.setAttribute('aria-describedby', [...describedBy].join(' '))
   document.body.append(element)
   let pathContext: CanvasRenderingContext2D | undefined
+  let memory: PlacementMemory | undefined
 
   const check = (options: Readonly<TooltipOptions>) => {
     validateTargets(options.marks, context.options.get().resolved.marks, context)
@@ -237,7 +236,7 @@ function installTooltip(handle: TooltipHandle, context: PlotContext) {
           },
           () => (pathContext ??= document.createElement('canvas').getContext('2d') ?? undefined),
         )
-        renderTooltip(element, context, model)
+        memory = renderTooltip(element, context, model, memory)
       }),
     )
   } catch (error) {
