@@ -13,16 +13,18 @@
     <h1>v5: rule marks</h1>
     <p>
       Horizontal and vertical reference lines bind to continuous scales. Their axis direction
-      determines their orientation, and rules do not affect autoscaling.
+      determines their orientation, and rules do not affect autoscaling. Texts stay at the edge of
+      the plot while zooming (scroll) and give way to the labels of the selected time (drag). Of two
+      close levels, the higher one keeps its text.
     </p>
     <figure>
       <div id="chart" class="plot-host"></div>
       <figcaption>
-        The horizontal rule marks a discharge threshold; the vertical rule marks an event time.
+        Four levels in their exact color, with an outline where that is needed to see them.
       </figcaption>
     </figure>
     <h2>Public API</h2>
-    <pre><code>rule({ scale: 'q', value: 60, stroke: '#c45508', strokeWidth: 2 })
+    <pre><code>rule({ scale: 'level', value: 4, stroke: '#ffff00', outline: true, text: 'Attention 4.0 m' })
 rule({ scale: 't', value: eventTime })</code></pre>
     <script type="module" src="./v5-rule.ts"></script>
   </body>

@@ -77,6 +77,7 @@ import {
 } from './coordinates/skew-t-geometry.js'
 import { renderSkewTAxes } from './axes/render-skew-t-axes.js'
 import { createCoveredTicks } from './axes/covered-ticks.js'
+import { createRuleLabels } from './marks/rule/rule-labels.js'
 import { plotLabelBoxes } from './plugins/label-boxes.js'
 import { createScaleBindings } from './scales/scale-bindings.js'
 import { createMarkLayer } from './marks/mark-layer.js'
@@ -946,6 +947,20 @@ function createPlotInternal(
     )
   }
 
+  const ruleLabels =
+    coordinateSystem === 'cartesian'
+      ? createRuleLabels({
+          element,
+          below: axesLayer,
+          marks: () => options.get().resolved.marks,
+          regions,
+          theme,
+          suspended,
+          scales: () => scaleBindings.scales,
+          direction: (name) => direction(options.get().resolved, name),
+        })
+      : undefined
+
   function renderAxesForCurrent(current: PlotOptions, tokens: ThemeTokens) {
     if (coordinateSystem === 'skewT') {
       renderSkewTAxes(
@@ -1134,6 +1149,7 @@ function createPlotInternal(
       )
     })
     reactive.effect(hideCoveredTicks)
+    if (ruleLabels) reactive.effect(() => ruleLabels.render())
     reactive.effect(() => {
       const entries = legend.entries.get()
       if (entries !== previousLegendEntries) {

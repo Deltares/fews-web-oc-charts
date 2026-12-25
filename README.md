@@ -231,8 +231,8 @@ en dash. `formatUnit(context)` receives the formatted text as `defaultText` and
 returns a suffix, appended with a space once per value or complete range.
 Return an empty string for no unit. All hooks must return strings; errors propagate.
 
-The exported `TooltipFormatContext` includes the `mark`, raw `hit` (including
-layer/stack information where applicable), `axis`, named `scale`, `digits`, and
+The exported `TooltipFormatContext` includes the `mark`, the `layer` (`{ id, label }`, for bars and
+stacked areas), raw `hit` (including stack information where applicable), `axis`, named `scale`, `digits`, and
 `defaultText`. Axis is `x` or `y`, or `value` for a heatmap cell's independent value
 (which has no named positional scale). Horizontal composite values and bounds use
 their x axis. Units are supplied by the hook, not inferred from axis labels.
@@ -982,6 +982,62 @@ marker with `undefined` or `null`, and not on a time scale without data and conf
 const selection = crossSectionSelect(selectedTime ?? null, onChange, { x: 'time' })
 selection.setValue(undefined) // hides the line and its labels
 ```
+
+## Rules with a text
+
+`rule()` draws a line over the whole plot at a value of a linear or time scale, for example a
+threshold. `label` is its name in the legend. `text` is what the plot shows on the line:
+
+```ts
+rule({
+  id: 'warning',
+  scale: 'level',
+  value: 4,
+  stroke: '#ffff00',
+  strokeWidth: 2,
+  outline: true,
+  label: 'Warning',
+  text: 'Warning 4.0 m',
+})
+```
+
+| Option         | Default | Meaning                                                                                  |
+| -------------- | ------- | ---------------------------------------------------------------------------------------- |
+| `text`         | -       | Text on the line, at the edge of the plot. Without it nothing is drawn.                  |
+| `textAnchor`   | `'end'` | `'start'`: the left of a horizontal line, the top of a vertical one. `'end'`: the other. |
+| `textFlip`     | `false` | Whether the text may go to the other edge when there is no room at its own.              |
+| `textPriority` | `value` | Of texts that would overlap, the one with the highest priority is drawn.                 |
+| `outline`      | `false` | Keep the exact color, with an outline where that is needed.                              |
+
+The text stays at the edge while panning and zooming. It has the colors of the tooltip, with a dot
+in the color of the line. It is left out, and never moved away from its line, when it would cover
+a text with a higher priority, a value label or point of `crossSectionSelect`, or the label of
+`currentTime` or `timeMarkers`. A text that is wider than the plot is left out as well. The line
+always stays. Set `textPriority` when a plot has both horizontal and vertical rules with a text:
+a time is a much higher number than a level.
+
+A rule outside the domain of its axis has no line and no text. Hiding it in the legend hides both.
+Rules are not found by the tooltip, the crosshair, a selection or `hitTest`.
+
+**Range of the axis.** Neither a rule nor its text counts for autoscaling. Include the values that
+must be in view with a function:
+
+```ts
+linearScale({
+  autoscale: ({ data }) => {
+    const [low, high] = data ? [Number(data[0]), Number(data[1])] : [0, 1]
+    return [Math.min(low, 4), Math.max(high, 4)]
+  },
+})
+```
+
+**Bright colors.** With `colorContrast: 'auto'`, yellow becomes olive on a white plot. A rule with
+`outline: true` keeps its exact color, with or without that setting. When it has less than 3:1
+contrast, it gets an outline of 1 pixel on both sides, in the nearest shade of the same color that
+does have 3:1. The dot at the text and the symbol in the legend have the same outline.
+
+**Screen readers.** The texts are hidden from them, like all of the drawing. Give each rule a
+`label` and show the legend, or mention the values near the plot.
 
 ## Marking the current time
 

@@ -1,40 +1,71 @@
 import '../shared/v5.css'
-import { axis, createPlot, line, linearScale, rule, timeScale } from '@lib'
+import {
+  axis,
+  createPlot,
+  crossSectionSelect,
+  line,
+  linearScale,
+  rule,
+  timeMarkers,
+  timeScale,
+  zoom,
+} from '@lib'
 
 const host = document.querySelector<HTMLElement>('#chart')
 if (!host) throw new Error('The rule example is missing its chart host.')
 
 const hour = 3_600_000
 const start = Date.UTC(2026, 0, 1)
-const times = Float64Array.from({ length: 25 }, (_, index) => start + index * hour)
-const values = Float64Array.from(
-  { length: 25 },
-  (_, index) => 35 + 23 * Math.sin(index / 3) + index * 0.8,
-)
-const eventTime = start + 14 * hour
+const times = Float64Array.from({ length: 49 }, (_, index) => start + index * hour)
+const values = Float64Array.from({ length: 49 }, (_, index) => 2.4 + 1.3 * Math.sin(index / 7))
+
+const levels = [
+  { id: 'normal', value: 3, stroke: '#00ff00' },
+  { id: 'attention', value: 4, stroke: '#ffff00' },
+  { id: 'alert', value: 4.1, stroke: '#ffa500' },
+  { id: 'alarm', value: 5, stroke: '#ff0000' },
+]
 
 const plot = createPlot(host, {
-  title: 'Discharge threshold and event time',
+  title: 'Water level at Example Lock',
   scales: {
-    t: timeScale({ domain: [start, start + 24 * hour], timeZone: 'UTC' }),
-    q: linearScale({ domain: [0, 100] }),
+    t: timeScale({ domain: [start, start + 48 * hour], timeZone: 'UTC' }),
+    level: linearScale({ domain: [0, 6] }),
   },
+  directions: { t: 'x', level: 'y' },
   axes: [
     axis('t', { position: 'bottom', label: 'Time (UTC)', tickCount: 6 }),
-    axis('q', { position: 'left', label: 'Discharge', unit: 'm³/s', grid: true }),
+    axis('level', { position: 'left', label: 'Water level', unit: 'm', grid: true }),
   ],
   marks: [
     line({
-      id: 'discharge',
+      id: 'level',
       x: 't',
-      y: 'q',
+      y: 'level',
       xValues: times,
       yValues: values,
       stroke: '#1677a6',
       strokeWidth: 2,
     }),
-    rule({ id: 'threshold', scale: 'q', value: 60, stroke: '#c45508', strokeWidth: 2 }),
-    rule({ id: 'event', scale: 't', value: eventTime, stroke: '#7556a8', strokeWidth: 2 }),
+    ...levels.map(({ id, value, stroke }) =>
+      rule({
+        id,
+        scale: 'level',
+        value,
+        stroke,
+        strokeWidth: 2,
+        outline: true,
+        label: id,
+        text: `Level ${id} ${value.toFixed(1)} m`,
+        textFlip: true,
+      }),
+    ),
+    rule({ id: 'event', scale: 't', value: start + 14 * hour, stroke: '#7556a8', strokeWidth: 2 }),
+  ],
+  plugins: [
+    timeMarkers({ markers: [{ id: 'run', time: start + 24 * hour, label: 'T0' }] }),
+    crossSectionSelect(start + 30 * hour, undefined, { x: 't', draggable: true }),
+    zoom({ mode: 'x' }),
   ],
 })
 

@@ -17,12 +17,15 @@ export interface NowLabel {
 
 /**
  * Where the plugins of one plot draw their labels. They are placed in a fixed order, and each
- * plugin reads only those before it: `currentTime`, `timeMarkers`, then `crossSectionSelect`.
+ * plugin reads only those before it: `currentTime`, `timeMarkers`, then `crossSectionSelect`. The
+ * texts of `rule()` marks come last and give way to all of them.
  */
 export interface PlotLabelBoxes {
   readonly now: Signal<NowLabel | undefined>
   /** Labels and triangles of the time markers. */
   readonly markers: Signal<readonly LabelBox[]>
+  /** The value labels and points of the selected time. */
+  readonly values: Signal<readonly LabelBox[]>
   /** The label of the selected time, and that of the pointer; both cover the axis labels. */
   readonly selectedTime: Signal<LabelBox | undefined>
   readonly pointerTime: Signal<LabelBox | undefined>
@@ -64,6 +67,7 @@ export function plotLabelBoxes(plot: Element): PlotLabelBoxes {
             sameBoxes(left.texts, right.texts)),
       ),
       markers: reactive.signal<readonly LabelBox[]>([], sameBoxes),
+      values: reactive.signal<readonly LabelBox[]>([], sameBoxes),
       selectedTime: reactive.signal<LabelBox | undefined>(undefined, sameOptionalBox),
       pointerTime: reactive.signal<LabelBox | undefined>(undefined, sameOptionalBox),
     }

@@ -254,12 +254,16 @@ export function resolveMarkColor(
   tokens: ThemeTokens,
   role: ColorRole = 'mark',
 ): string {
-  if (
-    tokens.colorContrast !== 'auto' ||
-    /^(?:none|context-fill|context-stroke)$|^url\(/i.test(color.trim())
-  ) {
-    return color
-  }
+  return tokens.colorContrast === 'auto' ? contrastingColor(color, tokens, role) : color
+}
+
+/** The color, or the nearest shade of it that stands out enough, whatever the plot is set to. */
+export function contrastingColor(
+  color: string,
+  tokens: ThemeTokens,
+  role: ColorRole = 'mark',
+): string {
+  if (/^(?:none|context-fill|context-stroke)$|^url\(/i.test(color.trim())) return color
   let cache = caches.get(tokens)
   if (!cache) {
     cache = new Map()

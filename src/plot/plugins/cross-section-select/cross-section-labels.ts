@@ -310,11 +310,11 @@ function createCurrentLabels(points: readonly CrossSectionPoint[], labelContext:
   return sides
 }
 
-/** Draws the markers, value labels and connecting stems of the sampled points. */
+/** Draws the markers, value labels and stems of the points; returns the places of the first two. */
 export function renderCrossSectionLabels(
   points: readonly CrossSectionPoint[],
   labelContext: LabelContext,
-) {
+): readonly LabelBox[] {
   const { options, theme, plot, layers, lineX, obstacles } = labelContext
   const ended = points.filter((point) => point.ended)
   const current = points.filter((point) => !point.ended)
@@ -334,7 +334,8 @@ export function renderCrossSectionLabels(
       height: radius * 2,
     })
   }
-  if (!options.showLabels) return
+  const drawn = () => boxes.slice(obstacles.length)
+  if (!options.showLabels) return drawn()
 
   const rangeOf = (height: number) =>
     [plot.y, Math.max(plot.y, plot.y + plot.height - height)] as const
@@ -382,7 +383,8 @@ export function renderCrossSectionLabels(
   }
 
   // Labels of ended series give way: away from the selection first, and left out when crowded.
-  boxes.push({ x: lineX, y: plot.y, width: 0, height: plot.height })
+  const line = { x: lineX, y: plot.y, width: 0, height: plot.height }
+  boxes.push(line)
 
   function place(label: Label, x: number) {
     if (label.height > plot.height) return false
@@ -413,4 +415,5 @@ export function renderCrossSectionLabels(
       label.group.remove()
     }
   }
+  return drawn().filter((box) => box !== line)
 }

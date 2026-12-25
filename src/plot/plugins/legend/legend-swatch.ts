@@ -229,21 +229,26 @@ export function legendSymbolPrimitives(
           rect(part, 10 * unit, cy - 5 * unit, 5 * unit, 15 * unit)
         }
         return
-      case 'rule':
-        result.push({
-          type: 'line',
-          attributes: {
-            x1: cx,
-            y1: cy - 8 * unit,
-            x2: cx,
-            y2: cy + 8 * unit,
-            stroke: part.stroke ?? 'currentColor',
-            'stroke-width': part.strokeWidth ?? 1.5,
-            'stroke-dasharray': part.strokeDasharray,
-            opacity: part.opacity,
-          },
-        })
+      case 'rule': {
+        const strokeWidth = part.strokeWidth ?? 1.5
+        const drawLine = (stroke: string, lineWidth: number) =>
+          result.push({
+            type: 'line',
+            attributes: {
+              x1: cx,
+              y1: cy - 8 * unit,
+              x2: cx,
+              y2: cy + 8 * unit,
+              stroke,
+              'stroke-width': lineWidth,
+              'stroke-dasharray': part.strokeDasharray,
+              opacity: part.opacity,
+            },
+          })
+        if (part.outline) drawLine(part.outline, strokeWidth + 2)
+        drawLine(part.stroke ?? 'currentColor', strokeWidth)
         return
+      }
       case 'arrow': {
         const size = Math.min(width / 4, height / 2.4)
         const color = part.color ?? 'currentColor'
