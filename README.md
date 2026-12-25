@@ -474,23 +474,28 @@ crossSectionSelect(selectedTime, onChange, {
 })
 ```
 
-With `ended` and `hide`, markers, labels and `samples` follow the same rule as the tooltip on a
-time scale, so they agree at every time. Between two points the nearest one counts, at most half
-a step away. Before the first value and after the last one there is none, except within 4 pixels,
-about the radius of a marker, and at most half a step. When rows are missing in a series with a
-usual step, each remaining row counts for half that step, and in between is a gap. The step is
-that of the series itself around the selection, so this also works for non-equidistant series.
+With `ended` and `hide`, the nearest of two points counts, at most half a step away. Exactly on a
+missing value is a gap, and before the first value and after the last one there is none. When rows
+are missing in a series with a usual step, each remaining row counts for half that step, and in
+between is a gap. The step is that of the series itself around the selection, so this also works
+for non-equidistant series. Markers, labels, `currentData` and `samples` all follow this rule.
+
+The state depends only on the data and the selected value, not on the zoom. The tooltip has the
+same rule on a time scale, but with a small reach, because a pointer cannot point exactly: half a
+pixel around each value, and 4 pixels outside the first and last one. At the same time the two can
+differ only within that reach.
 
 Set `tolerance` to let the nearest value count up to a fixed distance instead, in x units
 (milliseconds on a time scale) and inclusive. It is one value for all series of the plugin, and
 the tooltip does not use it. With `interpolate: true` the value is that on the drawn line; where
-there is no line, beside a missing value or just outside the series, it is the nearest value.
+there is no line, beside a missing value, it is the nearest value.
 
 `last` keeps showing the first point at or after the selection, so its value can differ from that
 in the tooltip. Use another mode when both must be equal.
 
 Labels of current values on the same side of the line keep the vertical order of their points,
-also when they do not all fit; then they overlap.
+also when they do not all fit; then they overlap. This holds for every `missing`, so many labels
+can be at other places than in 5.0.0-alpha.19 and before.
 
 The muted label uses the tooltip text color, softened where that keeps it at 4.5:1 or more.
 
@@ -537,7 +542,11 @@ plot.subscribe(selection.samples, (samples) => {
 
 The list is empty while nothing is selected. `samples`, `currentData` (the drawn points) and
 `value` work with `subscribe`. They change in the same frame as the plot, and only when their
-content does.
+content does. `formatValue` runs only for values that are drawn, or read through `samples`.
+
+- Series without an `id` all have `undefined` there; use `mark` as the key.
+- A handle that is shared by several plots reports the plot that was connected last.
+- A plot that is hidden, e.g. with `display: none`, keeps its samples until it is shown again.
 
 ## Listening to changes
 
