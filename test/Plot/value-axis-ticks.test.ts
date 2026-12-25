@@ -182,11 +182,62 @@ describe.each(['classic', 'default'] as const)('value axis in the %s style', (st
   })
 })
 
-test('a vertical log axis keeps its gridlines and leaves out labels', async () => {
+test('keeps labels that are exactly their font size and 2 pixels apart', async () => {
+  const plot = await plotOf(linearScale({ domain: [1012.4, 1013.1] }), { height: 98 })
+  expect(labels(plot)).toHaveLength(8)
+})
+
+test('prefers steps of 40 over steps of 30', async () => {
+  const plot = await plotOf(linearScale({ domain: [5, 95] }), {
+    height: 40,
+    axisOptions: { tickCount: 10 },
+  })
+  expect(labels(plot)).toEqual(['40', '80'])
+})
+
+describe.each(['classic', 'default'] as const)('vertical log axis in the %s style', (style) => {
+  test.each([
+    [[0.5, 30], 300, [0.5, 1, 2, 5, 10, 20]],
+    [[0.5, 30], 60, [1, 10]],
+    [[1, 1000], 85, [1, 10, 100, 1000]],
+    [[1, 1000], 45, [1, 10, 100, 1000]],
+    [[3, 30], 60, [5, 10, 20]],
+  ])('shows %j at a height of %i with the labels %j', async (domain, height, expected) => {
+    const plot = await plotOf(logScale({ domain: domain as [number, number] }), { height, style })
+    expect(labels(plot).map((text) => Number(text.replace(/[^\d.]/g, '')))).toEqual(expected)
+    expect(smallestGap(plot)).toBeGreaterThanOrEqual(1.5)
+  })
+
+  test('keeps two labels where there is room, also without a power of ten', async () => {
+    for (const domain of [
+      [2, 8],
+      [0.5, 30],
+      [7, 13],
+      [30, 95],
+    ] as [number, number][]) {
+      const plot = await plotOf(logScale({ domain }), { height: 40, style })
+      expect(labels(plot).length).toBeGreaterThan(1)
+      expect(smallestGap(plot)).toBeGreaterThanOrEqual(1.5)
+      plot.destroy()
+    }
+  })
+})
+
+test('a log axis in the default style keeps its gridlines', async () => {
   const plot = await plotOf(logScale({ domain: [1, 1000] }), { height: 90, style: 'default' })
-  expect(smallestGap(plot)).toBeGreaterThanOrEqual(0)
   expect(labels(plot)).toEqual(['1', '10', '100', '1,000'])
   expect(gridLines(plot, 'default')).toBe(28)
+})
+
+test('a classic log axis has its ticks where the marks have the value', async () => {
+  const plot = await plotOf(logScale({ domain: [1, 1000] }), { height: 90 })
+  const { y } = plot.regions.get().plot
+  for (const tick of plot.element.querySelectorAll('[data-scale="q"] .tick')) {
+    const pixel = Number(/,([\d.]+)\)/.exec(tick.getAttribute('transform')!)![1])
+    const value = Number(tick.textContent.replace(/\D/g, ''))
+    // d3 aligns ticks to half a pixel.
+    expect(Math.abs(plot.scales.q.project(value) - y - pixel)).toBeLessThanOrEqual(0.51)
+  }
 })
 
 test('an image that is lower than the plot on the page has fewer ticks', async () => {
