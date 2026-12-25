@@ -8,6 +8,7 @@ function required<T extends Element>(selector: string): T {
 }
 
 const missing = required<HTMLSelectElement>('#missing')
+const list = required<HTMLUListElement>('#samples')
 const labels = required<HTMLInputElement>('#labels')
 
 const hour = 3_600_000
@@ -41,6 +42,7 @@ function level(label: string, stroke: string, base: number, hours: number, gap?:
 
 const interaction = tooltip({
   missing: 'show',
+  sortEntries: 'values-first',
   layout: 'columns',
   formatHeader: ({ x }) => shortTime.format(Number(x)),
   formatMissing: ({ state, lastX }) =>
@@ -74,6 +76,25 @@ const plot = createPlot(required<HTMLElement>('#chart'), {
   margins: { top: 8, right: 16, bottom: 8, left: 8 },
 })
 
+plot.subscribe(
+  selection.samples,
+  (samples) =>
+    list.replaceChildren(
+      ...samples.map(({ name, state, value, x }) => {
+        const item = document.createElement('li')
+        const time = x === undefined ? '' : shortTime.format(x)
+        const texts = {
+          value: `${value} m`,
+          ended: `ended ${time}`,
+          notStarted: `starts ${time}`,
+          gap: 'no value',
+        }
+        item.textContent = `${name}: ${texts[state]}`
+        return item
+      }),
+    ),
+  { immediate: true },
+)
 missing.addEventListener('change', () =>
   interaction.update({ missing: missing.value as 'show' | 'hide' | 'nearest' }),
 )

@@ -392,6 +392,32 @@ after it (`lastX` and `nextX`, `undefined` when there is none). Return `null` to
 row. `formatEntry` is not called for these rows. Muted text keeps a contrast of 4.5:1 or
 more. Each row in the DOM has its state in `data-tooltip-state`.
 
+### Many or long rows
+
+The tooltip always stays inside the visible window and never covers the pointer. A tooltip that
+does not fit everywhere in the window first wraps its names, over at most two lines, and then
+shortens them with an ellipsis; values stay whole. Rows that still do not fit are left out, with
+"+12" as the last line. Its size does not depend on the place of the pointer, so rows do not come
+and go while the pointer moves. The accessible label keeps all rows.
+
+`sortEntries: 'values-first'` puts series without a value after the others, so they are the first
+to be left out. A function compares two rows, like `Array.sort`. It gets their `state`, `name`,
+`kind`, `mark`, `markLabel`, `layer`, and the `hit` with the values, which is `undefined` for a
+series without a value. `maxRows` limits the number of rows further, and `formatMore` gives the
+text of the last line (`''` for no line):
+
+```ts
+tooltip({
+  missing: 'show',
+  sortEntries: 'values-first',
+  maxRows: 15,
+  formatMore: ({ hidden }) => `and ${hidden} more`,
+})
+```
+
+An ensemble has a row for each of its parts; a compare function that returns 0 for rows with the
+same `mark` keeps them together.
+
 A crosshair that snaps to a mark still moves to the nearest sample of that mark, and the
 tooltip then shows the values at that time. Other axes, `axis: 'y'` and `axis: 'xy'` keep
 the nearest sample, and so do heatmaps and histograms. `maxDistance` works on top of these
@@ -448,17 +474,23 @@ crossSectionSelect(selectedTime, onChange, {
 })
 ```
 
-With `ended` and `hide`, a value is current when a valid point lies less than one time step
-from the selection. The step is that of the series itself around the selection, so it also
-works for non-equidistant series, and missing rows are recognized as a gap. Set `tolerance`
-to use a fixed distance instead, in x units (milliseconds on a time scale) and inclusive.
-With `interpolate: true` a value also needs a valid point on both sides, so a series ends
-at its last valid point.
+With `ended` and `hide`, markers, labels and `samples` follow the same rule as the tooltip on a
+time scale, so they agree at every time. Between two points the nearest one counts, at most half
+a step away. Before the first value and after the last one there is none, except within 4 pixels,
+about the radius of a marker, and at most half a step. When rows are missing in a series with a
+usual step, each remaining row counts for half that step, and in between is a gap. The step is
+that of the series itself around the selection, so this also works for non-equidistant series.
 
-A series that is not regular can therefore show nothing where its line is still drawn: in an
-interval that is long compared to the steps around it, and between sparse values on a finer
-time grid with missing values in between. Both count as a gap, without a marker or label.
-A larger `tolerance` bridges them, but it is one value for all series of the plugin.
+Set `tolerance` to let the nearest value count up to a fixed distance instead, in x units
+(milliseconds on a time scale) and inclusive. It is one value for all series of the plugin, and
+the tooltip does not use it. With `interpolate: true` the value is that on the drawn line; where
+there is no line, beside a missing value or just outside the series, it is the nearest value.
+
+`last` keeps showing the first point at or after the selection, so its value can differ from that
+in the tooltip. Use another mode when both must be equal.
+
+Labels of current values on the same side of the line keep the vertical order of their points,
+also when they do not all fit; then they overlap.
 
 The muted label uses the tooltip text color, softened where that keeps it at 4.5:1 or more.
 
@@ -477,6 +509,35 @@ line and `currentData` stay. It can change at runtime:
 ```ts
 selection.update({ showLabels: plot.size.get().height > 200 })
 ```
+
+### The state of every series
+
+`samples` is a signal with one entry per visible series in `marks`, also when it has no value at
+the selection. A legend can show it as it is, and then says the same as the plot:
+
+```ts
+plot.subscribe(selection.samples, (samples) => {
+  for (const { id, name, state, x, value } of samples) {
+    if (state === 'value') setLegend(id, name, value)
+    else if (state === 'ended') setLegend(id, name, `ended ${formatShortTime(x!)}`)
+    else if (state === 'notStarted') setLegend(id, name, `starts ${formatShortTime(x!)}`)
+    else setLegend(id, name, 'no value')
+  }
+})
+```
+
+| Field        | Content                                                                                |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `state`      | `value`, `gap`, `ended` or `notStarted`, also with `missing: 'last'`                   |
+| `x`          | Of the value; of the last one after the end, of the first one before the start         |
+| `y`, `value` | The value to mark and its label text; `undefined` when the plot marks none             |
+| `shown`      | Whether the plot draws it: not when it, or the selection, is outside the visible range |
+| `id`, `name` | The mark's id, and its label or the name a tooltip shows by default                    |
+| `mark`       | The mark itself                                                                        |
+
+The list is empty while nothing is selected. `samples`, `currentData` (the drawn points) and
+`value` work with `subscribe`. They change in the same frame as the plot, and only when their
+content does.
 
 ## Listening to changes
 
@@ -896,6 +957,13 @@ While the scale has no data, the axis has no ticks, labels or gridlines, and the
 no value for it. The axis line and its label stay, and so do the other axes. A scale with a
 configured `domain` or `defaultDomain`, or with `autoscale: 'fixed'`, always keeps its numbers, so
 leave `defaultDomain` out when there is nothing to configure. The default is `'domain'`.
+
+`whenEmpty: 'blank-always'` also leaves out the numbers of a configured range while there is no
+data. The range itself does not change:
+
+```ts
+axis('level', { position: 'left', whenEmpty: 'blank-always' })
+```
 
 A time label without a time is not drawn, in any mode: not in `crossSectionSelect` or a time
 marker with `undefined` or `null`, and not on a time scale without data and configured domain
