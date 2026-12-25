@@ -12,6 +12,7 @@ import type { PlotLayout } from '../../layout/layout.js'
 import type { CoordinateSystem, Orientation } from '../marks/mark-definition.js'
 import { markExtents } from '../marks/mark-extents.js'
 import { skewTMarkExtents } from '../coordinates/skew-t-extents.js'
+import { isBlankAxis } from '../axes/axis.js'
 import { direction } from '../plot-validation.js'
 import type { PlotOptions } from '../create-plot.js'
 
@@ -154,6 +155,10 @@ export function createScaleBindings(context: ScaleBindingsContext): ScaleBinding
           // Data can arrive without changing the domain.
           scaleStatus(entry.scale).empty.get(),
         )
+      }
+      for (const axis of options().axes) {
+        const entry = entries.get(axis.scale)
+        if (entry) dependencies.push(isBlankAxis(axis, entry.scale))
       }
       return dependencies
     },

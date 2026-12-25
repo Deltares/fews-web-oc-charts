@@ -27,9 +27,10 @@ export interface AxisOptions {
   /**
    * What to draw while the scale has neither data nor a configured `domain` or `defaultDomain`.
    * 'domain' (the default) shows its fallback domain, such as 0 to 1. 'blank' leaves out the
-   * ticks, their labels and the gridlines; the axis line and its label stay.
+   * ticks, their labels and the gridlines; the axis line and its label stay. 'blank-always' does
+   * so for every scale without data, also one with a configured domain.
    */
-  whenEmpty: 'domain' | 'blank'
+  whenEmpty: 'domain' | 'blank' | 'blank-always'
   labelAngle: number
   locale?: string
   timeZone?: string
@@ -54,9 +55,12 @@ const handles = new WeakSet<object>()
 const validators = new WeakMap<AxisHandle, Set<(options: Readonly<AxisOptions>) => void>>()
 export const isAxisHandle = (value: object): value is AxisHandle => handles.has(value)
 
-/** Whether the axis leaves out its ticks, because its scale has no data or configured domain. */
+/** Whether the axis leaves out its ticks, because its scale has no data. */
 export function isBlankAxis(axis: AxisHandle, scale: ScaleHandle): boolean {
-  return axis.options.get().resolved.whenEmpty === 'blank' && scaleStatus(scale).empty.get()
+  const { whenEmpty } = axis.options.get().resolved
+  if (whenEmpty === 'domain') return false
+  const { empty, noData } = scaleStatus(scale)
+  return empty.get() || (whenEmpty === 'blank-always' && noData.get())
 }
 
 export function validateAxisUpdates(
@@ -138,8 +142,8 @@ export function axis(
       if (!['top', 'right', 'bottom', 'left', 'angular', 'radial'].includes(options.position)) {
         throw new Error('axis.position must be a cartesian side, angular or radial.')
       }
-      if (!['domain', 'blank'].includes(options.whenEmpty)) {
-        throw new Error('axis.whenEmpty must be domain or blank.')
+      if (!['domain', 'blank', 'blank-always'].includes(options.whenEmpty)) {
+        throw new Error('axis.whenEmpty must be domain, blank or blank-always.')
       }
       finiteNonnegative(options.tickCount, 'axis.tickCount')
       if (!Number.isInteger(options.tickCount) || options.tickCount === 0) {

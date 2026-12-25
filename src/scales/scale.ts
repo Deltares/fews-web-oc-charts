@@ -116,6 +116,8 @@ interface ScaleStatus {
   zoomedInPlot(): boolean
   /** Whether nothing says what the domain should be: no data and no configured domain. */
   readonly empty: ReadonlySignal<boolean>
+  /** Whether the scale has no data, also when its domain is configured. */
+  readonly noData: ReadonlySignal<boolean>
   /** Whether a zoom of other scales holds the domain of this one. */
   readonly held: ReadonlySignal<boolean>
   /** The domain that the application set last; undefined when it left that to the data. */
@@ -508,6 +510,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     }
     return automaticExtent.get() === undefined
   })
+  const noData = reactive.computed(() => dataState.get().extent === undefined)
   /** Only read when it counts: a failing autoscale policy must stay replaceable. */
   function domainToCompare(patch: OptionPatch<ScaleOptions>, source: DomainChangeSource) {
     const compares = patch.domain !== undefined && (zoomed.get() || gestures.has(source))
@@ -681,6 +684,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     zoomed,
     zoomedInPlot: () => zoomed.get() && sources.size > 0,
     empty,
+    noData,
     held,
     home: () => home,
     release,
@@ -714,7 +718,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       if (sources.delete(source)) {
         sourceVersion.update((value) => value + 1)
         // Release subscriptions to stores/options owned by the removed plot.
-        reactive.untracked(() => [domain.get(), empty.get()])
+        reactive.untracked(() => [domain.get(), empty.get(), noData.get()])
       }
     }
   })
