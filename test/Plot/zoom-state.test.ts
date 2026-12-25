@@ -223,6 +223,90 @@ describe('zoom state', () => {
     expect(x.domain.get()).toEqual([2000, 3000])
   })
 
+  test.each(['reset()', 'a double click'])(
+    'keeps a held axis free when its domain is written back, until %s',
+    async (way) => {
+      const interaction = zoom({ mode: 'x' })
+      const plot = await setup(interaction)
+      await drag(plot, [100, 100], [300, 100])
+      for (const [name, domain] of Object.entries(interaction.state.get().domains)) {
+        plot.scales[name].scale.update({ domain })
+      }
+      plot.update({ marks: [line({ x: 'x', y: 'y', xValues: [0, 360], yValues: [0, 500] })] })
+      await frame()
+      expect(interaction.state.get()).toMatchObject({ zoomed: true, domains: { y: [0, 260] } })
+      if (way === 'reset()') interaction.reset()
+      else await doubleClick(plot)
+      expect(interaction.state.get()).toMatchObject({ zoomed: false, domains: { y: [0, 500] } })
+      expect(plot.scales.y.scale.options.get().explicit.domain).toBeUndefined()
+    },
+  )
+
+  test('fixes a held axis when the application sets another domain or a policy with it', async () => {
+    const interaction = zoom({ mode: 'x' })
+    const plot = await setup(interaction)
+    const { scale } = plot.scales.y
+    for (const patch of [{ domain: [0, 100] }, { domain: [0, 260], autoscale: 'data' }] as const) {
+      scale.update({ domain: undefined })
+      await drag(plot, [100, 100], [300, 100])
+      scale.update(patch)
+      interaction.reset()
+      expect(scale.options.get().explicit.domain).toEqual(patch.domain)
+    }
+  })
+
+  test('resumes a held live time axis after its domain came back as whole ms', async () => {
+    const interaction = zoom({ mode: 'y' })
+    const data = createSeries({ x: [1000.4, 2000.4], y: [0, 10] })
+    const x = timeScale({ follow: { window: 1000 } })
+    const plot = await setup(interaction, {
+      scales: { x, y: linearScale({ domain: [0, 10] }) },
+      marks: [series(data, { x: 'x', y: 'y' })],
+    })
+    await drag(plot, [100, 100], [100, 200])
+    x.update({ domain: [1000, 2000] })
+    data.append({ x: [3000], y: [5] })
+    interaction.reset()
+    expect(x.following.get()).toBe(true)
+    expect(x.domain.get()).toEqual([2000, 3000])
+  })
+
+  test('holds a shared live axis until no linked plot is zoomed', async () => {
+    const data = createSeries({ x: [1000, 2000], y: [0, 10] })
+    const x = timeScale({ follow: { window: 1000 } })
+    const link = async () => {
+      const interaction = zoom({ mode: 'y' })
+      const plot = await setup(interaction, {
+        scales: { x, y: linearScale({ domain: [0, 10] }) },
+        marks: [series(data, { x: 'x', y: 'y' })],
+      })
+      return { interaction, plot }
+    }
+    const first = await link()
+    const second = await link()
+    const zoomBoth = async () => {
+      await drag(first.plot, [100, 100], [100, 200])
+      await drag(second.plot, [100, 100], [100, 200])
+    }
+    await zoomBoth()
+    // The plot that zoomed first is still zoomed, so its hold counts as well.
+    await doubleClick(second.plot)
+    expect(x.following.get()).toBe(false)
+    await doubleClick(first.plot)
+    expect(x.following.get()).toBe(true)
+
+    await zoomBoth()
+    first.interaction.reset()
+    expect(x.following.get()).toBe(true)
+    expect(first.interaction.state.get().zoomed).toBe(false)
+    expect(second.interaction.state.get().zoomedScales).toEqual(['y'])
+
+    await zoomBoth()
+    first.plot.destroy()
+    await doubleClick(second.plot)
+    expect(x.following.get()).toBe(true)
+  })
+
   test('reset() returns to the domain that the application set last', async () => {
     const interaction = zoom({ mode: 'x' })
     const plot = await setup(interaction)
