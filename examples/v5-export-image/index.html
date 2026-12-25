@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>v5: export as image</title>
+  </head>
+  <body>
+    <nav aria-label="Examples">
+      <a href="/">All examples</a>
+      <a href="../v5-current-time/">Current time</a>
+    </nav>
+    <h1>v5: export as image</h1>
+    <p>
+      Make a PNG or SVG of what the plot shows now. Zoom in, or hide a series, and it is the same in
+      the image. The image has light colors, also when the page is dark.
+    </p>
+    <fieldset class="controls">
+      <legend>Image</legend>
+      <button id="copy" type="button">Copy PNG</button>
+      <button id="png" type="button">Download PNG</button>
+      <button id="svg" type="button">Download SVG</button>
+      <label><input id="downstream" type="checkbox" checked /> Show downstream</label>
+      <label><input id="selection" type="checkbox" checked /> Selected time in the image</label>
+      <label><input id="dark" type="checkbox" /> Dark image</label>
+    </fieldset>
+    <figure>
+      <div id="plot" class="plot-host"></div>
+      <figcaption>
+        <output id="status" class="status"></output>
+      </figcaption>
+    </figure>
+    <h2>Public API</h2>
+    <pre><code>const image = {
+  title: 'Water level at Example Lock',
+  lines: ['Run: 1 January 2026 06:00', 'Time zone: UTC'],
+  unit: 'm',
+  width: 1200,
+  height: 675,
+}
+
+// Safari needs the promise in the item, and no await before it.
+const item = new ClipboardItem({ 'image/png': plotToPng(plot, image) })
+await navigator.clipboard.write([item])
+
+const png = await plotToPng(plot, { ...image, scale: 3 })
+const svg = await plotToSvg(plot, { ...image, theme: 'dark' })</code></pre>
+    <script type="module" src="./v5-export-image.ts"></script>
+  </body>
+</html>
