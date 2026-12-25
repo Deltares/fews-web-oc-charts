@@ -78,8 +78,14 @@ function stepKey(axis: AxisHandle, binding: ScaleBinding, font: FontTokens) {
   const [from, to] = binding.scale.domain.get().map(Number)
   const [start, end] = binding.range.get()
   const { timeZone, locale } = binding.scale.options.get().resolved
+  const options = axis.options.get().resolved
   return JSON.stringify([
-    axis.options.version,
+    // Not the version of the options: applications pass the same format as a new function.
+    String(options.format),
+    options.tickCount,
+    options.labelAngle,
+    options.timeZone,
+    options.locale,
     (to - from).toPrecision(9),
     Math.round(end - start),
     font,

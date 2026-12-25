@@ -251,6 +251,40 @@ describe('time axis labels over many periods', () => {
   )
 })
 
+describe('time axis step while the configuration is rebuilt', () => {
+  test('keeps its step when the same format is passed again', async () => {
+    const element = document.createElement('div')
+    element.style.setProperty('--fews-chart-font-size', '14.4px')
+    document.body.append(element)
+    hosts.push(element)
+    // Only the first of September has a long label.
+    const format = () => (value: unknown) => {
+      const date = new Date(Number(value)).getUTCDate()
+      return date === 1 ? 'September' : String(date)
+    }
+    const span = 7.75 * day
+    const before = Date.UTC(2026, 7, 28, 6)
+    const after = Date.UTC(2026, 8, 3, 6)
+    const t = timeScale({ domain: [before, before + span] })
+    const bottom = axis('t', { position: 'bottom', style: 'classic', format: format() })
+    const plot = createPlot(element, {
+      width: 300,
+      height: 300,
+      scales: { t, q: linearScale() },
+      axes: [bottom],
+    })
+    plots.push(plot)
+    await frame()
+    const count = () => texts(plot, '.tick text').length
+    expect(count()).toBeLessThan(6)
+    const coarse = count()
+    bottom.update({ format: format() })
+    t.domain.set([after, after + span])
+    await frame()
+    expect(count()).toBeLessThanOrEqual(coarse)
+  })
+})
+
 describe('log axis labels', () => {
   test.each([900, 220])('thin without their gridlines at a width of %i', async (width) => {
     const element = document.createElement('div')
