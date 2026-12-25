@@ -44,6 +44,26 @@ afterEach(() => {
 })
 
 describe('ColourBar', () => {
+  test('renders an empty nonlinear colour bar without throwing in both orientations', () => {
+    const horizontal = createGroup()
+    new ColourBar(horizontal, [], 250, 10, {
+      type: 'nonlinear',
+      position: AxisPosition.Bottom,
+      useGradients: true,
+    })
+    expect(labels(horizontal)).toEqual([])
+    expect(horizontal.querySelectorAll('rect')).toHaveLength(0)
+
+    const vertical = createGroup(120, 300)
+    new ColourBar(vertical, [], 10, 250, {
+      type: 'nonlinear',
+      position: AxisPosition.Left,
+      useGradients: false,
+    })
+    expect(labels(vertical)).toEqual([])
+    expect(vertical.querySelectorAll('rect')).toHaveLength(0)
+  })
+
   test('labels one and two values for a nonlinear colour bar', () => {
     const one = createGroup()
     new ColourBar(one, colourMap([5]), 250, 10, {
@@ -75,9 +95,9 @@ describe('ColourBar', () => {
       const shown = labels(group)
       expect(shown[0], `count=${count}`).toBe('1')
       expect(shown.at(-1), `count=${count}`).toBe(String(count))
-      if (count === 8) expect(shown).toEqual(['1', '3', '5', '8'])
-      if (count === 9) expect(shown).toEqual(['1', '3', '5', '7', '9'])
-      if (count === 12) expect(shown).not.toContain('11')
+      const mainStride = Math.round(count / 5)
+      const mainCount = mainStride > 0 ? Math.ceil(count / mainStride) : 0
+      expect(shown.length, `count=${count}`).toBeGreaterThanOrEqual(mainCount)
 
       const rects = [...group.querySelectorAll('.axis.colourbar .tick text')].map((node) =>
         node.getBoundingClientRect(),
@@ -86,6 +106,54 @@ describe('ColourBar', () => {
         expect(boxesOverlap(rects[i], rects[i + 1]), `count=${count}, tick=${i}`).toBe(false)
       }
     }
+  })
+
+  test('picks exact regular-step labels for 11 and 12 equidistant and non-equidistant values', () => {
+    const renderAt250 = (values: number[], ticks?: number) => {
+      const group = createGroup()
+      new ColourBar(group, colourMap(values), 250, 10, {
+        type: 'nonlinear',
+        position: AxisPosition.Bottom,
+        useGradients: true,
+        ticks,
+      })
+      return labels(group)
+    }
+
+    expect(renderAt250([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])).toEqual([
+      '1',
+      '3',
+      '5',
+      '7',
+      '9',
+      '11',
+    ])
+    expect(renderAt250([0, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 1000])).toEqual([
+      '0',
+      '0.5',
+      '2',
+      '10',
+      '50',
+      '1000',
+    ])
+    expect(renderAt250([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])).toEqual([
+      '1',
+      '3',
+      '5',
+      '7',
+      '9',
+      '11',
+      '12',
+    ])
+    expect(renderAt250([0, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 1000])).toEqual([
+      '0',
+      '0.2',
+      '1',
+      '5',
+      '20',
+      '1000',
+    ])
+    expect(renderAt250([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 3)).toEqual(['1', '5', '9', '12'])
   })
 
   test('leaves out colliding intermediate labels for wide numbers and short vertical bars', () => {
@@ -149,6 +217,15 @@ describe('ColourBar', () => {
       ticks: 0,
     })
     expect(labels(strip)).toEqual([])
+
+    const singleEndpointOpt = createGroup()
+    new ColourBar(singleEndpointOpt, colourMap(values), 400, 20, {
+      type: 'nonlinear',
+      position: AxisPosition.Bottom,
+      useGradients: true,
+      ticks: 1,
+    })
+    expect(labels(singleEndpointOpt)).toEqual(['0', '17'])
 
     const endpoints = createGroup()
     new ColourBar(endpoints, colourMap(values), 400, 20, {

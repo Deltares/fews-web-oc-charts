@@ -896,3 +896,12 @@ being built, so a cached `highlight({ marks })` or `series(data, { y })` can ref
 marks and scales that the next `setConfig` adds. `setConfig` validates the complete
 configuration; a handle that is left inconsistent with its plot because `setConfig` was
 never called is reported with `reportError` after the pass.
+
+## Nonlinear `ColourBar` ticks
+
+For the v4 `ColourBar` with `type: 'nonlinear'` (and no explicit `tickValues`), `ticks`
+defaults to `5`. Ticks are picked at a regular step and always include the lowest and
+highest values, dropping intermediate labels only when there is not enough room for them.
+Pass `ticks: 0` to omit all tick labels (for example on a compact colour strip), or
+`ticks: 1` (or `2`) to label only both endpoints (or the single value when the colour map
+has one entry).
