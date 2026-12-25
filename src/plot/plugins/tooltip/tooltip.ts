@@ -34,7 +34,7 @@ export interface TooltipFormatContext {
   readonly mark: TooltipMark
   readonly hit: Readonly<MarkHit>
   /** The layer of a bar or stacked-area mark that the value is of. */
-  readonly layer: { readonly id: string; readonly label: string | undefined } | undefined
+  readonly layer?: { readonly id: string; readonly label: string | undefined }
   /** Heatmap cell values use 'value', independently of their x/y coordinates. */
   readonly axis: 'x' | 'y' | 'value'
   /** Undefined for heatmap cell values, which have no positional scale. */
@@ -96,7 +96,7 @@ export interface TooltipEntryContext {
   /** The mark's `label`; undefined when it has none and its name falls back to its id. */
   readonly markLabel: string | undefined
   /** The hovered layer of a bar or stacked-area mark. */
-  readonly layer: { readonly id: string; readonly label: string | undefined } | undefined
+  readonly layer?: { readonly id: string; readonly label: string | undefined }
   /** The ensemble band, median, mean or control part of an `ensemblePart` row. */
   readonly part: Readonly<EnsembleHitPart> | undefined
   /** Threshold and probability of an `exceedance` row. */
@@ -123,7 +123,7 @@ export interface TooltipMissingContext {
   /** The row's name. */
   readonly name: string
   /** The layer of a bar or stacked-area mark. */
-  readonly layer: { readonly id: string; readonly label: string | undefined } | undefined
+  readonly layer?: { readonly id: string; readonly label: string | undefined }
   /** The name of the time scale, e.g. to format times as its axis does. */
   readonly scale: string
   /** The inspected time. */
@@ -143,7 +143,7 @@ export interface TooltipSortContext {
   readonly kind: TooltipEntryKind | undefined
   readonly mark: TooltipMark
   readonly markLabel: string | undefined
-  readonly layer: { readonly id: string; readonly label: string | undefined } | undefined
+  readonly layer?: { readonly id: string; readonly label: string | undefined }
   /** The sample with its values; undefined for a series without a value. */
   readonly hit: Readonly<MarkHit> | undefined
 }
