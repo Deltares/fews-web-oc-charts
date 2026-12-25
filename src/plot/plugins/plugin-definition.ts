@@ -59,5 +59,7 @@ export interface PluginDefinition<H extends object> {
   readonly name: string
   is(value: object): value is H
   validate?(plugin: H, context: PluginValidationContext): void
+  /** Whether the plugin tints the plot background, which mark colors have to stand out against. */
+  tintsPlot?(handle: H): boolean
   install(plugin: H, context: PlotContext): InstalledPlugin
 }

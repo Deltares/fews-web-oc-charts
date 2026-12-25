@@ -11,6 +11,7 @@ import {
   linearScale,
   radialScale,
   sharedClock,
+  timeMarkers,
   timeScale,
   type CurrentTimeHandle,
   type Plot,
@@ -438,5 +439,53 @@ describe('currentTime', () => {
     plot.update({ plugins: [] })
     await frame()
     expect(layer(plot)).toBeNull()
+  })
+})
+
+describe('currentTime clock ticks', () => {
+  test('change nothing in the plot until the line has visibly moved', async () => {
+    // Not on a half pixel, where the first tick would already move the rounded position.
+    const from = start + 30.1 * hour
+    const clock = sharedClock({ initial: from })
+    const element = document.createElement('div')
+    document.body.append(element)
+    const plot = createPlot(element, {
+      width: 600,
+      height: 300,
+      margins: { top: 40, right: 10, bottom: 10, left: 10 },
+      scales: { t: timeScale({ domain: [start, start + 96 * hour] }), q: linearScale() },
+      axes: [axis('t', { position: 'bottom' })],
+      plugins: [
+        currentTime({ clock, text: 'Now', label: 'none', futureTint: true }),
+        timeMarkers({ markers: [{ id: 'a', time: start + 27 * hour, label: 'T0' }] }),
+      ],
+    })
+    const frames = async () => {
+      for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame)
+    }
+    await frames()
+    const line = plot.element.querySelector('[data-current-time-line]')!
+    const before = Number(line.getAttribute('x1'))
+    let mutations = 0
+    const observer = new MutationObserver((records) => {
+      mutations += records.length
+    })
+    observer.observe(plot.element, { subtree: true, childList: true, attributes: true })
+    try {
+      for (let second = 1; second <= 5; second += 1) {
+        clock.set(from + second * 1000)
+        await frames()
+      }
+      expect(mutations).toBe(0)
+
+      clock.set(start + 31 * hour)
+      await frames()
+      expect(mutations).toBeGreaterThan(0)
+      expect(Number(line.getAttribute('x1'))).toBeGreaterThan(before + 1)
+    } finally {
+      observer.disconnect()
+      plot.destroy()
+      element.remove()
+    }
   })
 })

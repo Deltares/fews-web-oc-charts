@@ -295,3 +295,34 @@ describe('automatic color contrast', () => {
     }
   })
 })
+
+describe('contrast on the tint of the future', () => {
+  const background = 'rgb(54, 54, 54)'
+  const tinted: ThemeTokens = {
+    ...theme,
+    background,
+    futureTint: { color: '#66c2ff', opacity: 0.08 },
+  }
+  // #66c2ff at 8% over the background.
+  const underTint = 'rgb(58, 66, 71)'
+
+  test('keeps a line at 3:1 on both sides of now in a dark plot', () => {
+    const plain = resolveMarkColor('navy', { ...tinted, futureTint: undefined })
+    expect(contrast(plain, underTint)).toBeLessThan(3)
+    const color = resolveMarkColor('navy', tinted)
+    expect(contrast(color, underTint)).toBeGreaterThanOrEqual(3)
+    expect(contrast(color, background)).toBeGreaterThanOrEqual(3)
+  })
+
+  test('leaves a plot alone that the tint darkens', () => {
+    for (const tokens of [
+      { ...tinted, background: '#ffffff', tooltipBackground: '#fff' },
+      { ...tinted, futureTint: { color: '#000', opacity: 0.2 } },
+    ]) {
+      const color = '#8899aa'
+      expect(resolveMarkColor(color, tokens)).toBe(
+        resolveMarkColor(color, { ...tokens, futureTint: undefined }),
+      )
+    }
+  })
+})

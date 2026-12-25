@@ -121,8 +121,11 @@ not darken behind the median and control lines drawn over them; give those lines
 on each side) to keep them legible where bands overlap.
 
 The comparison uses `--fews-chart-background` and `--fews-chart-tooltip-background` (or
-their theme defaults), never transparent outer margins, an external legend's host
-background or the tint of `currentTime`. Changing either one recalculates the colors.
+their theme defaults), never transparent outer margins or an external legend's host
+background. Changing either one recalculates the colors. In a dark plot with
+`currentTime({ futureTint: true })` the tint is lighter than the background, so mark colors also
+reach their target on the tinted background. A tint that darkens the background, as in light
+plots, changes no color.
 A translucent plot background, or `none`, is left out of the comparison, because what is
 behind it is unknown; translucent tooltip backgrounds are rejected by automatic adjustment. If no
 lightness reaches the target on both backgrounds, such as a mid-gray plot with a white
@@ -161,7 +164,10 @@ const stroke = adjustMarkColor(series.color, {
 })
 ```
 
-`background` is the value of `--fews-chart-background` of the plot. Pass `tooltipBackground`
+`background` is the value of `--fews-chart-background` of the plot. For a plot with
+`currentTime({ futureTint: true })`, also pass `futureTint: { color, opacity }`: the values of
+`--fews-chart-future-tint` (or else `--fews-chart-accent`) and
+`--fews-chart-future-tint-opacity`, each optional as in the plot. Pass `tooltipBackground`
 only if the plot sets `--fews-chart-tooltip-background`; otherwise the default of the theme
 counts, as in the plot. An empty string stands for an unset variable.
 
@@ -764,6 +770,13 @@ theme's `grid` token). For the dotted FEWS grid, opt in per axis with
 `axis('y', { style: 'classic', grid: true, gridDasharray: '2' })`; the classic frame
 and zero line stay solid.
 
+## Tick labels on horizontal axes
+
+Labels on a horizontal axis keep at least 8 pixels between them, on both lines of a time axis.
+When the `tickCount` of the axis does not fit the plot, the axis takes a coarser regular step,
+such as every second, third or fourth day at midnight instead of every day. Tick marks and
+gridlines follow the labels. A wider plot gets the requested ticks back.
+
 ## Marking the current time
 
 `currentTime()` draws a vertical line at the current time on a time scale, with a small
@@ -801,7 +814,8 @@ The badge and the line use `--fews-chart-accent`. Set the tint with
 (default `0.08`); both keep their rendered values in exported SVGs without the page styles
 (those fallbacks refresh when the plot renders, so set `themeElement` if a tint variable
 changes on an ancestor, otherwise an export before the next render still has the old value).
-When the whole domain is after the current time, all of it is tinted.
+When the whole domain is after the current time, all of it is tinted. Clock ticks redraw
+nothing until the line, the tint or the text changes visibly (half a pixel).
 
 Without a `clock`, the plugin updates every 10 seconds on a private clock, which pauses
 while the plot is off-screen. Share one clock when several plots show the current time,
@@ -834,7 +848,8 @@ Labels at the time axis never cover each other. The label of `currentTime` is pl
 then the markers in the order of the list. A label is never nearer to another marker than to
 its own. Without room above its triangle it moves aside, or goes beside its line inside the
 plot; that is also its place without a margin above the plot, or when it would cover an axis
-label or the title. A label is left out only when there is no clear place near its marker; the
+label or the title. When the line of the current time would cross it there and the other side
+is taken, it goes past that line. A label is left out only when there is no clear place near its marker; the
 line and triangle stay. Value labels of `crossSectionSelect` move out of the way as well.
 
 With three or more markers close together, the label of a middle one can be left out, because

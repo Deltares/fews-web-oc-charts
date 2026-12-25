@@ -208,6 +208,24 @@ function resolvedColor(value: string, tokens: ThemeTokens): string {
  */
 export type ColorRole = 'mark' | 'text' | 'plotText'
 
+/**
+ * The plot background under the tint of the future, when that is the harder one to be seen on: a
+ * tint that lightens a dark plot. Light plots keep their colors.
+ */
+function tintedBackground(plot: string, tokens: ThemeTokens): string | undefined {
+  const tint = tokens.futureTint
+  if (!tint || /^url\(|^none$/i.test(tint.color.trim())) return undefined
+  const under = toChannels(parseColor(plot))
+  const over = parseColor(resolvedColor(tint.color, tokens)).clamp()
+  const opacity = Math.max(0, Math.min(1, tint.opacity)) * over.opacity
+  const [r, g, b] = toChannels(over).map((channel, i) =>
+    Math.ceil(channel * opacity + under[i] * (1 - opacity)),
+  )
+  const dark = contrast([255, 255, 255], under, 1) > contrast([0, 0, 0], under, 1)
+  const lighter = luminance([r, g, b]) > luminance(under)
+  return dark && lighter ? rgb(r, g, b).formatRgb() : undefined
+}
+
 /** The backgrounds a role is seen on, most important first. */
 function backgroundsFor(role: ColorRole, tokens: ThemeTokens): string[] {
   const tooltip = resolvedColor(tokens.tooltipBackground, tokens)
@@ -216,7 +234,9 @@ function backgroundsFor(role: ColorRole, tokens: ThemeTokens): string[] {
   // be compared.
   if (/^none$|^url\(/i.test(tokens.background.trim())) return [tooltip]
   const plot = resolvedColor(tokens.background, tokens)
-  return parseColor(plot).opacity === 1 && plot !== tooltip ? [plot, tooltip] : [tooltip]
+  if (parseColor(plot).opacity !== 1) return [tooltip]
+  const tinted = tintedBackground(plot, tokens)
+  return [...new Set([plot, ...(tinted ? [tinted] : []), tooltip])]
 }
 
 export function resolveMarkColor(

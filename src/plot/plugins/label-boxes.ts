@@ -11,6 +11,8 @@ export interface NowLabel {
   readonly fixed: boolean
   /** Position of the line. */
   readonly x: number
+  /** The axis labels and title that the badge was placed against. */
+  readonly texts: readonly LabelBox[]
 }
 
 /**
@@ -28,11 +30,17 @@ const LABEL_GAP = 4
 
 const plots = new WeakMap<Element, PlotLabelBoxes>()
 
+/** A position to half a pixel: smaller moves, such as those of each clock tick, don't show. */
+export const visiblePosition = (value: number) => Math.round(value * 2) / 2
+
 const sameBox = (left: LabelBox, right: LabelBox) =>
-  left.x === right.x &&
-  left.y === right.y &&
-  left.width === right.width &&
-  left.height === right.height
+  visiblePosition(left.x) === visiblePosition(right.x) &&
+  visiblePosition(left.y) === visiblePosition(right.y) &&
+  visiblePosition(left.width) === visiblePosition(right.width) &&
+  visiblePosition(left.height) === visiblePosition(right.height)
+
+const sameBoxes = (left: readonly LabelBox[], right: readonly LabelBox[]) =>
+  left.length === right.length && left.every((box, index) => sameBox(box, right[index]))
 
 export function plotLabelBoxes(plot: Element): PlotLabelBoxes {
   let boxes = plots.get(plot)
@@ -45,14 +53,11 @@ export function plotLabelBoxes(plot: Element): PlotLabelBoxes {
           (!!left &&
             !!right &&
             left.fixed === right.fixed &&
-            left.x === right.x &&
-            sameBox(left.box, right.box)),
+            visiblePosition(left.x) === visiblePosition(right.x) &&
+            sameBox(left.box, right.box) &&
+            sameBoxes(left.texts, right.texts)),
       ),
-      markers: reactive.signal<readonly LabelBox[]>(
-        [],
-        (left, right) =>
-          left.length === right.length && left.every((box, index) => sameBox(box, right[index])),
-      ),
+      markers: reactive.signal<readonly LabelBox[]>([], sameBoxes),
     }
     plots.set(plot, boxes)
   }

@@ -1,6 +1,6 @@
 import { validateKeys } from '../core/validation.js'
 import { registerContrastTheme, resolveMarkColor, type ColorContrast } from './color-contrast.js'
-import { defaultTheme, type ThemeMode } from './theme.js'
+import { defaultTheme, FUTURE_TINT_OPACITY, type ThemeMode } from './theme.js'
 
 /** The settings of the plot whose mark color is wanted. */
 export interface MarkColorContext {
@@ -15,9 +15,15 @@ export interface MarkColorContext {
   theme?: ThemeMode
   /** Defaults to `auto`. With `none` the color is returned unchanged, as in the plot. */
   colorContrast?: ColorContrast
+  /**
+   * For a plot with `currentTime({ futureTint: true })`. `color` is the value of
+   * `--fews-chart-future-tint`, or else of `--fews-chart-accent`, and `opacity` that of
+   * `--fews-chart-future-tint-opacity`. Both default as in the plot.
+   */
+  futureTint?: { color?: string; opacity?: number }
 }
 
-const contextKeys = ['background', 'tooltipBackground', 'theme', 'colorContrast']
+const contextKeys = ['background', 'tooltipBackground', 'theme', 'colorContrast', 'futureTint']
 
 /** Keywords for colors of the operating system or browser, including the deprecated ones. */
 const systemColors =
@@ -68,21 +74,33 @@ export function adjustMarkColor(color: string, context: MarkColorContext): strin
   if (typeof background !== 'string') {
     throw new TypeError('adjustMarkColor: background must be a string.')
   }
+  const { futureTint } = context
+  if (futureTint !== undefined) validateKeys(futureTint, ['color', 'opacity'], 'futureTint')
   if (colorContrast === 'none') return color
   requireStandalone(color, 'color')
   requireStandalone(background, 'background')
   if (tooltipBackground !== undefined) requireStandalone(tooltipBackground, 'tooltipBackground')
+  if (futureTint?.color !== undefined) requireStandalone(futureTint.color, 'futureTint.color')
 
   const prefersDark = theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches
   const defaults = defaultTheme(theme, prefersDark)
   const tokens = {
     ...defaults,
     colorContrast,
+    futureTint: futureTint && {
+      color: futureTint.color?.trim() || defaults.accent,
+      opacity: futureTint.opacity ?? FUTURE_TINT_OPACITY,
+    },
     background: background.trim() || defaults.background,
     tooltipBackground: tooltipBackground?.trim() || defaults.tooltipBackground,
   }
   // The key holds the resolved backgrounds, so `auto` follows a change of the system theme.
-  const key = JSON.stringify([color, tokens.background, tokens.tooltipBackground])
+  const key = JSON.stringify([
+    color,
+    tokens.background,
+    tokens.tooltipBackground,
+    tokens.futureTint,
+  ])
   let result = results.get(key)
   if (result === undefined) {
     // Only converts modern color notations; nothing is read from this element. Plain colors do

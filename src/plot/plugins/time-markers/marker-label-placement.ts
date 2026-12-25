@@ -136,6 +136,37 @@ function placeInside(
 }
 
 /**
+ * Beside the line of now, on the side away from the marker: for when every place next to the
+ * marker itself is taken and the line of now would strike through the label.
+ */
+function placeBeyondNow(
+  own: MarkerShape,
+  size: Readonly<Size>,
+  space: MarkerLabelSpace,
+  now: LabelBox,
+  obstacles: readonly LabelBox[],
+) {
+  const { plot, width, shapes } = space
+  const after = own.x <= now.x
+  const x = after ? now.x + LINE_OFFSET : now.x - LINE_OFFSET - size.width
+  const top = Math.max(plot.y, own.triangle.y)
+  const accept = (place: LabelBox) =>
+    (after
+      ? place.x >= now.x + LINE_OFFSET - TOLERANCE
+      : place.x + place.width <= now.x - LINE_OFFSET + TOLERANCE) &&
+    place.x >= plot.x &&
+    place.x + place.width <= plot.x + plot.width &&
+    place.y + place.height <= plot.y + plot.height &&
+    belongsTo(place, own, shapes)
+  for (let row = 0; row < INSIDE_ROWS; row += 1) {
+    const y = top + row * (size.height + LABEL_OFFSET * 2)
+    const place = moveAside({ ...size, x, y }, obstacles, width, MAX_DISTANCE, accept)
+    if (place) return place
+  }
+  return undefined
+}
+
+/**
  * The place for a label of the given size: above its triangle, moved aside if needed, or else
  * beside its line inside the plot. Never nearer to another marker than to its own, because it
  * would seem to belong to that one. Undefined when there is no such place.
@@ -152,7 +183,11 @@ export function placeMarkerLabel(
     ...space.texts,
     ...space.shapes.filter((shape) => shape !== own).map(({ triangle }) => triangle),
   ]
-  // The line of now may cross the label only when there is no other place.
-  const withoutNow = space.nowLine && placeInside(own, size, space, [...obstacles, space.nowLine])
+  // The line of now may cross the label only when there is no other place, on either side of it.
+  const { nowLine } = space
+  const withoutNow =
+    nowLine &&
+    (placeInside(own, size, space, [...obstacles, nowLine]) ??
+      placeBeyondNow(own, size, space, nowLine, obstacles))
   return withoutNow ?? placeInside(own, size, space, obstacles)
 }

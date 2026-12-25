@@ -21,6 +21,8 @@ export interface ThemeTokens {
   readonly foreground: string
   readonly grid: string
   readonly accent: string
+  /** The tint drawn over the plot background after the current time, when there is one. */
+  readonly futureTint?: FutureTint
   readonly tooltipBackground: string
   readonly tooltipColor: string
   readonly fontFamily: string
@@ -136,6 +138,13 @@ export function applyFont(element: SVGElement | HTMLElement, font: FontTokens) {
   element.style.fontVariantNumeric = font.variantNumeric
 }
 
+export interface FutureTint {
+  readonly color: string
+  readonly opacity: number
+}
+
+export const FUTURE_TINT_OPACITY = 0.08
+
 const light: ThemeTokens = {
   colorContrast: 'none',
   background: '#ffffff',
@@ -168,18 +177,28 @@ export function resolveTheme(
   mode: ThemeMode,
   prefersDark: boolean,
   colorContrast: ColorContrast = 'none',
+  tinted = false,
 ): ThemeTokens {
   const defaults = defaultTheme(mode, prefersDark)
   const style = getComputedStyle(element)
   const token = (name: string, fallback: string) =>
     style.getPropertyValue(`--fews-chart-${name}`).trim() || fallback
   const { base, fonts } = resolveFonts(style, defaults)
+  const accent = token('accent', defaults.accent)
+  const opacity = token('future-tint-opacity', String(FUTURE_TINT_OPACITY))
+  const futureTint = tinted
+    ? {
+        color: token('future-tint', accent),
+        opacity: Number.parseFloat(opacity) / (opacity.endsWith('%') ? 100 : 1),
+      }
+    : undefined
   const tokens: ThemeTokens = Object.freeze({
     colorContrast,
     background: token('background', defaults.background),
     foreground: token('foreground', defaults.foreground),
     grid: token('grid', defaults.grid),
-    accent: token('accent', defaults.accent),
+    accent,
+    futureTint,
     tooltipBackground: token('tooltip-background', defaults.tooltipBackground),
     tooltipColor: token('tooltip-color', defaults.tooltipColor),
     fontFamily: base.family,

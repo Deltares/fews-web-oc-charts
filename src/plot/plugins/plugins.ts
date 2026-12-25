@@ -61,6 +61,10 @@ function findPluginDefinition(value: unknown): PluginDefinition<PlotPlugin> | un
   return definitions.get(value)
 }
 
+export function tintsPlot(plugins: readonly PlotPlugin[]): boolean {
+  return plugins.some((plugin) => findPluginDefinition(plugin)?.tintsPlot?.(plugin))
+}
+
 export function isPlotPlugin(value: object): value is PlotPlugin {
   return findPluginDefinition(value) !== undefined
 }

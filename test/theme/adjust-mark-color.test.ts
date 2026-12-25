@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
 import {
   adjustMarkColor,
   createPlot,
+  currentTime,
   line,
   linearScale,
+  timeScale,
   type ColorContrast,
   type Plot,
 } from '../../src/index.js'
@@ -82,6 +84,43 @@ describe('adjustMarkColor', () => {
       )
       expect(adjusted).toEqual(strokes)
       expect(adjusted).not.toEqual(colors)
+    },
+  )
+
+  test.each(['dark', 'light'] as const)(
+    'gives the color of a line over the tint of the future: %s',
+    async (theme) => {
+      const background = theme === 'dark' ? 'rgb(54, 54, 54)' : '#fff'
+      const host = document.createElement('div')
+      host.style.setProperty('--fews-chart-background', background)
+      document.body.append(host)
+      hosts.push(host)
+      const now = currentTime({ x: 'x', futureTint: false })
+      const plot = createPlot(host, {
+        width: 300,
+        height: 200,
+        theme,
+        colorContrast: 'auto',
+        scales: { x: timeScale({ domain: [0, 1000] }), y: linearScale({ domain: [0, 1] }) },
+        directions: { x: 'x', y: 'y' },
+        marks: [line({ x: 'x', y: 'y', xValues: [0, 1000], yValues: [0, 1], stroke: 'navy' })],
+        plugins: [now],
+      })
+      plots.push(plot)
+      const stroke = () => plot.element.querySelector('[data-mark="line"]')?.getAttribute('stroke')
+      const plain = adjustMarkColor('navy', { theme, background })
+      await vi.waitFor(() => expect(stroke()).toBe(plain))
+
+      now.update({ futureTint: true })
+      const color = plot.theme.get().accent
+      const tinted = adjustMarkColor('navy', { theme, background, futureTint: { color } })
+      // Only a tint that lightens a dark plot asks for another color.
+      expect(tinted === plain).toBe(theme === 'light')
+      expect(adjustMarkColor('navy', { theme, background, futureTint: {} })).toBe(tinted)
+      await vi.waitFor(() => expect(stroke()).toBe(tinted))
+
+      plot.update({ plugins: [] })
+      await vi.waitFor(() => expect(stroke()).toBe(plain))
     },
   )
 

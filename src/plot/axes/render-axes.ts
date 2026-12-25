@@ -2,9 +2,10 @@ import type { AxisHandle, AxisOptions } from './axis.js'
 import type { PlotLayout } from '../../layout/layout.js'
 import type { ScaleBinding, ScaleValue } from '../../scales/scale.js'
 import { applyFont, type FontTokens, type ThemeTokens } from '../../theme/theme.js'
-import { formatZonedTickLabels } from '../../time/zoned-time.js'
+import { formatZonedTickLabels, zoneOffset } from '../../time/zoned-time.js'
 import { renderClassicAxis } from './classic-axis.js'
 import { renderClassicPolarAxes } from './classic-polar-axis.js'
+import { fitTickLabels, type AxisTickLabel } from './fit-ticks.js'
 
 import { svgElement } from '../rendering/svg.js'
 export { svgElement, svgNamespace } from '../rendering/svg.js'
@@ -32,17 +33,15 @@ export function tickFormatter(
   return (value) => (typeof value === 'string' ? value : formatter.format(value))
 }
 
-export interface AxisTickLabel {
-  value: ScaleValue
-  primary: string
-  secondary: string
-}
-
-export function axisTickLabels(binding: ScaleBinding, axis: AxisHandle): readonly AxisTickLabel[] {
+export function axisTickLabels(
+  binding: ScaleBinding,
+  axis: AxisHandle,
+  count: number = axis.options.get().resolved.tickCount,
+): readonly AxisTickLabel[] {
   const options = axis.options.get().resolved
   const config = binding.scale.options.get().resolved
   const timeZone = options.timeZone ?? config.timeZone
-  const ticks = binding.ticks(options.tickCount, timeZone)
+  const ticks = binding.ticks(count, timeZone)
   const horizontal = options.position === 'top' || options.position === 'bottom'
   if (binding.scale.kind === 'time' && !options.format && horizontal) {
     const labels = formatZonedTickLabels(
@@ -50,7 +49,7 @@ export function axisTickLabels(binding: ScaleBinding, axis: AxisHandle): readonl
       options.locale ?? config.locale,
       ticks.map(Number),
       binding.scale.domain.get().map(Number),
-      options.tickCount,
+      count,
     )
     return ticks.map((value, index) => ({
       value,
@@ -71,6 +70,8 @@ export function renderAxes(
   theme: ThemeTokens,
   /** The measured thickness of an axis; used where the layout reserves no band (inset). */
   thickness: (axis: AxisHandle) => number = () => 0,
+  /** The width of a tick label; with it, horizontal axes keep their labels apart. */
+  measure?: (text: string) => number,
 ) {
   axesLayer.replaceChildren()
   gridLayer.replaceChildren()
@@ -81,7 +82,16 @@ export function renderAxes(
       fill: 'currentColor',
     })
     if (axis.options.get().resolved.style === 'classic') {
-      renderClassicAxis(group, gridLayer, axis, bindings[axis.scale], regions, bindings, theme)
+      renderClassicAxis(
+        group,
+        gridLayer,
+        axis,
+        bindings[axis.scale],
+        regions,
+        bindings,
+        theme,
+        measure,
+      )
     } else {
       renderCartesianAxis(
         { group: group, gridLayer: gridLayer },
@@ -91,6 +101,7 @@ export function renderAxes(
         regions.axes[index] ?? insetBand(regions.plot, axis, thickness(axis)),
         theme,
         bindings,
+        measure,
       )
     }
     axesLayer.append(group)
@@ -230,6 +241,27 @@ function renderCartesianCaption(
   group.append(text)
 }
 
+function tickFitting(
+  binding: ScaleBinding,
+  axis: AxisHandle,
+  measure: (text: string) => number,
+  font: FontTokens,
+) {
+  const options = axis.options.get().resolved
+  const timeZone = options.timeZone ?? binding.scale.options.get().resolved.timeZone
+  const dayNumber = (value: ScaleValue) =>
+    Math.floor((Number(value) + zoneOffset(timeZone, Number(value)) * 60_000) / 864e5)
+  return {
+    count: options.tickCount,
+    ticks: (count: number) => axisTickLabels(binding, axis, count),
+    position: (value: ScaleValue) => binding.project(value),
+    measure,
+    lineHeight: font.size,
+    labelAngle: options.labelAngle,
+    dayNumber: binding.scale.kind === 'time' ? dayNumber : undefined,
+  }
+}
+
 function renderCartesianAxis(
   { group, gridLayer }: { readonly group: SVGGElement; readonly gridLayer: SVGGElement },
   axis: AxisHandle,
@@ -238,6 +270,7 @@ function renderCartesianAxis(
   band: PlotLayout['plot'],
   theme: ThemeTokens,
   bindings: Readonly<Record<string, ScaleBinding>>,
+  measure: ((text: string) => number) | undefined,
 ) {
   const options = axis.options.get().resolved
   const plot = regions.plot
@@ -255,7 +288,11 @@ function renderCartesianAxis(
       stroke: 'currentColor',
     }),
   )
-  for (const tick of axisTickLabels(binding, axis)) {
+  const fit = geometry.horizontal && binding.scale.kind !== 'band' && measure
+  const ticks = fit
+    ? fitTickLabels(tickFitting(binding, axis, measure, theme.fonts.tick))
+    : axisTickLabels(binding, axis)
+  for (const tick of ticks) {
     const pixel = binding.project(tick.value) + binding.bandwidth / 2
     renderCartesianTick(group, tick, pixel, options, geometry, theme.fonts.tick)
     if (options.grid) {
