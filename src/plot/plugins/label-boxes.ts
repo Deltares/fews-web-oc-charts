@@ -9,6 +9,8 @@ export interface NowLabel {
   readonly box: LabelBox
   /** Whether it is the fixed `text` badge, and not only the time at the bottom of the line. */
   readonly fixed: boolean
+  /** Position of the line. */
+  readonly x: number
 }
 
 /**
@@ -40,7 +42,11 @@ export function plotLabelBoxes(plot: Element): PlotLabelBoxes {
         undefined,
         (left, right) =>
           left === right ||
-          (!!left && !!right && left.fixed === right.fixed && sameBox(left.box, right.box)),
+          (!!left &&
+            !!right &&
+            left.fixed === right.fixed &&
+            left.x === right.x &&
+            sameBox(left.box, right.box)),
       ),
       markers: reactive.signal<readonly LabelBox[]>(
         [],
@@ -69,19 +75,22 @@ function isClear(box: LabelBox, obstacles: readonly LabelBox[]) {
 
 /**
  * Moves `box` sideways to the nearest place clear of `obstacles`, at most `maxShift` away and
- * between 0 and `width`. Returns undefined when there is none.
+ * between 0 and `width`, that `accept` allows. Returns undefined when there is none.
  */
 export function moveAside(
   box: LabelBox,
   obstacles: readonly LabelBox[],
   width: number,
   maxShift: number,
+  accept: (box: LabelBox) => boolean = () => true,
 ): LabelBox | undefined {
   const shift = (x: number) => Math.abs(x - box.x)
+  const reach = { ...box, x: box.x - maxShift, width: box.width + 2 * maxShift }
+  const nearby = obstacles.filter((obstacle) => overlaps(reach, obstacle, LABEL_GAP))
   return (
     [
       box.x,
-      ...obstacles.flatMap((obstacle) => [
+      ...nearby.flatMap((obstacle) => [
         obstacle.x - box.width - LABEL_GAP,
         obstacle.x + obstacle.width + LABEL_GAP,
       ]),
@@ -90,7 +99,7 @@ export function moveAside(
       // At equal distances the order must not depend on rounding, or a label could jump while panning.
       .sort((a, b) => (Math.abs(shift(a) - shift(b)) < 0.01 ? a - b : shift(a) - shift(b)))
       .map((x) => ({ ...box, x }))
-      .find((candidate) => isClear(candidate, obstacles))
+      .find((candidate) => isClear(candidate, nearby) && accept(candidate))
   )
 }
 

@@ -1,0 +1,158 @@
+import type { Region, Size } from '../../../layout/layout.js'
+import { moveAside, overlaps, type LabelBox } from '../label-boxes.js'
+
+const TRIANGLE_WIDTH = 10
+const TRIANGLE_HEIGHT = 8
+/** Distance between the triangle and the label. */
+const LABEL_OFFSET = 2
+/** How far the nearest edge of a label may be from its marker. */
+const MAX_DISTANCE = 24
+/** Distance between the line and a label beside the triangle. */
+const SIDE_OFFSET = TRIANGLE_WIDTH / 2 + LABEL_OFFSET
+/** Distance between the line and a label beside it, below the triangle. */
+const LINE_OFFSET = 4
+/** Rows tried for a label inside the plot. */
+const INSIDE_ROWS = 3
+/** Differences below this are rounding, or markers at the same time. */
+const TOLERANCE = 0.01
+
+/** What is drawn at the time of a marker, besides its label. */
+export interface MarkerShape {
+  readonly x: number
+  readonly triangle: LabelBox
+  readonly line: LabelBox
+}
+
+/** Everything a label has to take into account. */
+export interface MarkerLabelSpace {
+  readonly plot: Readonly<Region>
+  /** Width of the whole plot element. */
+  readonly width: number
+  /** All visible markers, also those whose label is placed later. */
+  readonly shapes: readonly MarkerShape[]
+  readonly texts: readonly LabelBox[]
+  /** The label of the current time and the marker labels that were placed before. */
+  readonly labels: readonly LabelBox[]
+  /** The line of the current time. */
+  readonly nowLine: LabelBox | undefined
+}
+
+/** The triangle points down at the top edge of the plot, or hangs below the label of now. */
+export function markerShape(
+  x: number,
+  plot: Readonly<Region>,
+  now: LabelBox | undefined,
+): MarkerShape {
+  const at = (y: number) => ({
+    x: x - TRIANGLE_WIDTH / 2,
+    y,
+    width: TRIANGLE_WIDTH,
+    height: TRIANGLE_HEIGHT,
+  })
+  const blocked = (box: LabelBox) => !!now && overlaps(box, now)
+  let triangle = at(plot.y - TRIANGLE_HEIGHT)
+  if (triangle.y < 0 || blocked(triangle)) triangle = at(plot.y)
+  if (now && blocked(triangle)) triangle = at(now.y + now.height)
+  const top = triangle.y + triangle.height
+  return {
+    x,
+    triangle,
+    line: { x, y: top, width: 0, height: Math.max(0, plot.y + plot.height - top) },
+  }
+}
+
+const horizontalGap = (box: LabelBox, x: number) => Math.max(0, box.x - x, x - box.x - box.width)
+
+function distance(left: LabelBox, right: LabelBox) {
+  return Math.hypot(
+    Math.max(0, left.x - right.x - right.width, right.x - left.x - left.width),
+    Math.max(0, left.y - right.y - right.height, right.y - left.y - left.height),
+  )
+}
+
+/** Three ways to see how far a label is from a marker; a reader may go by any of them. */
+const measures: readonly ((box: LabelBox, marker: MarkerShape) => number)[] = [
+  (box, { x }) => Math.abs(box.x + box.width / 2 - x),
+  (box, { x }) => horizontalGap(box, x),
+  (box, { triangle, line }) => Math.min(distance(box, triangle), distance(box, line)),
+]
+
+/** Whether a label at `box` is nowhere nearer to another marker than to its own. */
+function belongsTo(box: LabelBox, own: MarkerShape, shapes: readonly MarkerShape[]) {
+  const toOwn = measures.map((measure) => measure(box, own))
+  return shapes.every(
+    (other) =>
+      Math.abs(other.x - own.x) < TOLERANCE ||
+      measures.every((measure, index) => toOwn[index] <= measure(box, other) + TOLERANCE),
+  )
+}
+
+function placeAbove(own: MarkerShape, size: Readonly<Size>, space: MarkerLabelSpace) {
+  const { plot, width, shapes, labels, texts } = space
+  const box: LabelBox = {
+    ...size,
+    x: Math.max(0, Math.min(width - size.width, own.x - size.width / 2)),
+    y: plot.y - TRIANGLE_HEIGHT - LABEL_OFFSET - size.height,
+  }
+  if (box.y < 0) return undefined
+  return moveAside(box, [...labels, ...texts], width, size.width / 2 + MAX_DISTANCE, (candidate) =>
+    belongsTo(candidate, own, shapes),
+  )
+}
+
+/** Beside the line, at the height of the triangle or a few rows lower. */
+function placeInside(
+  own: MarkerShape,
+  size: Readonly<Size>,
+  space: MarkerLabelSpace,
+  obstacles: readonly LabelBox[],
+) {
+  const { plot, width, shapes } = space
+  const top = Math.max(plot.y, own.triangle.y)
+  const candidates = Array.from({ length: INSIDE_ROWS }, (_, row) => {
+    // Below the triangle there is room closer to the line.
+    const offset = row === 0 ? SIDE_OFFSET : LINE_OFFSET
+    const y = top + row * (size.height + LABEL_OFFSET * 2)
+    return [own.x + offset, own.x - offset - size.width].map((x) => ({
+      offset,
+      box: { ...size, x, y },
+    }))
+  }).flat()
+  // Directly next to the line in any row, before moving away from it.
+  for (const maxDistance of [0, MAX_DISTANCE]) {
+    for (const { box, offset } of candidates) {
+      const accept = (place: LabelBox) =>
+        horizontalGap(place, own.x) >= offset - TOLERANCE &&
+        place.x >= plot.x &&
+        place.x + place.width <= plot.x + plot.width &&
+        place.y + place.height <= plot.y + plot.height &&
+        belongsTo(place, own, shapes)
+      const maxShift = Math.max(0, maxDistance - offset)
+      const place = moveAside(box, obstacles, width, maxShift, accept)
+      if (place) return place
+    }
+  }
+  return undefined
+}
+
+/**
+ * The place for a label of the given size: above its triangle, moved aside if needed, or else
+ * beside its line inside the plot. Never nearer to another marker than to its own, because it
+ * would seem to belong to that one. Undefined when there is no such place.
+ */
+export function placeMarkerLabel(
+  own: MarkerShape,
+  size: Readonly<Size>,
+  space: MarkerLabelSpace,
+): LabelBox | undefined {
+  const above = placeAbove(own, size, space)
+  if (above) return above
+  const obstacles = [
+    ...space.labels,
+    ...space.texts,
+    ...space.shapes.filter((shape) => shape !== own).map(({ triangle }) => triangle),
+  ]
+  // The line of now may cross the label only when there is no other place.
+  const withoutNow = space.nowLine && placeInside(own, size, space, [...obstacles, space.nowLine])
+  return withoutNow ?? placeInside(own, size, space, obstacles)
+}

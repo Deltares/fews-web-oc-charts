@@ -827,11 +827,16 @@ runs.update({ markers: [{ id: 'run-3', time: nextT0, label: 'T0' }] })
 is not drawn.
 
 Labels at the time axis never cover each other. The label of `currentTime` is placed first,
-then the markers in the order of the list. A label without room moves aside, and is left out
-if it would end up too far from its marker; its line and triangle stay. Value labels of
-`crossSectionSelect` move out of the way as well. A marker never loses its label to a later
-marker: if the triangle of the later one is in the way, it moves below that label. Without room above the plot, or when a label
-would cover an axis label or the title, it goes beside its line inside the plot.
+then the markers in the order of the list. A label is never nearer to another marker than to
+its own. Without room above its triangle it moves aside, or goes beside its line inside the
+plot; that is also its place without a margin above the plot, or when it would cover an axis
+label or the title. A label is left out only when there is no clear place near its marker; the
+line and triangle stay. Value labels of `crossSectionSelect` move out of the way as well.
+
+With three or more markers close together, the label of a middle one can be left out, because
+every place near it is nearer to a neighbor. Put the most important marker first in the list: it
+is the first to get a place. While zooming, the labels of later markers can change place, or
+disappear and return.
 
 Markers use `--fews-chart-time-marker-color` (default: the foreground color) and the tooltip
 font. They are part of the SVG, so they are in exported images,
