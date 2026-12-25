@@ -480,6 +480,11 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     }
     return automaticExtent.get() === undefined
   })
+  /** Only read when it counts: a failing autoscale policy must stay replaceable. */
+  function domainToCompare(patch: OptionPatch<ScaleOptions>, source: DomainChangeSource) {
+    const compares = patch.domain !== undefined && (zoomed.get() || gestures.has(source))
+    return compares ? domain.get() : undefined
+  }
   /** Follows who set the domain, given the domain before the update. */
   function recordDomainOwner(
     patch: OptionPatch<ScaleOptions>,
@@ -518,9 +523,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       const previousFollow = options.get().resolved.follow
       const source = currentDomainChangeSource() ?? 'api'
       const previousOverride = followOverride.get()
-      // Only read when it counts: a failing autoscale policy must stay replaceable.
-      const compares = patch.domain !== undefined && (zoomed.get() || gestures.has(source))
-      const previousDomain = compares ? domain.get() : undefined
+      const previousDomain = domainToCompare(patch, source)
       const changed = state.update(patch)
       recordDomainOwner(patch, source, previousDomain)
       const configuredFollow = options.get().resolved.follow
