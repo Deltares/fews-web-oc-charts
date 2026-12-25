@@ -779,11 +779,15 @@ resetButton.addEventListener('click', () => navigation.reset())
 the scales. It becomes false by a double click, `reset()`, `resumeFollow()`, or another domain
 set by the application. Writing the zoomed domain back, as an application that stores it does,
 changes nothing; on a time scale it may differ by less than a millisecond, so it can be stored as
-`Date`. Shared scales share their state, also between zoom handles.
+`Date`. The same goes for the domain of an axis that a box zoom holds. An axis that is neither
+zoomed nor held gets a fixed domain that way, like any domain from the application, so restore only
+the domains that belong to a zoom. Shared scales share their state, also between zoom handles.
 
 A box zoom along one axis holds the range of the other axis. That ends together with the zoom, so
 also when the application sets another domain, and the axis then follows its data again. A live
-time axis that was paused by the box zoom resumes.
+time axis that was paused by the box zoom resumes. An axis shared by linked plots is held for as
+long as one of them is zoomed, except that `reset()` always releases the axes of its own plots: a
+shared live axis then resumes, while the other plot keeps the zoom of its own axis.
 
 `reset()` works like a double click with the `reset` option, but never zooms back in with
 `reset: 'toggle'`, and it also resets panned scales outside `mode`. Without a zoom it does

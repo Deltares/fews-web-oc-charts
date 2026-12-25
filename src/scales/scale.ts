@@ -112,6 +112,8 @@ const dataDomains = new WeakMap<ScaleHandle, () => readonly ScaleValue[]>()
 interface ScaleStatus {
   /** Whether the domain comes from a gesture, instead of the configuration or the data. */
   readonly zoomed: ReadonlySignal<boolean>
+  /** Whether the scale is zoomed in a plot that still uses it. */
+  zoomedInPlot(): boolean
   /** Whether nothing says what the domain should be: no data and no configured domain. */
   readonly empty: ReadonlySignal<boolean>
   /** Whether a zoom of other scales holds the domain of this one. */
@@ -511,6 +513,21 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     const compares = patch.domain !== undefined && (zoomed.get() || gestures.has(source))
     return compares ? domain.get() : undefined
   }
+  /** Whether an application writes back the domain that it got from the scale. */
+  const echoes = kind === 'time' ? sameTimes : equalDomain
+  /** A held domain that is written back stays held, instead of becoming the application's own. */
+  function withoutHeldDomain(
+    patch: OptionPatch<ScaleOptions>,
+    source: DomainChangeSource,
+  ): OptionPatch<ScaleOptions> {
+    const held = hold.get()?.domain
+    if (!held || !patch.domain || source === 'reset' || gestures.has(source)) return patch
+    // These end the hold, so the domain counts.
+    if (Object.hasOwn(patch, 'autoscale') || Object.hasOwn(patch, 'follow')) return patch
+    if (!echoes(patch.domain, held)) return patch
+    const { domain: _domain, ...rest } = patch
+    return rest
+  }
   /** Follows who set the domain, given the domain before the update. */
   function recordDomainOwner(
     patch: OptionPatch<ScaleOptions>,
@@ -525,7 +542,6 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       return
     }
     // An application that writes a zoomed domain back does not make it its own.
-    const echoes = kind === 'time' ? sameTimes : equalDomain
     if (compared && echoes(compared.next, compared.previous)) return
     zoomed.set(false)
     configured.set(patch.domain !== undefined)
@@ -555,10 +571,11 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       },
       equalDomain,
     ),
-    update(patch: OptionPatch<ScaleOptions>) {
-      validateKeys(patch, keys, 'scale')
+    update(requested: OptionPatch<ScaleOptions>) {
+      validateKeys(requested, keys, 'scale')
       const previousFollow = options.get().resolved.follow
       const source = currentDomainChangeSource() ?? 'api'
+      const patch = withoutHeldDomain(requested, source)
       const previousOverride = followOverride.get()
       const previousDomain = domainToCompare(patch, source)
       const changed = state.update(patch)
@@ -662,19 +679,24 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
   }
   statuses.set(handle, {
     zoomed,
+    zoomedInPlot: () => zoomed.get() && sources.size > 0,
     empty,
     held,
     home: () => home,
     release,
     releaseAfterZoom() {
       const causes = hold.get()?.causes ?? []
-      if (causes.length && causes.every((scale) => !scaleStatus(scale).zoomed.get())) release()
+      if (causes.length && !causes.some((scale) => scaleStatus(scale).zoomedInPlot())) release()
     },
     addDependent: (scale) => dependents.add(scale),
     hold(causes) {
       if (options.get().resolved.domain !== undefined && !followingState.get()) return
-      const pausedFollow = followingState.get() || (hold.get()?.pausedFollow ?? false)
-      hold.set({ domain: domain.get(), causes, pausedFollow })
+      const previous = hold.get()
+      const pausedFollow = followingState.get() || (previous?.pausedFollow ?? false)
+      // Linked plots can hold a shared scale together.
+      const earlier = previous?.causes.filter((scale) => scaleStatus(scale).zoomedInPlot()) ?? []
+      const all = [...new Set([...earlier, ...causes])]
+      hold.set({ domain: domain.get(), causes: all, pausedFollow })
       if (followingState.get()) handle.pauseFollow()
       for (const cause of causes) scaleStatus(cause).addDependent(handle)
     },
