@@ -1,0 +1,192 @@
+import { afterEach, describe, expect, test } from 'vite-plus/test'
+import {
+  axis,
+  createPlot,
+  degreesScale,
+  linearScale,
+  logScale,
+  plotToSvg,
+  timeScale,
+  type Plot,
+  type ScaleHandle,
+} from '../../src/index.js'
+
+const plots: Plot[] = []
+const hosts: HTMLElement[] = []
+
+afterEach(() => {
+  for (const plot of plots.splice(0)) plot.destroy()
+  for (const element of hosts.splice(0)) element.remove()
+})
+
+async function frame() {
+  for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame)
+}
+
+type AxisInput = NonNullable<Parameters<typeof axis>[1]>
+type Style = 'classic' | 'default'
+
+interface Options {
+  height: number
+  style?: Style
+  axisOptions?: AxisInput
+  right?: ScaleHandle
+}
+
+/** A plot with a value axis; `height` is that of the plot itself, without the margins. */
+async function plotOf(
+  value: ScaleHandle,
+  { height, style = 'classic', axisOptions, right }: Options,
+) {
+  const element = document.createElement('div')
+  document.body.append(element)
+  hosts.push(element)
+  const plot = createPlot(element, {
+    width: 400,
+    height: height + 40,
+    autoMargins: false,
+    margins: { top: 20, right: 50, bottom: 20, left: 50 },
+    axisLayout: 'inset',
+    directions: { t: 'x', q: 'y', ...(right ? { r: 'y' as const } : {}) },
+    scales: {
+      t: timeScale({ domain: [0, 86_400_000], timeZone: 'UTC' }),
+      q: value,
+      ...(right ? { r: right } : {}),
+    },
+    axes: [
+      axis('q', { position: 'left', style, grid: true, ...axisOptions }),
+      ...(right ? [axis('r', { position: 'right', style })] : []),
+    ],
+  })
+  plots.push(plot)
+  await frame()
+  return plot
+}
+
+const labelNodes = (plot: Plot, scale = 'q') =>
+  [...plot.element.querySelectorAll(`[data-scale="${scale}"] text`)].filter(
+    (node) => node.textContent,
+  )
+
+const labels = (plot: Plot, scale?: string) =>
+  labelNodes(plot, scale).map((node) => node.textContent)
+
+/** The smallest space between two labels; negative when they overlap. */
+function smallestGap(plot: Plot, scale?: string) {
+  const boxes = labelNodes(plot, scale)
+    .map((node) => node.getBoundingClientRect())
+    .sort((a, b) => a.top - b.top)
+  return Math.min(Infinity, ...boxes.slice(1).map((box, i) => box.top - boxes[i].bottom))
+}
+
+const gridLines = (plot: Plot, style: Style) =>
+  plot.element.querySelectorAll(
+    style === 'classic' ? '[data-layer="grid"] .tick line' : '[data-layer="grid"] line',
+  ).length
+
+const tickLines = (plot: Plot, style: Style) =>
+  plot.element.querySelectorAll(
+    style === 'classic' ? '[data-scale="q"] .tick line' : '[data-scale="q"] line',
+  ).length - (style === 'classic' ? 0 : 1)
+
+const domains: [number, number][] = [
+  [0, 100],
+  [0, 8],
+  [-0.35, 0.72],
+  [3, 97],
+  [1012.4, 1013.1],
+  [-250, -20],
+  [0, 1_250_000],
+]
+
+describe.each(['classic', 'default'] as const)('value axis in the %s style', (style) => {
+  test('keeps its labels apart at every height, with tick and grid lines that agree', async () => {
+    const failures: string[] = []
+    for (const domain of domains) {
+      for (const reverse of [false, true]) {
+        for (const height of [300, 150, 90, 75, 50, 40]) {
+          const plot = await plotOf(linearScale({ domain, reverse }), { height, style })
+          const name = `${domain.join()} ${reverse ? 'reversed ' : ''}${height}px`
+          const count = labels(plot).length
+          if (smallestGap(plot) < 0) failures.push(`${name}: overlap`)
+          if (count < 2) failures.push(`${name}: ${count} labels`)
+          if (domain[0] === 0 && !labels(plot).some((text) => Number(text) === 0)) {
+            failures.push(`${name}: no zero`)
+          }
+          if (gridLines(plot, style) !== count) failures.push(`${name}: gridlines`)
+          if (tickLines(plot, style) !== count) failures.push(`${name}: tick lines`)
+          plot.destroy()
+        }
+      }
+    }
+    expect(failures).toEqual([])
+  })
+
+  test('takes tickCount as a maximum', async () => {
+    const count = async (height: number, tickCount: number) => {
+      const scale = linearScale({ domain: [0, 100] })
+      const plot = await plotOf(scale, { height, style, axisOptions: { tickCount } })
+      const { length } = labels(plot)
+      plot.destroy()
+      return length
+    }
+    expect(await count(300, 10)).toBe(11)
+    expect(await count(300, 2)).toBe(3)
+    expect(await count(75, 2)).toBe(3)
+    expect(await count(75, 10)).toBeLessThan(7)
+    expect(await count(75, 10)).toBeGreaterThan(1)
+  })
+
+  test('gets the requested ticks back when the plot grows', async () => {
+    const plot = await plotOf(linearScale({ domain: [0, 100] }), { height: 300, style })
+    const all = labels(plot)
+    plot.update({ height: 90 })
+    await frame()
+    expect(labels(plot).length).toBeLessThan(all.length)
+    plot.update({ height: 340 })
+    await frame()
+    expect(labels(plot)).toEqual(all)
+  })
+
+  test('fits the labels of two axes', async () => {
+    const plot = await plotOf(linearScale({ domain: [0, 100] }), {
+      height: 75,
+      style,
+      right: linearScale({ domain: [-3, 4], reverse: true }),
+    })
+    for (const scale of ['q', 'r']) {
+      expect(smallestGap(plot, scale)).toBeGreaterThanOrEqual(0)
+      expect(labels(plot, scale).length).toBeGreaterThan(1)
+    }
+  })
+
+  test('fits directions and rotated labels', async () => {
+    const degrees = await plotOf(degreesScale({ domain: [0, 360] }), { height: 60, style })
+    expect(smallestGap(degrees)).toBeGreaterThanOrEqual(0)
+    expect(labels(degrees).length).toBeGreaterThan(1)
+    const rotated = await plotOf(linearScale({ domain: [0, 100_000] }), {
+      height: 120,
+      style,
+      axisOptions: { labelAngle: -90 },
+    })
+    expect(smallestGap(rotated)).toBeGreaterThanOrEqual(0)
+    expect(labels(rotated).length).toBeGreaterThan(1)
+  })
+})
+
+test('a vertical log axis keeps its gridlines and leaves out labels', async () => {
+  const plot = await plotOf(logScale({ domain: [1, 1000] }), { height: 90, style: 'default' })
+  expect(smallestGap(plot)).toBeGreaterThanOrEqual(0)
+  expect(labels(plot)).toEqual(['1', '10', '100', '1,000'])
+  expect(gridLines(plot, 'default')).toBe(28)
+})
+
+test('an image that is lower than the plot on the page has fewer ticks', async () => {
+  const plot = await plotOf(linearScale({ domain: [0, 100] }), { height: 300 })
+  const svg = await plotToSvg(plot, { width: 400, height: 115 })
+  const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement
+  const texts = [...root.querySelectorAll('text')].map((node) => node.textContent)
+  // The labels of the time axis have a colon or four digits.
+  expect(texts.filter((text) => /^\d{1,3}$/.test(text))).toEqual(['0', '50', '100'])
+  expect(labels(plot)).toHaveLength(6)
+})
