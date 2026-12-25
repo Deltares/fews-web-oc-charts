@@ -94,6 +94,28 @@ function drawnRow(time: number, near: readonly number[], rows: TimeRows, precisi
   return covering.find((index) => rows.valid(index)) ?? (covering.length ? null : undefined)
 }
 
+/** The nearest valid rows at or before, and at or after, `time`. */
+function validAround(time: number, low: number, rows: TimeRows) {
+  let after = low
+  while (after < rows.length && !rows.valid(after)) after += 1
+  let before = low < rows.length && rows.xAt(low) === time ? low : low - 1
+  while (before >= 0 && !rows.valid(before)) before -= 1
+  return {
+    last: before >= 0 ? before : undefined,
+    next: after < rows.length ? after : undefined,
+  }
+}
+
+/** The row that counts between the rows `low - 1` and `low`; undefined in a gap. */
+function currentRow(time: number, low: number, rows: TimeRows) {
+  const nearest = nearestRow(time, low - 1, low, rows)
+  if (!rows.valid(nearest)) return undefined
+  const interval = rows.xAt(low) - rows.xAt(low - 1)
+  const step = regularStep(low, rows) ?? interval
+  const incomplete = interval > step * LONG_STEP
+  return incomplete && Math.abs(rows.xAt(nearest) - time) > step / 2 ? undefined : nearest
+}
+
 /**
  * Finds what is current at `time`. Between two rows that is the nearest one, so a value is never
  * further away than half a step; before the first and after the last value there is none. When
@@ -101,12 +123,7 @@ function drawnRow(time: number, near: readonly number[], rows: TimeRows, precisi
  */
 export function sampleRows(time: number, rows: TimeRows, precision = 0): RowSample {
   const low = firstAtOrAfter(time, rows)
-  let after = low
-  while (after < rows.length && !rows.valid(after)) after += 1
-  let before = low < rows.length && rows.xAt(low) === time ? low : low - 1
-  while (before >= 0 && !rows.valid(before)) before -= 1
-  const next = after < rows.length ? after : undefined
-  const last = before >= 0 ? before : undefined
+  const { last, next } = validAround(time, low, rows)
   const result = (state: TimeSampleState, index?: number): RowSample => ({
     state,
     index,
@@ -127,14 +144,8 @@ export function sampleRows(time: number, rows: TimeRows, precision = 0): RowSamp
   if (next === undefined) return result('ended')
   if (drawn === null) return result('gap')
 
-  const nearest = nearestRow(time, low - 1, low, rows)
-  if (!rows.valid(nearest)) return result('gap')
-  const interval = rows.xAt(low) - rows.xAt(low - 1)
-  const step = regularStep(low, rows) ?? interval
-  const incomplete = interval > step * LONG_STEP
-  return incomplete && Math.abs(rows.xAt(nearest) - time) > step / 2
-    ? result('gap')
-    : result('value', nearest)
+  const nearest = currentRow(time, low, rows)
+  return nearest === undefined ? result('gap') : result('value', nearest)
 }
 
 interface OrderedRows {
