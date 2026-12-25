@@ -56,6 +56,7 @@ export function sourceOf(scale: ScaleHandle): DomainChangeSource | undefined {
 }
 
 const pending = new Map<(dirty: number) => void, number>()
+let reportRenderError = (error: unknown) => console.error('Plot render failed:', error)
 export const scheduler = createFrameScheduler(() => {
   const work = [...pending]
   pending.clear()
@@ -63,10 +64,21 @@ export const scheduler = createFrameScheduler(() => {
     try {
       render(dirty)
     } catch (error) {
-      console.error('Plot render failed:', error)
+      reportRenderError(error)
     }
   }
 })
+
+/** Does all outstanding work of all plots now, instead of in the coming frames. */
+export function settle(onError?: (error: unknown) => void) {
+  const previous = reportRenderError
+  if (onError) reportRenderError = onError
+  try {
+    scheduler.flush(onError)
+  } finally {
+    reportRenderError = previous
+  }
+}
 
 export const reactive = createReactiveCore(scheduler, {
   onError(error) {

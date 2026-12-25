@@ -737,6 +737,29 @@ export const angularScale = (options: OptionPatch<AngularScaleOptions> = {}) =>
 export const radialScale = (options: OptionPatch<RadialScaleOptions> = {}) =>
   createScale('radial', options)
 
+/**
+ * A copy of a scale that keeps its current domain, whatever happens to the data, the zoom or the
+ * original. A scale without data stays one, so its axis can be blank.
+ */
+export function frozenScale(scale: ScaleHandle): ScaleHandle {
+  const { domain: _domain, defaultDomain: _default, ...options } = scale.options.get().resolved
+  const settings = {
+    ...options,
+    follow: undefined,
+    // Already part of the domain.
+    nice: false,
+    includeZero: false,
+    symmetric: false,
+    padding: scale.kind === 'band' ? options.padding : 0,
+  }
+  return createScale(
+    scale.kind,
+    scaleStatus(scale).empty.get()
+      ? { ...settings, autoscale: 'data' }
+      : { ...settings, autoscale: 'fixed', domain: scale.domain.get() },
+  )
+}
+
 /** Scales are shareable by default; this documents ownership without copying state. */
 export function sharedScale<T extends ScaleHandle>(scale: T): T {
   if (!isScaleHandle(scale)) throw new Error('sharedScale requires a scale handle.')
