@@ -3,7 +3,12 @@ import type { OptionPatch } from '../../../core/options.js'
 import { precisionFixed } from 'd3-format'
 import { reactive, track } from '../../../core/runtime.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
-import type { ScaleBinding, ScaleKind } from '../../../scales/scale.js'
+import {
+  scaleStatus,
+  type ScaleBinding,
+  type ScaleHandle,
+  type ScaleKind,
+} from '../../../scales/scale.js'
 import type { PluginDefinition, PlotContext } from '../plugin-definition.js'
 import {
   isCrossSectionMark,
@@ -43,17 +48,17 @@ function selectedMarks(
 
 function validateOptions(
   options: Readonly<CrossSectionSelectOptions>,
-  value: number,
+  value: number | undefined,
   context: CrossSectionValidationContext,
 ) {
   const xKind = context.scaleKind(options.x)
   if (!xKind || context.direction(options.x) !== 'x' || xKind === 'band') {
     throw new Error(`crossSectionSelect.x requires a continuous x-direction scale "${options.x}".`)
   }
-  if (xKind === 'log' && value <= 0) {
+  if (xKind === 'log' && value !== undefined && value <= 0) {
     throw new RangeError('crossSectionSelect value must be positive for a log x scale.')
   }
-  if (xKind === 'time' && Math.abs(value) > 8.64e15) {
+  if (xKind === 'time' && value !== undefined && Math.abs(value) > 8.64e15) {
     throw new RangeError('crossSectionSelect value must be within the JavaScript Date range.')
   }
   for (const mark of selectedMarks(options, context.marks)) {
@@ -268,6 +273,13 @@ function pointFor(
   })
 }
 
+/** Whether the value lies in the domain; a time scale without data has none that counts. */
+function isShown(value: number, scale: ScaleHandle) {
+  const [start, end] = scale.domain.get().map(Number)
+  if (scale.kind === 'time' && scaleStatus(scale).empty.get()) return false
+  return value >= start && value <= end
+}
+
 function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: PlotContext) {
   const guide = svgElement('g', {
     'data-layer': 'cross-section-select',
@@ -338,8 +350,7 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
     const plot = context.regions.get().plot
     const size = context.size.get()
     const theme = context.theme.get()
-    const domain = xBinding?.scale.domain.get()
-    if (!xBinding || !domain || value < Number(domain[0]) || value > Number(domain[1])) {
+    if (value === undefined || !xBinding || !isShown(value, xBinding.scale)) {
       hide()
       publishCrossSectionData(handle, Object.freeze([]))
       return
@@ -409,7 +420,8 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
   let dragFrame: number | undefined
   function reportDrag() {
     dragFrame = undefined
-    handle.options.get().resolved.onDrag?.(handle.value.get())
+    const value = handle.value.get()
+    if (value !== undefined) handle.options.get().resolved.onDrag?.(value)
   }
 
   function finish(event?: PointerEvent) {
@@ -469,7 +481,7 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
   context.on('pointercancel', finish)
   context.on('lostpointercapture', finish)
 
-  const check = (options: Readonly<CrossSectionSelectOptions>, value: number) =>
+  const check = (options: Readonly<CrossSectionSelectOptions>, value: number | undefined) =>
     validateOptions(options, value, {
       marks: context.options.get().resolved.marks,
       scaleKind: (name) => context.scales[name]?.scale.kind,
@@ -515,7 +527,7 @@ export const crossSectionSelectDefinition: PluginDefinition<CrossSectionSelectHa
 }
 
 export function crossSectionSelect(
-  initialValue: number,
+  initialValue: number | null | undefined,
   callback?: (value: number) => void,
   initial: OptionPatch<CrossSectionSelectOptions> = {},
 ): CrossSectionSelectHandle {

@@ -5,6 +5,8 @@ import {
   optionSignal,
   recordScaleSource,
   currentDomainChangeSource,
+  withSource,
+  type DomainChangeSource,
 } from '../core/runtime.js'
 import type { ReadonlySignal, Signal } from '../core/reactive.js'
 import { finiteNonnegative, validateKeys } from '../core/validation.js'
@@ -106,6 +108,26 @@ const handles = new WeakSet<object>()
 type ExtentSource = (mode: 'data' | 'visible') => readonly ScaleValue[] | undefined
 const extentSources = new WeakMap<ScaleHandle, (source: ExtentSource) => () => void>()
 const dataDomains = new WeakMap<ScaleHandle, () => readonly ScaleValue[]>()
+
+interface ScaleStatus {
+  /** Whether the domain comes from a gesture, instead of the configuration or the data. */
+  readonly zoomed: ReadonlySignal<boolean>
+  /** Whether nothing says what the domain should be: no data and no configured domain. */
+  readonly empty: ReadonlySignal<boolean>
+  /** Shows a zoomed domain again that a reset had left. */
+  restoreZoom(domain: readonly ScaleValue[]): void
+}
+
+const statuses = new WeakMap<ScaleHandle, ScaleStatus>()
+
+export function scaleStatus(scale: ScaleHandle): ScaleStatus {
+  const status = statuses.get(scale)
+  if (!status) throw new Error('Expected a scale handle.')
+  return status
+}
+
+const gestures: ReadonlySet<DomainChangeSource> = new Set(['zoom', 'wheel', 'pan', 'brush'])
+
 const autoscalePauses = new WeakMap<ScaleHandle, () => void>()
 
 function defaultDomainFor(kind: ScaleKind): ScaleOptions['defaultDomain'] {
@@ -397,6 +419,29 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
   >(undefined)
   const pausedDomain = reactive.signal<readonly ScaleValue[] | undefined>(undefined)
   const pausedAutoscaleDomain = reactive.signal<readonly ScaleValue[] | undefined>(undefined)
+  function policyExtent(
+    config: Readonly<ScaleOptions>,
+    policy: Exclude<AutoscalePolicy, 'fixed'>,
+  ): readonly ScaleValue[] | undefined {
+    if (typeof policy !== 'function') return union(policy)
+    return policy(
+      Object.freeze({
+        kind,
+        get data() {
+          return union('data')
+        },
+        get visible() {
+          return union('visible')
+        },
+        defaultDomain: config.defaultDomain,
+      }),
+    )
+  }
+  /** The extent by the policy of the scale; undefined when there is no data for it. */
+  const automaticExtent = reactive.computed(() => {
+    const config = options.get().resolved
+    return config.autoscale === 'fixed' ? undefined : policyExtent(config, config.autoscale)
+  })
   function automaticDomain(config: Readonly<ScaleOptions>, policy = config.autoscale) {
     const held = pausedAutoscaleDomain.get()
     if (held !== undefined) return held
@@ -420,23 +465,39 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     }
     if (config.domain !== undefined || policy === 'fixed') return resolveDomain(config)
     const extent =
-      typeof policy === 'function'
-        ? policy(
-            Object.freeze({
-              kind,
-              get data() {
-                return union('data')
-              },
-              get visible() {
-                return union('visible')
-              },
-              defaultDomain: config.defaultDomain,
-            }),
-          )
-        : union(policy)
+      policy === config.autoscale ? automaticExtent.get() : policyExtent(config, policy)
     return resolveDomain(config, extent ?? config.defaultDomain, extent !== undefined)
   }
   const domain = reactive.computed(() => automaticDomain(options.get().resolved), equalDomain)
+  const zoomed = reactive.signal(false)
+  /** Whether the application set the domain; a gesture does not change that. */
+  const configured = reactive.signal(options.get().explicit.domain !== undefined)
+  const empty = reactive.computed(() => {
+    const { explicit, resolved } = options.get()
+    const { autoscale } = resolved
+    if (configured.get() || explicit.defaultDomain !== undefined || autoscale === 'fixed') {
+      return false
+    }
+    return automaticExtent.get() === undefined
+  })
+  /** Follows who set the domain, given the domain before the update. */
+  function recordDomainOwner(
+    patch: OptionPatch<ScaleOptions>,
+    source: DomainChangeSource,
+    previous: readonly ScaleValue[] | undefined,
+  ) {
+    if (source === 'reset') zoomed.set(false)
+    if (!Object.hasOwn(patch, 'domain')) return
+    const same = patch.domain && previous && equalDomain(patch.domain, previous)
+    if (gestures.has(source)) {
+      if (!same) zoomed.set(true)
+      return
+    }
+    // An application that writes a zoomed domain back does not make it its own.
+    if (same) return
+    zoomed.set(false)
+    configured.set(patch.domain !== undefined)
+  }
   const handle: ScaleHandle = {
     kind,
     options,
@@ -457,7 +518,11 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       const previousFollow = options.get().resolved.follow
       const source = currentDomainChangeSource() ?? 'api'
       const previousOverride = followOverride.get()
+      // Only read when it counts: a failing autoscale policy must stay replaceable.
+      const compares = patch.domain !== undefined && (zoomed.get() || gestures.has(source))
+      const previousDomain = compares ? domain.get() : undefined
       const changed = state.update(patch)
+      recordDomainOwner(patch, source, previousDomain)
       const configuredFollow = options.get().resolved.follow
       if (Object.hasOwn(patch, 'domain') || configuredFollow === undefined || source === 'reset') {
         pausedDomain.set(undefined)
@@ -537,6 +602,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
         throw new Error('resumeFollow requires a time scale with follow configured.')
       }
       if (followingState.get()) return
+      zoomed.set(false)
       followingState.set(true)
       pausedDomain.set(undefined)
       pausedAutoscaleDomain.set(undefined)
@@ -545,6 +611,16 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     },
   }
   handles.add(handle)
+  statuses.set(handle, {
+    zoomed,
+    empty,
+    restoreZoom(previous) {
+      const owned = configured.get()
+      withSource('reset', () => handle.update({ domain: previous }))
+      configured.set(owned)
+      zoomed.set(true)
+    },
+  })
   autoscalePauses.set(handle, () => {
     if (options.get().resolved.domain !== undefined && !followingState.get()) return
     pausedAutoscaleDomain.set(domain.get())
@@ -557,7 +633,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       if (sources.delete(source)) {
         sourceVersion.update((value) => value + 1)
         // Release subscriptions to stores/options owned by the removed plot.
-        reactive.untracked(() => domain.get())
+        reactive.untracked(() => [domain.get(), empty.get()])
       }
     }
   })

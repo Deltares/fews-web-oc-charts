@@ -98,17 +98,21 @@ export interface CrossSectionPoint {
 
 export interface CrossSectionSelectHandle {
   readonly options: ReadonlySignal<OptionStateSnapshot<CrossSectionSelectOptions>>
-  readonly value: ReadonlySignal<number>
+  /** The selected value; undefined when nothing is selected. */
+  readonly value: ReadonlySignal<number | undefined>
   readonly currentData: ReadonlySignal<readonly CrossSectionPoint[]>
   update(patch: OptionPatch<CrossSectionSelectOptions>): void
-  /** Changes the selected domain value without invoking the drag callback. */
-  setValue(value: number): void
+  /**
+   * Changes the selected domain value without invoking the drag callback. Without a value,
+   * `undefined` or `null`, nothing is drawn.
+   */
+  setValue(value: number | null | undefined): void
 }
 
 const handles = new WeakSet<object>()
 const validators = new WeakMap<
   CrossSectionSelectHandle,
-  Set<(options: Readonly<CrossSectionSelectOptions>, value: number) => void>
+  Set<(options: Readonly<CrossSectionSelectOptions>, value: number | undefined) => void>
 >()
 const valueSubscribers = new WeakMap<
   CrossSectionSelectHandle,
@@ -139,7 +143,7 @@ export function isCrossSectionSelectHandle(value: object): value is CrossSection
 
 export function validateCrossSectionSelectUpdates(
   handle: CrossSectionSelectHandle,
-  validate: (options: Readonly<CrossSectionSelectOptions>, value: number) => void,
+  validate: (options: Readonly<CrossSectionSelectOptions>, value: number | undefined) => void,
 ) {
   const consumers = validators.get(handle)
   if (!consumers) throw new Error('Expected a cross-section select handle.')
@@ -156,24 +160,28 @@ function validateMarks(value: CrossSectionMarkFilter) {
   }
 }
 
-function validateValue(value: number) {
+function validateValue(value: number | undefined) {
+  if (value === undefined) return
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new TypeError('crossSectionSelect value must be a finite number.')
   }
 }
 
 export function crossSectionSelect(
-  initialValue: number,
+  initialValue: number | null | undefined,
   callback?: (value: number) => void,
   initial: OptionPatch<CrossSectionSelectOptions> = {},
 ): CrossSectionSelectHandle {
-  validateValue(initialValue)
+  const first = initialValue ?? undefined
+  validateValue(first)
   if (callback !== undefined && typeof callback !== 'function') {
     throw new TypeError('crossSectionSelect callback must be a function.')
   }
   validateKeys(initial, optionKeys, 'crossSectionSelect')
-  const consumers = new Set<(options: Readonly<CrossSectionSelectOptions>, value: number) => void>()
-  const value = reactive.signal(initialValue)
+  const consumers = new Set<
+    (options: Readonly<CrossSectionSelectOptions>, value: number | undefined) => void
+  >()
+  const value = reactive.signal(first)
   const currentData = reactive.signal<readonly CrossSectionPoint[]>(Object.freeze([]))
   const state = createOptionState<CrossSectionSelectOptions>(initial, {
     defaults: () => ({
@@ -243,7 +251,8 @@ export function crossSectionSelect(
       validateKeys(patch, optionKeys, 'crossSectionSelect')
       if (state.update(patch)) optionState.publish()
     },
-    setValue(next: number) {
+    setValue(selected: number | null | undefined) {
+      const next = selected ?? undefined
       validateValue(next)
       for (const validate of consumers) validate(state.getSnapshot().resolved, next)
       value.set(next)
@@ -264,7 +273,8 @@ export function publishCrossSectionData(
 }
 
 export function notifyCrossSectionChange(handle: CrossSectionSelectHandle) {
-  handleCallbacks.get(handle)?.(handle.value.get())
+  const value = handle.value.get()
+  if (value !== undefined) handleCallbacks.get(handle)?.(value)
 }
 
 export function isCrossSectionMark(value: object): value is CrossSectionMark {

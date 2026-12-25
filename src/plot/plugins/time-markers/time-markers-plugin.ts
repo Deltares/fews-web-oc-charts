@@ -55,12 +55,12 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
     guide.replaceChildren()
     labelLayer.replaceChildren()
 
-    const visible = options.markers
-      .filter(({ time }) => time >= start && time <= end)
-      .map((marker) => ({
-        marker,
-        shape: markerShape(binding.project(marker.time), plot, now?.box),
-      }))
+    const visible = options.markers.flatMap((marker) => {
+      const { time } = marker
+      // Without a time there is nothing to mark, instead of a marker in 1970.
+      if (time === null || time === undefined || time < start || time > end) return []
+      return [{ marker, shape: markerShape(binding.project(time), plot, now?.box) }]
+    })
     if (!visible.length) {
       labelBoxes.markers.set([])
       return

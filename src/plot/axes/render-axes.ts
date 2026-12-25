@@ -1,4 +1,4 @@
-import type { AxisHandle, AxisOptions } from './axis.js'
+import { isBlankAxis, type AxisHandle, type AxisOptions } from './axis.js'
 import type { PlotLayout } from '../../layout/layout.js'
 import type { ScaleBinding, ScaleValue } from '../../scales/scale.js'
 import { applyFont, type FontTokens, type ThemeTokens } from '../../theme/theme.js'
@@ -44,6 +44,7 @@ export function axisTickLabels(
   axis: AxisHandle,
   count: number | 'day' = axis.options.get().resolved.tickCount,
 ): readonly AxisTickLabel[] {
+  if (isBlankAxis(axis, binding.scale)) return []
   const options = axis.options.get().resolved
   const config = binding.scale.options.get().resolved
   const timeZone = options.timeZone ?? config.timeZone
@@ -346,8 +347,9 @@ function renderCartesianAxis(
       stroke: 'currentColor',
     }),
   )
+  const fitted = horizontal && binding.scale.kind !== 'band' && !isBlankAxis(axis, binding.scale)
   const ticks =
-    geometry.horizontal && binding.scale.kind !== 'band' && fit
+    fitted && fit
       ? horizontalTicks(binding, axis, fit, theme.fonts.tick)
       : axisTickLabels(binding, axis)
   for (const tick of ticks) {

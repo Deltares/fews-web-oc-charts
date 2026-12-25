@@ -11,7 +11,7 @@ export interface TimeMarker {
   /** Unique within the plugin. */
   id: string
   /** Milliseconds since the epoch. */
-  time: number
+  time: number | null | undefined
   /** Short text above the marker, such as "T0". Leave it empty for a marker without a label. */
   label: string
 }
@@ -60,8 +60,8 @@ function validateMarkers(markers: readonly TimeMarker[]) {
       throw new Error(`timeMarkers.markers: id "${marker.id}" is used more than once.`)
     }
     ids.add(marker.id)
-    if (!Number.isFinite(marker.time)) {
-      throw new TypeError('timeMarkers.markers: time must be a finite number.')
+    if (marker.time !== null && marker.time !== undefined && !Number.isFinite(marker.time)) {
+      throw new TypeError('timeMarkers.markers: time must be a finite number, null or undefined.')
     }
     if (typeof marker.label !== 'string') {
       throw new TypeError('timeMarkers.markers: label must be a string.')

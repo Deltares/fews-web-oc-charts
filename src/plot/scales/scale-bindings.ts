@@ -3,6 +3,7 @@ import type { ReadonlySignal, ReactiveScope } from '../../core/reactive.js'
 import {
   bindScale,
   registerScaleExtents,
+  scaleStatus,
   type ScaleBinding,
   type ScaleHandle,
   type ScaleRange,
@@ -146,7 +147,13 @@ export function createScaleBindings(context: ScaleBindingsContext): ScaleBinding
       for (const entry of entries.values()) {
         entry.scale.domain.get()
         entry.scale.options.get()
-        dependencies.push(entry.binding, entry.scale.domain.version, entry.scale.options.version)
+        dependencies.push(
+          entry.binding,
+          entry.scale.domain.version,
+          entry.scale.options.version,
+          // Data can arrive without changing the domain.
+          scaleStatus(entry.scale).empty.get(),
+        )
       }
       return dependencies
     },

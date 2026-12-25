@@ -760,6 +760,31 @@ autoscale or live-follow behavior.
 Box zoom and brush-driven domain updates pause a time scale's live follow window,
 just like wheel zoom and pan; reset resumes following.
 
+### Zoom state and reset from code
+
+`state` of a zoom handle tells reactively whether the plot is zoomed and what it shows, and
+`reset()` undoes the zoom, e.g. for a button of the application:
+
+```ts
+const navigation = zoom({ mode: 'x', wheel: 'x' })
+
+plot.subscribe(navigation.state, ({ zoomed, domains }) => {
+  resetButton.hidden = !zoomed
+  resetButton.textContent = `Reset zoom (${formatPeriod(domains.time)})`
+})
+resetButton.addEventListener('click', () => navigation.reset())
+```
+
+`zoomed` becomes true by box zoom, wheel, pan and brush-driven domains, and `zoomedScales` names
+the scales. It becomes false by a double click, `reset()`, `resumeFollow()`, or another domain
+set by the application. Writing the zoomed domain back, as an application that stores it does,
+changes nothing. Shared scales share their state, also between zoom handles.
+
+`reset()` does what a double click does with the `reset` option, but never zooms back in with
+`reset: 'toggle'`. It also resets panned scales outside `mode` and lets a held axis follow its
+data again. Without a zoom it does nothing. With `reset: 'initial'` both return to the `domain`
+that the scale had when the plugin was installed.
+
 ## Overview brushes bound to detail scales
 
 Use an explicit `targets` map to connect overview scale names to independent detail
@@ -848,6 +873,29 @@ Labels of a time axis that would lie under the time of `crossSectionSelect` or o
 (`crosshair` with `labels.x`) are hidden completely while it is there, so that no half date stays
 in view. Tick marks stay.
 
+## Axes without data
+
+A scale without data falls back to a domain such as 0 to 1, and its axis shows numbers that mean
+nothing. `whenEmpty: 'blank'` leaves them out:
+
+```ts
+axis('level', { position: 'left', label: 'Water level', grid: true, whenEmpty: 'blank' })
+```
+
+While the scale has no data, the axis has no ticks, labels or gridlines, and the crosshair shows
+no value for it. The axis line and its label stay, and so do the other axes. A scale with a
+configured `domain` or `defaultDomain`, or with `autoscale: 'fixed'`, always keeps its numbers, so
+leave `defaultDomain` out when there is nothing to configure. The default is `'domain'`.
+
+A time label without a time is not drawn, in any mode: not in `crossSectionSelect` or a time
+marker with `undefined` or `null`, and not on a time scale without data and configured domain
+(it would read 1 January 1970).
+
+```ts
+const selection = crossSectionSelect(selectedTime ?? null, onChange, { x: 'time' })
+selection.setValue(undefined) // hides the line and its labels
+```
+
 ## Marking the current time
 
 `currentTime()` draws a vertical line at the current time on a time scale, with a small
@@ -912,8 +960,8 @@ runs.update({ markers: [{ id: 'run-3', time: nextT0, label: 'T0' }] })
 ```
 
 `time` is in milliseconds, and `id` must be unique. `update()` replaces the whole list. Set
-`x` to name the time scale if the plot has more than one. A marker outside the visible domain
-is not drawn.
+`x` to name the time scale if the plot has more than one. A marker outside the visible domain,
+or with `null` or `undefined` as its `time`, is not drawn.
 
 Labels at the time axis never cover each other. The label of `currentTime` is placed first,
 then the markers in the order of the list. A label is never nearer to another marker than to

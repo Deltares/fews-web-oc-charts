@@ -4,7 +4,8 @@ import type {
   CrosshairSnapOptions,
 } from '../plugins/crosshair/crosshair.js'
 import type { PlotContext } from '../plugins/plugin-definition.js'
-import type { ScaleBinding, ScaleValue } from '../../scales/scale.js'
+import { scaleStatus, type ScaleBinding, type ScaleValue } from '../../scales/scale.js'
+import { isBlankAxis } from '../axes/axis.js'
 import { isLineMark } from '../marks/line/line.js'
 import { isSeriesMark } from '../marks/line/series.js'
 import { isBarMark } from '../marks/bar/bar.js'
@@ -74,6 +75,18 @@ function coordinateDigits(
   return undefined
 }
 
+/** Without data the fallback domain has no meaning: no value from it, and no date in 1970. */
+function hasNoCoordinates(
+  scaleName: string,
+  { scale }: ScaleBinding,
+  context: Pick<PlotContext, 'options'>,
+) {
+  if (scale.kind === 'time' && scaleStatus(scale).empty.get()) return true
+  return context.options
+    .get()
+    .resolved.axes.some((axis) => axis.scale === scaleName && isBlankAxis(axis, scale))
+}
+
 function coordinatesForAxis(
   axis: InspectionAxis,
   options: CrosshairOptions,
@@ -102,6 +115,7 @@ function coordinatesForAxis(
   if (!binding) return []
   const domain = binding.scale.domain.get()
   if (binding.scale.kind === 'band' && !domain.length) return []
+  if (hasNoCoordinates(scaleName, binding, context)) return []
   return [
     {
       axis,
