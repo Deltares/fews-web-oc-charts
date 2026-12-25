@@ -251,6 +251,62 @@ describe('time axis labels over many periods', () => {
   )
 })
 
+/** Time axes for every locale, span and plot width, which move together so a sweep stays fast. */
+function axesOfWeeks(style: 'classic' | 'default') {
+  const axes = []
+  for (const locale of ['nl', 'en-GB']) {
+    for (const days of [35, 45, 50]) {
+      for (const plotWidth of [250, 300, 333, 373]) {
+        const element = document.createElement('div')
+        element.style.setProperty('--fews-chart-font-size', '14.4px')
+        // A plot out of view is not drawn, so they all stand on top of each other.
+        element.style.position = 'fixed'
+        element.style.top = '0'
+        document.body.append(element)
+        hosts.push(element)
+        const t = timeScale({ domain: [start, start + day], timeZone: 'UTC', locale })
+        const plot = createPlot(element, {
+          width: plotWidth + 40,
+          height: 100,
+          scales: { t, q: linearScale({ domain: [0, 10] }) },
+          axes: [axis('t', { position: 'bottom', style }), axis('q', { position: 'left', style })],
+        })
+        plots.push(plot)
+        axes.push({ name: `${locale} ${days}d ${plotWidth}px`, plot, t, days })
+      }
+    }
+  }
+  return axes
+}
+
+describe('time axis labels over periods of some weeks', () => {
+  test.each(
+    (['classic', 'default'] as const).flatMap((style) =>
+      (['fresh', 'moving on'] as const).map((mode) => [style, mode] as const),
+    ),
+  )(
+    'keep two labels on a %s axis, %s',
+    async (style, mode) => {
+      const axes = axesOfWeeks(style)
+      const single: string[] = []
+      // Every other day of half a year.
+      for (let i = 0; i < 90; i += 1) {
+        const from = Date.UTC(2026, 9, 1, 6) + 2 * i * day
+        // A span that differs by a minute from the last one forgets the step.
+        const extra = mode === 'fresh' ? (i % 2) * 60_000 : 0
+        for (const { t, days } of axes) t.domain.set([from, from + days * day + extra])
+        await frame()
+        for (const { name, plot } of axes) {
+          const shown = Math.max(...rows(plot, style).map((row) => row.length))
+          if (shown < 2) single.push(`${name} ${new Date(from).toISOString().slice(0, 10)}`)
+        }
+      }
+      expect(single).toEqual([])
+    },
+    120_000,
+  )
+})
+
 describe('time axis step while the configuration is rebuilt', () => {
   test('keeps its step when the same format is passed again', async () => {
     const element = document.createElement('div')
