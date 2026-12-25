@@ -189,6 +189,37 @@ describe('tooltip on a time axis', () => {
     expect(own.mock.lastCall).toEqual([at(3)])
   })
 
+  test('keeps the value on the markers at the ends, with its own time', async () => {
+    const own = vi.fn()
+    const interaction = tooltip({
+      missing: 'show',
+      formatMissing: ({ state }) => state,
+      formatHeader: ({ defaultText }) => defaultText,
+      formatEntry: (_entry, { ownX }) => {
+        own(ownX)
+        return undefined
+      },
+    })
+    const { move, plot } = await setup(
+      interaction,
+      { marks: [hourly('short', 2, [1, 2, 3]), hourly('lone', 4, [9])] },
+      { width: 1200, height: 300 },
+    )
+    const { project } = plot.scales.t
+    const hoursPerPixel = 1 / (project(at(1)) - project(at(0)))
+    await move(4 + 3 * hoursPerPixel)
+    expect(rows()).toEqual(['value: short · 3', 'value: lone · 9'])
+    expect(element().querySelector('[data-tooltip-header]')?.textContent).toMatch(/04:0[12]/)
+    expect(own.mock.lastCall).toEqual([at(4)])
+    await move(4 + 6 * hoursPerPixel)
+    expect(rows()).toEqual(['ended: short · ended', 'ended: lone · ended'])
+    await move(2 - 3 * hoursPerPixel)
+    expect(rows()).toEqual(['value: short · 1', 'notStarted: lone · notStarted'])
+    expect(own.mock.lastCall).toEqual([at(2)])
+    await move(2 - 6 * hoursPerPixel)
+    expect(rows()[0]).toBe('notStarted: short · notStarted')
+  })
+
   test('shows the nearest value again with missing: nearest', async () => {
     const { move } = await setup(tooltip({ missing: 'nearest' }), { marks: marks() })
     await move(9)
