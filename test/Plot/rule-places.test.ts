@@ -12,16 +12,17 @@ import {
 } from '../../src/index.js'
 import { placeText, type TextRequest } from '../../src/plot/marks/rule/rule-places.js'
 
-const obstacle = (x: number, width = 40, y = 10) => ({ x, y, width, height: 14 })
+const obstacle = (x: number, width = 40, y = 30) => ({ x, y, width, height: 14 })
 
-/** A text of 80 by 18 on a horizontal line at 20, in a plot of 500 by 95. */
+/** A text of 80 by 18 on a horizontal line at 40, in a plot of 500 by 95. */
 const request = (options: Partial<TextRequest> = {}): TextRequest => ({
   size: { width: 80, height: 18 },
   horizontal: true,
-  position: 20,
+  position: 40,
   anchor: 'end',
   flip: true,
-  plot: { x: 0, y: 0, width: 500, height: 95 },
+  plot: { x: 0, y: 20, width: 500, height: 95 },
+  bounds: { width: 500, height: 135 },
   obstacles: [],
   lines: [],
   outside: () => [],
@@ -45,7 +46,7 @@ describe('placeText', () => {
     // Past a second one that is in the way there.
     const place = placeText(request({ obstacles: [...both, obstacle(380)] }))
     expect(place).toMatchObject({ kind: 'inward', start: 296 })
-    expect(place!.box.y).toBe(11)
+    expect(place!.box.y).toBe(31)
   })
 
   test('stays in its own half without `flip`', () => {
@@ -65,6 +66,7 @@ describe('placeText', () => {
       horizontal: false,
       position: 250,
       plot: { x: 0, y: 0, width: 500, height: 300 },
+      bounds: { width: 500, height: 300 },
       obstacles: [
         { x: 240, y: 0, width: 20, height: 14 },
         { x: 240, y: 280, width: 20, height: 14 },
@@ -112,29 +114,69 @@ describe('placeText', () => {
     }
   })
 
+  test('comes back nearer to its own edge when there is ample room', () => {
+    const at = (blocks: number[], previous?: TextRequest['previous']) =>
+      placeText(request({ obstacles: [obstacle(10), ...blocks.map((x) => obstacle(x))], previous }))
+    const far = at([450, 380])
+    expect(far).toMatchObject({ kind: 'inward', start: 296 })
+    expect(at([450], far)).toEqual(at([450]))
+    // Less than 8 pixels nearer is not worth a move.
+    const near = at([443])
+    expect(near).toMatchObject({ start: 359 })
+    expect(at([450], near)).toMatchObject({ start: 359 })
+    expect(at([451], near)).toMatchObject({ start: 367 })
+  })
+
   describe('at the edge of the plot', () => {
-    const top = request({ position: 1 })
+    const top = request({ position: 21 })
+    const line = (position: number) => ({ position, width: 2 })
 
     test('moves inside when no other line is there', () => {
-      expect(placeText(top)?.box.y).toBe(0)
-      expect(placeText({ ...top, lines: [{ position: 40, width: 2 }] })?.box.y).toBe(0)
+      expect(placeText(top)?.box.y).toBe(20)
+      expect(placeText({ ...top, lines: [line(60)] })?.box.y).toBe(20)
     })
 
     test('stays on its own line instead of covering another one', () => {
-      const lines = [{ position: 14, width: 2 }]
-      expect(placeText({ ...top, lines })?.box.y).toBe(-8)
-      const caption = { x: 380, y: -12, width: 110, height: 10 }
+      const lines = [line(34)]
+      expect(placeText({ ...top, lines })?.box.y).toBe(12)
+      const caption = { x: 380, y: 8, width: 110, height: 10 }
       const place = placeText({ ...top, lines, outside: () => [caption] })
-      expect(place).toMatchObject({ kind: 'other', box: { y: -8 } })
-      const sides: string[] = []
-      const none = (side: 'before' | 'after') => {
-        sides.push(side)
-        return undefined
-      }
-      expect(placeText({ ...top, lines, outside: none })).toBeUndefined()
-      const bottom = { position: 94, lines: [{ position: 81, width: 2 }], outside: none }
-      expect(placeText(request(bottom))).toBeUndefined()
-      expect(sides).toEqual(['before', 'after'])
+      expect(place).toMatchObject({ kind: 'other', box: { y: 12 } })
+    })
+
+    test('stays in the drawing and beside the tick labels of an axis', () => {
+      const plot = { x: 0, y: 8, width: 500, height: 95 }
+      const lines = [line(19)]
+      expect(placeText({ ...top, plot, position: 8, lines })?.box.y).toBe(0)
+      const outside = () => undefined
+      expect(placeText({ ...top, position: 20, lines: [line(31)], outside })?.box.y).toBe(15)
+      const bottom = request({ position: 115, lines: [line(104)], outside })
+      expect(placeText(bottom)?.box.y).toBe(102)
+    })
+
+    test('is left out when another line is about as near', () => {
+      const outside = () => undefined
+      expect(placeText({ ...top, position: 20, lines: [line(29)], outside })).toBeUndefined()
+      const plot = { x: 0, y: 2, width: 500, height: 95 }
+      expect(placeText({ ...top, plot, position: 2, lines: [line(12)] })).toBeUndefined()
+    })
+
+    test('covers another line only when its own is clearly nearer', () => {
+      const caption = { x: 0, y: 8, width: 500, height: 10 }
+      const low = { ...top, outside: () => [caption] }
+      expect(placeText({ ...low, position: 26, lines: [line(37)] })?.box.y).toBe(19)
+      expect(placeText({ ...low, position: 24, lines: [line(33)] })).toBeUndefined()
+    })
+
+    test('stops halfway where a label outside the plot leaves room', () => {
+      const caption = { x: 0, y: 0, width: 500, height: 13 }
+      const half = { ...top, lines: [line(38)], outside: () => [caption] }
+      expect(placeText(half)?.box.y).toBeGreaterThanOrEqual(14)
+      expect(placeText(half)?.box.y).toBeLessThanOrEqual(15)
+    })
+
+    test('does not take a line at the same value for another one', () => {
+      expect(placeText({ ...top, lines: [line(21)] })?.box.y).toBe(20)
     })
   })
 })
@@ -255,16 +297,24 @@ describe('texts of rules in a low plot', () => {
     plot.update({ marks: [level(3)] })
     await frames()
     expect(labels(plot).get('3')!.x).toBe(before)
+    const marker = () =>
+      boxOf(plot, [...plot.element.querySelectorAll('[data-time-marker-label]')].at(-1)!).x
     const steps: number[] = []
+    let label = marker()
     let last = before
     for (let shift = 0; shift <= 20; shift += 1) {
       plot.scales.x.scale.domain.set([shift, 1000 + shift])
       await frames(2)
       const { x } = labels(plot).get('3')!
-      steps.push(Math.abs(x - last))
+      // The label of the marker goes to the other side of its line once, which frees its place.
+      const passes = Math.abs(marker() - label) > 10
+      if (!passes) steps.push(Math.abs(x - last))
+      label = marker()
       last = x
     }
-    expect(Math.max(...steps)).toBeLessThan(2)
+    expect(steps.length).toBeGreaterThan(18)
+    // It moves on when it touches the marker, and then keeps 4 pixels again.
+    expect(Math.max(...steps)).toBeLessThan(4)
   })
 
   test('a level at the top does not seem to name the one below it', async () => {
@@ -283,13 +333,43 @@ describe('texts of rules in a low plot', () => {
     expect([...labels(plot).keys()]).toEqual(['3'])
   })
 
-  test('a level at the bottom is not drawn between the labels of an axis', async () => {
-    const plot = await lowPlot([level(-0.95), level(-0.5, { text: undefined })])
-    expect(labels(plot).size).toBe(0)
-    plot.update({ axes: [axis('y', { position: 'left' })] })
-    await frames()
-    expect(middle(labels(plot).get('-0.95')!)).toBeCloseTo(plot.scales.y.project(-0.95), 0)
-  })
+  test.each([
+    ['top', false, [2, 2.5, 3], [0, 3], 125],
+    ['top', false, [2, 2.5, 3], [0, 3], 150],
+    ['bottom', false, [0, 0.4, 1], [0, 3], 150],
+    ['bottom', true, [2, 2.6, 3], [0, 3], 150],
+    ['top', true, [0, 0.4, 1], [0, 3], 150],
+  ] as const)(
+    'a level at the %s of an axis (reversed: %s) keeps its text with the usual margins',
+    async (side, reverse, values, domain, height) => {
+      const important = (value: number) => (value === 0 || value === 3 ? 9 : value)
+      const plot = await lowPlot(
+        values.map((value) => level(value, { textPriority: important(value) })),
+        {
+          width: 420,
+          height,
+          autoMargins: true,
+          axisLayout: 'outside',
+          margins: {},
+          scales: {
+            x: timeScale({ domain: [0, 1000] }),
+            y: linearScale({ domain: [...domain], reverse }),
+          },
+        },
+      )
+      const y = (value: number) => plot.scales.y.project(value)
+      const edge = values.find((value) => value === 0 || value === 3)!
+      const { plot: region } = plot.regions.get()
+      expect(y(edge)).toBeCloseTo(side === 'top' ? region.y : region.y + region.height, 0)
+      const text = labels(plot).get(String(edge))!
+      const distances = values.map((value) => Math.abs(y(value) - middle(text)))
+      const own = Math.abs(y(edge) - middle(text))
+      expect(Math.min(...distances)).toBe(own)
+      expect(text.top).toBeGreaterThanOrEqual(-0.01)
+      const ticks = [...plot.element.querySelectorAll('[data-scale="x"] text')]
+      for (const tick of ticks) expect(overlap(text, boxOf(plot, tick))).toBe(false)
+    },
+  )
 })
 
 test.each(['light', 'dark'] as const)(

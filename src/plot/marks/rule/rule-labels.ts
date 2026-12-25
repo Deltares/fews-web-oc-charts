@@ -130,11 +130,6 @@ export function createRuleLabels(context: RuleLabelsContext) {
     }
   }
 
-  const isInside = ({ x, y, width, height }: LabelBox) => {
-    const size = context.size.get()
-    return x >= 0 && y >= 0 && x + width <= size.width && y + height <= size.height
-  }
-
   /** The places of the labels from before; in another plot size they say nothing. */
   function keepsPlaces(plot: Readonly<Region>) {
     const same =
@@ -174,6 +169,7 @@ export function createRuleLabels(context: RuleLabelsContext) {
       }
       if (!layer.isConnected) context.above.before(layer)
       const { plot } = context.regions.get()
+      const bounds = context.size.get()
       const tokens = context.theme.get()
       const obstacles = occupiedBoxes()
       const keeps = keepsPlaces(plot)
@@ -190,14 +186,14 @@ export function createRuleLabels(context: RuleLabelsContext) {
           anchor: mark.textAnchor,
           flip: mark.textFlip,
           plot,
+          bounds,
           obstacles,
           lines: lines.filter((line) => line !== rule && line.horizontal === horizontal),
           outside: (side) => outside(horizontal, side),
           previous: keeps ? label.current : undefined,
         })
-        const drawn = place && isInside(place.box) ? place : undefined
-        label.place(drawn)
-        if (drawn) obstacles.push(drawn.box)
+        label.place(place)
+        if (place) obstacles.push(place.box)
       }
     },
   }

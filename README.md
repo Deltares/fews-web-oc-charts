@@ -1029,12 +1029,16 @@ places that is free:
    its own half of the line, so that with an axis on both sides it is still nearest to its own.
 
 Without such a place, or when it is wider than the plot, the text is left out. The line always
-stays. While panning or on a refresh the text keeps its place until it has to move, and only
-returns to a better one when there is ample room.
+stays. While panning or on a refresh the text keeps its place until it has to move, or until a place
+that is at least 8 pixels nearer to its own edge comes free.
 
 At the very top or bottom of the plot the text moves inside. When it would then cover another rule,
-which it would seem to name, it sticks out of the plot instead, if there is room and no axis on that
-side; else it is left out. Vertical lines, such as the selection or the current time, can run
+which it would seem to name, it sticks out of the plot as far as there is room: up to the edge of
+the drawing, or over the tick marks of an axis on that side. It is left out only when another rule
+is still about as near to it as its own.
+
+Elsewhere a text is centered on its own line. Where rules are less than about 10 pixels apart it can
+cover a part of the next line. Vertical lines, such as the selection or the current time, can run
 through a text. Set `textPriority` when a plot has both horizontal and vertical rules with a text: a
 time is a much higher number than a level.
 
