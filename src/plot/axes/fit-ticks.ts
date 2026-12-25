@@ -101,7 +101,8 @@ function fitted(ticks: Ticks, fitting: TickFitting): Ticks | undefined {
 function stepOf(ticks: Ticks) {
   const values = ticks.map(({ value }) => Number(value)).sort((a, b) => a - b)
   const steps = values.slice(1).map((value, i) => value - values[i])
-  return steps.sort((a, b) => a - b)[Math.floor(steps.length / 2)] ?? Infinity
+  const ordered = steps.toSorted((a, b) => a - b)
+  return ordered[Math.floor(ordered.length / 2)] ?? Infinity
 }
 
 /** Every nth day of daily ticks, counted from a fixed day so panning is stable. */
