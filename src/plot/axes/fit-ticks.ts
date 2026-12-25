@@ -81,8 +81,10 @@ function* coarser(first: Ticks, fitting: TickFitting) {
   let daily: { ticks: Ticks; step: number } | undefined
   for (let next = count; next > 0; next -= 1) {
     const ticks = next === count ? first : fitting.ticks(next)
-    const days = ticks.length > 1 ? (Number(ticks[1].value) - Number(ticks[0].value)) / DAY : NaN
-    if (dayNumber && daily && !(days < 2.5)) {
+    const days =
+      ticks.length > 1 ? (Number(ticks[1].value) - Number(ticks[0].value)) / DAY : Number.NaN
+    const pastDays = Number.isNaN(days) || days >= 2.5
+    if (dayNumber && daily && pastDays) {
       yield* dayMultiples(daily.ticks, daily.step, dayNumber)
       daily = undefined
     } else if (dayNumber && days > 0.9 && days < 2.1) {
