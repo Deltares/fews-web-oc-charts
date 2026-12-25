@@ -119,8 +119,12 @@ function renderRows(parts: TooltipParts, model: TooltipModel, color: string) {
   const { content, rows, columns } = parts
   let more: HTMLDivElement | undefined
   const setMore = (hidden: number) => {
-    const text = model.moreText(hidden)
-    if (!text) return
+    const text = hidden ? model.moreText(hidden) : ''
+    if (!text) {
+      more?.remove()
+      more = undefined
+      return
+    }
     if (!more) {
       more = document.createElement('div')
       more.dataset.tooltipMore = ''
@@ -132,11 +136,14 @@ function renderRows(parts: TooltipParts, model: TooltipModel, color: string) {
     }
     more.textContent = text
   }
-  const hiddenBefore = model.entries.length - rows.length
-  if (hiddenBefore) setMore(hiddenBefore)
-  const count = fitTooltip(parts, () => setMore(model.entries.length))
-  for (const { row } of rows.slice(count)) row.remove()
-  if (count < rows.length) setMore(model.entries.length - count)
+  setMore(model.entries.length - rows.length)
+  fitTooltip(parts, {
+    reserve: () => setMore(model.entries.length),
+    show(count) {
+      for (const { row } of rows.slice(count)) row.remove()
+      setMore(model.entries.length - count)
+    },
+  })
 }
 
 function renderTooltip(

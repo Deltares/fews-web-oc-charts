@@ -183,6 +183,43 @@ describe('tooltip in the window', () => {
     }
   })
 
+  test.each(['columns', 'inline'] as const)(
+    'cuts off a single row that is higher than the window, without counting it as left out (%s)',
+    async (layout) => {
+      const bounds = viewport(240, 200)
+      const formatValue = () => 'a value with a lot of explanation behind it, and a time '.repeat(9)
+      const { point, interaction } = await setup(1, { layout, formatValue })
+      const inside = () => {
+        const box = element().getBoundingClientRect()
+        expect(rows()).toHaveLength(1)
+        expect(box.top).toBeGreaterThanOrEqual(bounds.top)
+        expect(box.bottom).toBeLessThanOrEqual(bounds.bottom)
+        expect(box.right).toBeLessThanOrEqual(bounds.right)
+      }
+      for (const y of [20, 100, 190]) {
+        await point(120, y)
+        inside()
+        expect(more()).toBeNull()
+      }
+      interaction.update({ formatHeader: () => 'A header with a lot of words '.repeat(20) })
+      await point(120, 100)
+      inside()
+    },
+  )
+
+  test('counts only the other rows when the first one is higher than the window', async () => {
+    const bounds = viewport(240, 200)
+    const formatValue = () => 'a value with a lot of explanation behind it, and a time '.repeat(9)
+    for (const options of [{}, { maxRows: 1 }]) {
+      const { point, plot } = await setup(3, { layout: 'columns', formatValue, ...options })
+      await point(120, 100)
+      expect(rows()).toHaveLength(1)
+      expect(more()?.textContent).toBe('+2')
+      expect(more()!.getBoundingClientRect().bottom).toBeLessThanOrEqual(bounds.bottom)
+      plot.destroy()
+    }
+  })
+
   test('stays in the part of the page that a pinch zoom shows, and with a zoomed body', async () => {
     const bounds = viewport(300, 400, 60, 50)
     const { point } = await setup(30, { layout: 'columns' })

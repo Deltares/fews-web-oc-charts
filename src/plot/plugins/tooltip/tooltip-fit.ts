@@ -13,6 +13,14 @@ export interface TooltipParts {
   readonly columns: boolean
 }
 
+/** Changes which rows the tooltip has, and the line for the others. */
+export interface TooltipRowControl {
+  /** Makes place for the widest text of that line. */
+  reserve(this: void): void
+  /** Leaves the first `count` rows, and the line for the others if there are any. */
+  show(this: void, count: number): void
+}
+
 export interface Size {
   readonly width: number
   readonly height: number
@@ -101,34 +109,56 @@ const rowBottoms = ({ rows }: TooltipParts) =>
     Math.max(...[...row.children].map((cell) => cell.getBoundingClientRect().bottom)),
   )
 
-/** Limits the tooltip to a size; returns how many rows fit in it, at least one. */
-function constrain(parts: TooltipParts, limit: Size, required: number, addMore: () => void) {
-  const { element, rows } = parts
+/** Cuts the text of a cell off after the lines that fit when it becomes `excess` lower. */
+function cutText(cell: HTMLElement, excess: number, scaleY: number) {
+  const lineHeight = Number.parseFloat(getComputedStyle(cell).lineHeight)
+  const height = cell.getBoundingClientRect().height / scaleY
+  Object.assign(cell.style, {
+    display: '-webkit-box',
+    webkitBoxOrient: 'vertical',
+    webkitLineClamp: String(Math.max(1, Math.floor((height - excess) / lineHeight))),
+    overflow: 'hidden',
+  })
+}
+
+/** Limits the tooltip to a size, with at least one row. */
+function constrain(
+  parts: TooltipParts,
+  limit: Size,
+  required: number,
+  { reserve, show }: TooltipRowControl,
+) {
+  const { element, rows, header } = parts
   element.style.maxWidth = `${limit.width}px`
   const tooHigh = () => tooltipSize(element).height > limit.height
   wrapNames(parts, required + MIN_NAME_WIDTH > limit.width)
-  if (!tooHigh()) return rows.length
+  if (!tooHigh()) return
   shortenNames(parts)
-  if (!tooHigh()) return rows.length
-  addMore()
+  if (!tooHigh()) return
+  reserve()
   const { height, scaleY } = tooltipSize(element)
   const bottoms = rowBottoms(parts)
   const last = bottoms.at(-1)!
   const count = bottoms.filter((bottom) => height - (last - bottom) / scaleY <= limit.height).length
-  return Math.max(1, count)
+  show(Math.max(1, count))
+  // A single row, or the header, can be too high by itself.
+  for (const cell of [rows[0].values, header]) {
+    const size = tooltipSize(element)
+    if (cell && size.height > limit.height) cutText(cell, size.height - limit.height, size.scaleY)
+  }
 }
 
 /**
  * Makes a tooltip small enough to stay in view without covering the pointer. Names wrap or are
- * shortened first; then the last rows make place for the line that `addMore` appends. Returns
- * how many rows fit. A tooltip that already fits everywhere is left as it is.
+ * shortened first; then the last rows make place for a line that tells how many there are. A
+ * tooltip that already fits everywhere is left as it is.
  */
-export function fitTooltip(parts: TooltipParts, addMore: () => void): number {
+export function fitTooltip(parts: TooltipParts, control: TooltipRowControl) {
   const size = tooltipSize(parts.element)
   const visible = visibleViewport()
   const viewport = { width: visible.width / size.scaleX, height: visible.height / size.scaleY }
   const { beside, stacked } = limits(viewport)
-  if (fits(size, beside) || fits(size, stacked)) return parts.rows.length
+  if (fits(size, beside) || fits(size, stacked)) return
 
   const widths = parts.rows.map(({ row, name }) => {
     const cells = [...row.children].map((cell) => cell.getBoundingClientRect())
@@ -140,10 +170,5 @@ export function fitTooltip(parts: TooltipParts, addMore: () => void): number {
   const padding = size.width - parts.content.getBoundingClientRect().width / size.scaleX
   const required = padding + Math.max(...widths.map(({ rest }) => rest))
   const roomBeside = required + Math.min(nameWidth, NAME_WIDTH) <= beside.width
-  return constrain(
-    parts,
-    roomBeside || stacked.height < MIN_HEIGHT ? beside : stacked,
-    required,
-    addMore,
-  )
+  constrain(parts, roomBeside || stacked.height < MIN_HEIGHT ? beside : stacked, required, control)
 }
