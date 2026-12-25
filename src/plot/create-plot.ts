@@ -899,16 +899,10 @@ function createPlotInternal(
     })
     if (!changed) return
     renderLayout(current, tokens)
-    renderAxes(
-      axesLayer,
-      gridLayer,
-      current.axes,
-      scaleBindings.scales,
-      regions.get(),
-      tokens,
-      insetThickness,
-      measureTickLabel(tokens),
-    )
+    renderAxes(axesLayer, gridLayer, current.axes, scaleBindings.scales, regions.get(), tokens, {
+      thickness: insetThickness,
+      label: measureTickLabel(tokens),
+    })
   }
 
   function renderAxesForCurrent(current: PlotOptions, tokens: ThemeTokens) {
@@ -936,16 +930,10 @@ function createPlotInternal(
       return
     }
 
-    renderAxes(
-      axesLayer,
-      gridLayer,
-      current.axes,
-      scaleBindings.scales,
-      regions.get(),
-      tokens,
-      insetThickness,
-      measureTickLabel(tokens),
-    )
+    renderAxes(axesLayer, gridLayer, current.axes, scaleBindings.scales, regions.get(), tokens, {
+      thickness: insetThickness,
+      label: measureTickLabel(tokens),
+    })
     adjustInsetMargins(current, tokens)
   }
 

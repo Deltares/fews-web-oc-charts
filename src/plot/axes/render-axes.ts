@@ -61,6 +61,13 @@ export function axisTickLabels(
   return ticks.map((value) => ({ value, primary: format(value), secondary: '' }))
 }
 
+export interface AxisMeasures {
+  /** The measured thickness of an axis; used where the layout reserves no band (inset). */
+  thickness?: (axis: AxisHandle) => number
+  /** The width of a tick label; with it, horizontal axes keep their labels apart. */
+  label?: (text: string) => number
+}
+
 export function renderAxes(
   axesLayer: SVGGElement,
   gridLayer: SVGGElement,
@@ -68,11 +75,9 @@ export function renderAxes(
   bindings: Readonly<Record<string, ScaleBinding>>,
   regions: PlotLayout,
   theme: ThemeTokens,
-  /** The measured thickness of an axis; used where the layout reserves no band (inset). */
-  thickness: (axis: AxisHandle) => number = () => 0,
-  /** The width of a tick label; with it, horizontal axes keep their labels apart. */
-  measure?: (text: string) => number,
+  measures: AxisMeasures = {},
 ) {
+  const { thickness = () => 0, label: measure } = measures
   axesLayer.replaceChildren()
   gridLayer.replaceChildren()
   axes.forEach((axis, index) => {
@@ -82,21 +87,11 @@ export function renderAxes(
       fill: 'currentColor',
     })
     if (axis.options.get().resolved.style === 'classic') {
-      renderClassicAxis(
-        group,
-        gridLayer,
-        axis,
-        bindings[axis.scale],
-        regions,
-        bindings,
-        theme,
-        measure,
-      )
+      renderClassicAxis(group, gridLayer, axis, regions, bindings, theme, measure)
     } else {
       renderCartesianAxis(
         { group: group, gridLayer: gridLayer },
         axis,
-        bindings[axis.scale],
         regions,
         regions.axes[index] ?? insetBand(regions.plot, axis, thickness(axis)),
         theme,
@@ -265,13 +260,13 @@ function tickFitting(
 function renderCartesianAxis(
   { group, gridLayer }: { readonly group: SVGGElement; readonly gridLayer: SVGGElement },
   axis: AxisHandle,
-  binding: ScaleBinding,
   regions: PlotLayout,
   band: PlotLayout['plot'],
   theme: ThemeTokens,
   bindings: Readonly<Record<string, ScaleBinding>>,
   measure: ((text: string) => number) | undefined,
 ) {
+  const binding = bindings[axis.scale]
   const options = axis.options.get().resolved
   const plot = regions.plot
   const geometry = cartesianGeometry(options.position, band)

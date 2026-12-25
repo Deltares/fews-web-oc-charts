@@ -142,6 +142,13 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     return !same
   }
 
+  /** The time as the label shows it now, if it does. */
+  function shownTime(value: number, name: string, options: Readonly<CurrentTimeOptions>) {
+    const shown = options.label === 'always' || (options.label === 'hover' && hovered.get())
+    if (!shown) return undefined
+    return options.format?.(value) ?? displayInspectionValue(value, context, name)
+  }
+
   function render() {
     if (context.suspended.get()) return
     const options = handle.options.get().resolved
@@ -153,11 +160,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     const area = options.futureTint ? tintArea(value, binding, theme) : undefined
     const inside = value >= start && value <= end
     const x = binding.project(value)
-    const showTime =
-      inside && (options.label === 'always' || (options.label === 'hover' && hovered.get()))
-    const time = showTime
-      ? (options.format?.(value) ?? displayInspectionValue(value, context, name))
-      : undefined
+    const time = inside ? shownTime(value, name, options) : undefined
     const size = context.size.get()
     const texts = inside ? plotTextBoxes(context.element, size) : []
     const moved = changed(
@@ -169,21 +172,24 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
       inside,
       inside && visiblePosition(x),
       time,
-      area && visiblePosition(area.x),
-      area && visiblePosition(area.width),
-      area?.fill,
-      area?.opacity,
+      ...(area
+        ? [visiblePosition(area.x), visiblePosition(area.width), area.fill, area.opacity]
+        : []),
       texts.map((box) => Object.values(box).map(visiblePosition).join()).join(';'),
     )
     if (!moved) return
     renderTint(area)
-    if (!inside) {
+    if (inside) {
+      renderLine(x, theme, options.label)
+      renderLabel(x, time, texts)
+    } else {
       guide.setAttribute('display', 'none')
       nowLabel.set(undefined)
-      return
     }
-    guide.removeAttribute('display')
+  }
 
+  function renderLine(x: number, theme: ThemeTokens, mode: CurrentTimeOptions['label']) {
+    guide.removeAttribute('display')
     const plot = context.regions.get().plot
     const bottom = plot.y + plot.height
     line.setAttribute('x1', String(x))
@@ -194,12 +200,20 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     indicator.setAttribute('fill', theme.accent)
     indicator.setAttribute('transform', `translate(${x} ${bottom})`)
 
-    if (options.label === 'hover') indicator.removeAttribute('display')
+    if (mode === 'hover') indicator.removeAttribute('display')
     else indicator.setAttribute('display', 'none')
     // Only the hover mode needs the indicator as a pointer target.
-    indicator.setAttribute('pointer-events', options.label === 'hover' ? 'all' : 'none')
+    indicator.setAttribute('pointer-events', mode === 'hover' ? 'all' : 'none')
+  }
 
-    if (!showTime && !options.text) {
+  /** The badge with the fixed text, or the time at the bottom of the line. */
+  function renderLabel(x: number, time: string | undefined, texts: readonly LabelBox[]) {
+    const options = handle.options.get().resolved
+    const theme = context.theme.get()
+    const size = context.size.get()
+    const plot = context.regions.get().plot
+    const bottom = plot.y + plot.height
+    if (time === undefined && !options.text) {
       nowLabel.set(undefined)
       label.setAttribute('display', 'none')
       return

@@ -283,12 +283,12 @@ export function renderClassicAxis(
   group: SVGGElement,
   gridLayer: SVGGElement,
   handle: AxisHandle,
-  binding: ScaleBinding,
   regions: PlotLayout,
   bindings: Readonly<Record<string, ScaleBinding>>,
   theme: ThemeTokens,
   measure?: (text: string) => number,
 ) {
+  const binding = bindings[handle.scale]
   const options = handle.options.get().resolved
   const { position } = options
   if (position === 'angular' || position === 'radial') {
