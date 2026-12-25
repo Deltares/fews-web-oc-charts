@@ -65,6 +65,16 @@ export function tintsPlot(plugins: readonly PlotPlugin[]): boolean {
   return plugins.some((plugin) => findPluginDefinition(plugin)?.tintsPlot?.(plugin))
 }
 
+/** Copies of the plugins that belong in an image of the plot; see `PluginDefinition.imageCopy`. */
+export function imagePlugins(plugins: readonly PlotPlugin[], crossSection: boolean): PlotPlugin[] {
+  return plugins.flatMap((plugin) => {
+    const definition = findPluginDefinition(plugin)
+    if (!definition?.imageCopy) return []
+    if (definition.name === 'crossSectionSelect' && !crossSection) return []
+    return [definition.imageCopy(plugin)]
+  })
+}
+
 export function isPlotPlugin(value: object): value is PlotPlugin {
   return findPluginDefinition(value) !== undefined
 }

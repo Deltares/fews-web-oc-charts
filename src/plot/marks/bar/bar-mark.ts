@@ -21,6 +21,7 @@ import { svgElement } from '../../axes/render-axes.js'
 import {
   createKeyCache,
   extentWindow,
+  markRenderer,
   scaleKey,
   setMarkId,
   type MarkDefinition,
@@ -42,11 +43,12 @@ export function createBarRenderer(kind = 'bar'): MarkRenderer<BarMark> {
     },
     geometry(mark: BarMark, context: MarkRenderContext) {
       const config = mark.options.get().resolved
+      const renderer = markRenderer(config, context)
       const key = [
         mark,
         barEndpoints(mark),
-        config.renderer,
-        ...(config.renderer === 'canvas' ? [window.devicePixelRatio] : []),
+        renderer,
+        ...(renderer === 'canvas' ? [window.devicePixelRatio] : []),
         config.visible,
         config.orientation,
         config.scales.x,
@@ -61,7 +63,7 @@ export function createBarRenderer(kind = 'bar'): MarkRenderer<BarMark> {
       ]
       if (!geometryKey.changed(key)) return
       styleKey.clear()
-      renderBars(group, mark, context.scales)
+      renderBars(group, mark, context.scales, renderer)
     },
     style(mark: BarMark, tokens: ThemeTokens) {
       if (!styleKey.changed([mark, mark.options.version, tokens])) return

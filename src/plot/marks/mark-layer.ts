@@ -23,6 +23,8 @@ export interface MarkLayerContext {
   readonly options: () => PlotOptions
   /** Schedules a plot frame with the marks layer dirty. */
   readonly requestRender: () => void
+  /** Draw canvas marks as SVG shapes. */
+  readonly vectorOnly?: boolean
 }
 
 export interface MarkLayer {
@@ -104,6 +106,7 @@ export function createMarkLayer(context: MarkLayerContext): MarkLayer {
     const renderContext: MarkRenderContext = {
       skew: current.skewT?.skew,
       localCoordinates: current.axisLayout === 'inset',
+      vectorOnly: context.vectorOnly,
       coordinateSystem,
       scales: scales(),
       plot: localCartesian ? { ...regions.get().plot, x: 0, y: 0 } : regions.get().plot,

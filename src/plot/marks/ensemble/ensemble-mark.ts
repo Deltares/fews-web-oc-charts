@@ -20,6 +20,7 @@ import {
   accent,
   createKeyCache,
   extentWindow,
+  markRenderer,
   scaleKey,
   setMarkId,
   type HighlightShape,
@@ -251,6 +252,7 @@ function createEnsembleRenderer(): MarkRenderer<EnsembleMark> {
     options: Readonly<EnsembleOptions>,
     xScale: ScaleBinding,
     yScale: ScaleBinding,
+    canvas: boolean,
   ) {
     const store = mark.data
     const domain = xScale.scale.domain.get()
@@ -258,7 +260,6 @@ function createEnsembleRenderer(): MarkRenderer<EnsembleMark> {
     const width = Math.max(1, Math.floor(Math.abs(range[1] - range[0])))
     const window: Window = [Number(domain[0]), Number(domain[1])]
     const decimate = store.length > width * 4
-    const canvas = options.renderer === 'canvas'
     if (!canvas) clearCompositeCanvas(membersGroup)
     const shapes: CanvasShape[] = []
     const count = drawnMemberCount(options, store)
@@ -342,11 +343,12 @@ function createEnsembleRenderer(): MarkRenderer<EnsembleMark> {
       const options = visibleParts(mark.options.get().resolved)
       const xScale = context.scales[mark.x]
       const yScale = context.scales[mark.y]
+      const canvas = markRenderer(options, context) === 'canvas'
       const key = [
         mark,
         mark.options.version,
         mark.data.version,
-        ...(options.renderer === 'canvas' ? [window.devicePixelRatio] : []),
+        ...(canvas ? [window.devicePixelRatio] : []),
         ...scaleKey(xScale),
         ...scaleKey(yScale),
       ]
@@ -354,7 +356,7 @@ function createEnsembleRenderer(): MarkRenderer<EnsembleMark> {
       styleKey.clear()
       group.setAttribute('display', options.visible ? '' : 'none')
       if (!options.visible) return
-      renderMembers(mark, options, xScale, yScale)
+      renderMembers(mark, options, xScale, yScale, canvas)
       const px = projector(xScale)
       const py = projector(yScale)
       const statistics = ensembleStatistics(options, mark.data)

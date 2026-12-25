@@ -288,6 +288,11 @@ export const currentTimeDefinition: PluginDefinition<CurrentTimeHandle> = {
   },
   install: installCurrentTime,
   tintsPlot: (handle) => handle.options.get().resolved.futureTint,
+  imageCopy(handle) {
+    const options = handle.options.get().resolved
+    // The triangle is only there to be pointed at.
+    return currentTime({ ...options, label: options.label === 'hover' ? 'none' : options.label })
+  },
 }
 
 export function currentTime(initial: OptionPatch<CurrentTimeOptions> = {}): CurrentTimeHandle {

@@ -15,6 +15,7 @@ import {
 import type { ReadonlySignal } from '../core/reactive.js'
 import { connectAlignGroup, isAlignGroup, type AlignGroup } from '../layout/align-group.js'
 import {
+  frozenScale,
   isScaleHandle,
   type ScaleBinding,
   type ScaleHandle,
@@ -53,7 +54,13 @@ import { projectPolarPoint } from './coordinates/polar-geometry.js'
 import { watchCanvasPixelRatio } from './rendering/render-composite-canvas.js'
 import type { CoordinateSystem } from './marks/mark-definition.js'
 import { isPlotMark, type PlotMark } from './marks/marks.js'
-import { createPluginHost, isPlotPlugin, tintsPlot, type PlotPlugin } from './plugins/plugins.js'
+import {
+  createPluginHost,
+  imagePlugins,
+  isPlotPlugin,
+  tintsPlot,
+  type PlotPlugin,
+} from './plugins/plugins.js'
 import {
   collectHits,
   isHoverMark,
@@ -317,10 +324,14 @@ function equalDomain(left: readonly ScaleValue[], right: readonly ScaleValue[]) 
   return left.length === right.length && left.every((value, index) => value === right[index])
 }
 
+const coordinateSystems = new WeakMap<Plot, CoordinateSystem>()
+
+/** @param forImage Draws at once, also when it cannot be seen, and sends no events. */
 function createPlotInternal(
   host: HTMLElement,
   config: PlotConfig,
   coordinateSystem: CoordinateSystem,
+  forImage = false,
 ): Plot {
   if (!(host instanceof HTMLElement)) throw new Error('createPlot requires an HTMLElement.')
   const owner = Symbol('plot')
@@ -452,6 +463,7 @@ function createPlotInternal(
     scales: () => scaleBindings.markScales,
     options: () => options.get().resolved,
     requestRender: () => requestRender(DirtyLayer.marks),
+    vectorOnly: forImage,
   })
   const legend = createLegendModel(
     scope,
@@ -508,6 +520,7 @@ function createPlotInternal(
   }
 
   function dispatchPlotEvent<K extends keyof PlotEventMap>(type: K, detail: PlotEventMap[K]) {
+    if (forImage) return
     reactive.untracked(() => {
       element.dispatchEvent(
         new CustomEvent<PlotEventMap[K]>(type, { detail, bubbles: true, composed: true }),
@@ -1001,11 +1014,13 @@ function createPlotInternal(
   }
 
   host.append(element)
-  const stopVisibility = observeVisibility(host, (next) => {
+  const setVisible = (next: boolean) => {
     if (destroyed) return
     visible = next
     updateSuspension()
-  })
+  }
+  const stopVisibility = forImage ? () => {} : observeVisibility(host, setVisible)
+  if (forImage) setVisible(true)
   reconcile()
   const stopPixelRatio = watchCanvasPixelRatio(() => markLayer.invalidateAll())
   const stopSize = observeSize(host, (value) => {
@@ -1180,7 +1195,7 @@ function createPlotInternal(
     )
   }
 
-  return {
+  const plot: Plot = {
     element,
     options,
     size,
@@ -1247,6 +1262,47 @@ function createPlotInternal(
       element.remove()
     },
   }
+  coordinateSystems.set(plot, coordinateSystem)
+  return plot
+}
+
+export interface ImagePlotOptions {
+  readonly theme: 'light' | 'dark'
+  /** Whether the image has the selected time and its value labels. */
+  readonly crossSection: boolean
+}
+
+/**
+ * A separate plot that shows the same as `plot` does now, for an image. It has its own scales and
+ * plugins, so neither drawing nor destroying it reaches the original or the application.
+ */
+export function createImagePlot(host: HTMLElement, plot: Plot, image: ImagePlotOptions): Plot {
+  const coordinateSystem = coordinateSystems.get(plot)
+  if (!coordinateSystem) throw new TypeError('Expected a plot of this library.')
+  const { skewT, clipMarks, autoMargins, axisLayout, background, margins, ...current } =
+    plot.options.get().resolved
+  return createPlotInternal(
+    host,
+    {
+      ...(skewT && { skewT }),
+      clipMarks,
+      autoMargins,
+      axisLayout,
+      background,
+      margins,
+      theme: image.theme,
+      colorContrast: current.colorContrast,
+      scales: Object.fromEntries(
+        Object.entries(current.scales).map(([name, scale]) => [name, frozenScale(scale)]),
+      ),
+      directions: current.directions,
+      axes: current.axes,
+      marks: current.marks,
+      plugins: imagePlugins(current.plugins, image.crossSection),
+    },
+    coordinateSystem,
+    true,
+  )
 }
 
 export function createPlot(host: HTMLElement, config: PlotConfig = {}): Plot {

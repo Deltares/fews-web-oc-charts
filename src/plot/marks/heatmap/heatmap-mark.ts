@@ -15,6 +15,7 @@ import {
   createKeyCache,
   extentWindow,
   scaleCoordinate,
+  markRenderer,
   scaleKey,
   setMarkId,
   type MarkDefinition,
@@ -49,6 +50,7 @@ function createHeatmapRenderer(): MarkRenderer<HeatmapMark> {
   const geometryKey = createKeyCache()
   const styleKey = createKeyCache()
   let indices: number[] = []
+  let canvas = false
   return {
     mount(layer, mark) {
       setMarkId(group, mark.id)
@@ -59,15 +61,14 @@ function createHeatmapRenderer(): MarkRenderer<HeatmapMark> {
       const grid = mark.data.snapshot()
       const x = context.scales[mark.x]
       const y = context.scales[mark.y]
+      canvas = markRenderer(options, context) === 'canvas'
       if (
         !geometryKey.changed([
           mark,
           grid,
           options.visible,
-          options.renderer,
-          ...(options.renderer === 'canvas'
-            ? [window.devicePixelRatio, context.plot.width, context.plot.height]
-            : []),
+          canvas,
+          ...(canvas ? [window.devicePixelRatio, context.plot.width, context.plot.height] : []),
           ...scaleKey(x),
           ...scaleKey(y),
         ])
@@ -102,7 +103,7 @@ function createHeatmapRenderer(): MarkRenderer<HeatmapMark> {
             )
               continue
             indices.push(index)
-            if (options.renderer === 'canvas') {
+            if (canvas) {
               const path = new Path2D()
               path.rect(left, top, width, height)
               shapes.push({ layerId: String(index), path })
@@ -122,7 +123,7 @@ function createHeatmapRenderer(): MarkRenderer<HeatmapMark> {
           }
         }
       }
-      if (options.renderer === 'canvas') renderCompositeCanvas(group, shapes)
+      if (canvas) renderCompositeCanvas(group, shapes)
       else group.replaceChildren(...nodes)
     },
     style(mark, tokens) {
@@ -131,7 +132,7 @@ function createHeatmapRenderer(): MarkRenderer<HeatmapMark> {
       if (!styleKey.changed([mark, mark.options.version, color, color.options.version, tokens]))
         return
       const grid = mark.data.snapshot()
-      if (options.renderer === 'canvas') {
+      if (canvas) {
         const styles = new Map(
           indices.map((index) => [
             String(index),

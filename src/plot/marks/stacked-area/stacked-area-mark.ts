@@ -20,6 +20,7 @@ import {
   createKeyCache,
   extentWindow,
   scaleCoordinate,
+  markRenderer,
   scaleKey,
   setMarkId,
   type MarkDefinition,
@@ -41,11 +42,12 @@ function createStackedAreaRenderer(): MarkRenderer<StackedAreaMark> {
     },
     geometry(mark: StackedAreaMark, context: MarkRenderContext) {
       const config = mark.options.get().resolved
+      const renderer = markRenderer(config, context)
       const key = [
         mark,
         stackedAreaEndpoints(mark),
-        config.renderer,
-        ...(config.renderer === 'canvas' ? [window.devicePixelRatio] : []),
+        renderer,
+        ...(renderer === 'canvas' ? [window.devicePixelRatio] : []),
         config.visible,
         config.curve,
         ...scaleKey(context.scales[mark.x]),
@@ -53,7 +55,7 @@ function createStackedAreaRenderer(): MarkRenderer<StackedAreaMark> {
       ]
       if (!geometryKey.changed(key)) return
       styleKey.clear()
-      renderStackedAreas(group, mark, context.scales)
+      renderStackedAreas(group, mark, context.scales, renderer)
     },
     style(mark: StackedAreaMark, tokens: ThemeTokens) {
       if (!styleKey.changed([mark, mark.options.version, tokens])) return

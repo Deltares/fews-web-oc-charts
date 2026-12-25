@@ -84,6 +84,8 @@ export interface MarkRenderContext {
   readonly coordinateSystem: CoordinateSystem
   readonly scales: Readonly<Record<string, ScaleBinding>>
   readonly plot: Readonly<Region>
+  /** Draw SVG shapes, also for marks with `renderer: 'canvas'`: for an image of the plot. */
+  readonly vectorOnly?: boolean
   direction(this: void, scale: string): Orientation
 }
 
@@ -126,6 +128,14 @@ export interface MarkDefinition<M extends object> {
   track?(mark: M): void
   /** Registers validation of option updates against the plot; returns a disposer. */
   validateUpdates?(mark: M, context: () => MarkValidationContext): () => void
+}
+
+/** How a mark is drawn here: an image of a plot has no use for the pixels of a canvas. */
+export function markRenderer(
+  options: { readonly renderer: 'svg' | 'canvas' },
+  context: Pick<MarkRenderContext, 'vectorOnly'>,
+) {
+  return context.vectorOnly ? 'svg' : options.renderer
 }
 
 export function createKeyCache() {
