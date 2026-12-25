@@ -148,17 +148,17 @@ export function renderStackedAreas(
   group: SVGGElement,
   mark: StackedAreaMark,
   scales: Readonly<Record<string, ScaleBinding>>,
+  renderer: 'svg' | 'canvas',
 ) {
   const paths = stackedAreaPaths(mark, scales)
-  const options = mark.options.get().resolved
-  if (options.renderer === 'svg') clearCompositeCanvas(group)
+  if (renderer === 'svg') clearCompositeCanvas(group)
   const existing = new Map(
     Array.from(group.children, (node) => [(node as SVGElement).dataset.layerId!, node]),
   )
   const shapes: CanvasShape[] = []
   for (const shape of paths) {
     const { layer, d } = shape
-    if (options.renderer === 'canvas') {
+    if (renderer === 'canvas') {
       shapes.push({ layerId: layer.id, path: stackedAreaPath(shape) })
       continue
     }
@@ -171,7 +171,7 @@ export function renderStackedAreas(
     node.setAttribute('d', d)
     group.append(node)
   }
-  if (options.renderer === 'canvas') renderCompositeCanvas(group, shapes)
+  if (renderer === 'canvas') renderCompositeCanvas(group, shapes)
   else for (const node of existing.values()) node.remove()
 }
 

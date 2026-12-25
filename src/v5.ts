@@ -17,6 +17,10 @@ export type {
   SkewTPlot,
   SkewTPlotConfig,
 } from './plot/create-plot.js'
+export { plotToPng, plotToSvg } from './plot/image/plot-image.js'
+export type { PlotImageLegend, PlotImageOptions, PlotPngOptions } from './plot/image/plot-image.js'
+export type { PlotImageFont } from './plot/image/image-fonts.js'
+export type { PlotImageLegendItem } from './plot/image/image-header.js'
 export type { PlotDomEventMap } from './plot/dom-events.js'
 export type { PlotMark } from './plot/marks/marks.js'
 export type { HoverHit, HoverMark } from './plot/plugins/hover-hits.js'

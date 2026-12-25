@@ -61,5 +61,10 @@ export interface PluginDefinition<H extends object> {
   validate?(plugin: H, context: PluginValidationContext): void
   /** Whether the plugin tints the plot background, which mark colors have to stand out against. */
   tintsPlot?(handle: H): boolean
+  /**
+   * A separate copy that draws the current state in an image of the plot, without interaction and
+   * without reporting to the application. Plugins without a part in the image have none.
+   */
+  imageCopy?(handle: H): H
   install(plugin: H, context: PlotContext): InstalledPlugin
 }

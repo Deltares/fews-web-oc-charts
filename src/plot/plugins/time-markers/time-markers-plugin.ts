@@ -162,6 +162,7 @@ export const timeMarkersDefinition: PluginDefinition<TimeMarkersHandle> = {
     resolveTimeScale(handle.options.get().resolved.x, configuredTimeScales(context), 'timeMarkers')
   },
   install: installTimeMarkers,
+  imageCopy: (handle) => timeMarkers(handle.options.get().resolved),
 }
 
 export function timeMarkers(initial: OptionPatch<TimeMarkersOptions> = {}): TimeMarkersHandle {

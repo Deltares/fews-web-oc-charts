@@ -524,6 +524,12 @@ export const crossSectionSelectDefinition: PluginDefinition<CrossSectionSelectHa
     })
   },
   install: installCrossSectionSelect,
+  imageCopy: (handle) =>
+    crossSectionSelect(handle.value.get(), undefined, {
+      ...handle.options.get().resolved,
+      draggable: false,
+      onDrag: undefined,
+    }),
 }
 
 export function crossSectionSelect(

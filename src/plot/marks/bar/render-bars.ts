@@ -14,10 +14,11 @@ export function renderBars(
   group: SVGGElement,
   mark: BarMark,
   scales: Readonly<Record<string, ScaleBinding>>,
+  renderer: 'svg' | 'canvas',
 ) {
   const rectangles = barRectangles(mark, scales)
   group.querySelectorAll('[data-mark="bar-label"]').forEach((node) => node.remove())
-  if (mark.options.get().resolved.renderer === 'canvas') {
+  if (renderer === 'canvas') {
     renderCompositeCanvas(
       group,
       rectangles.map((rectangle) => {

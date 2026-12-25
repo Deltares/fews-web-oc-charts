@@ -90,6 +90,8 @@ function measureInDocument(text: string, font: string, variantNumeric: string) {
   return width
 }
 
+export type TextMeasurer = ReturnType<typeof createTextMeasurer>
+
 export function createTextMeasurer() {
   let context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null | undefined
   const cache = new Map<string, number>()
