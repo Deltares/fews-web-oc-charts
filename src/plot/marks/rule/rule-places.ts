@@ -59,6 +59,62 @@ function placeAcross(request: TextRequest, thickness: number, low: number, lengt
   return texts && { across: centred, obstacles: [...obstacles, ...texts] }
 }
 
+interface Line extends Pick<TextRequest, 'anchor' | 'flip' | 'previous'> {
+  /** The first and the last position of the text. */
+  readonly first: number
+  readonly last: number
+  /** Length of the text. */
+  readonly length: number
+  /** What is in the way on the line. */
+  readonly blocks: readonly { readonly start: number; readonly end: number }[]
+}
+
+/** The first free position from the own edge inward; it can be past the end of the line. */
+function nearestToEdge({ anchor, first, last, length, blocks }: Line, room: number) {
+  const inWay = (start: number, gap: number) =>
+    blocks.filter((block) => start < block.end + gap && block.start < start + length + gap)
+  let start = anchor === 'start' ? first : last
+  let found = inWay(start, LABEL_GAP + room)
+  while (found.length) {
+    start =
+      anchor === 'start'
+        ? Math.max(...found.map((block) => block.end)) + MOVED_GAP
+        : Math.min(...found.map((block) => block.start)) - MOVED_GAP - length
+    found = inWay(start, LABEL_GAP)
+  }
+  return start
+}
+
+function placeAlong(line: Line): Omit<TextPlace, 'box'> | undefined {
+  const { anchor, flip, previous, first, last, length, blocks } = line
+  const [own, other] = anchor === 'start' ? [first, last] : [last, first]
+  const isClear = (start: number, room = 0) =>
+    blocks.every(
+      (block) =>
+        start >= block.end + LABEL_GAP + room || block.start >= start + length + LABEL_GAP + room,
+    )
+  const isFree = (kind: TextPlace['kind'], start: number, room = 0) => {
+    if (kind === 'other' && !flip) return false
+    if (kind === 'inward' && (start < first || start > last)) return false
+    if (kind === 'inward' && !flip && Math.abs(start - own) >= Math.abs(start - other)) return false
+    return isClear(start, room)
+  }
+  const wasInward = previous?.kind === 'inward'
+  const wasOther = previous?.kind === 'other' && isFree('other', other)
+  const ownRoom = wasInward || wasOther ? RETURN_GAP : 0
+  const places = [
+    { kind: 'own', start: own, room: ownRoom },
+    { kind: 'other', start: other, room: wasInward ? RETURN_GAP : 0 },
+    ...(wasInward ? [{ kind: 'inward', start: previous.start, room: 0 } as const] : []),
+    { kind: 'inward', start: nearestToEdge(line, ownRoom), room: 0 },
+    // Nothing else is left, so that a little room is enough.
+    { kind: 'own', start: own, room: 0 },
+    { kind: 'other', start: other, room: 0 },
+  ] as const
+  const place = places.find(({ kind, start, room }) => isFree(kind, start, room))
+  return place && { kind: place.kind, start: place.start }
+}
+
 /**
  * Finds a place for the text of a rule: its own edge of the plot, the other edge, or else as near
  * to its own edge as the labels in the way allow. The result follows from the request alone, apart
@@ -66,60 +122,27 @@ function placeAcross(request: TextRequest, thickness: number, low: number, lengt
  * place, so that it does not go to and fro while the plot is panned or its data is refreshed.
  */
 export function placeText(request: TextRequest): TextPlace | undefined {
-  const { size, horizontal, anchor, flip, plot, previous } = request
-  const [length, thickness] = horizontal ? [size.width, size.height] : [size.height, size.width]
-  const [plotStart, plotLength, plotAcross, plotThickness] = horizontal
-    ? [plot.x, plot.width, plot.y, plot.height]
-    : [plot.y, plot.height, plot.x, plot.width]
-  const first = plotStart + EDGE_GAP
-  const last = plotStart + plotLength - EDGE_GAP - length
+  const { size, horizontal, plot } = request
+  // Both directions are the same with x and y exchanged.
+  const turn = (box: LabelBox): LabelBox =>
+    horizontal ? box : { x: box.y, y: box.x, width: box.height, height: box.width }
+  const { width: length, height: thickness } = turn({ x: 0, y: 0, ...size })
+  const area = turn(plot)
+  const first = area.x + EDGE_GAP
+  const last = area.x + area.width - EDGE_GAP - length
   if (last < first || size.height > plot.height - 2 * EDGE_GAP) return undefined
-
-  const across = placeAcross(request, thickness, plotAcross, plotThickness)
+  const across = placeAcross(request, thickness, area.y, area.height)
   if (!across) return undefined
-  const boxAt = (start: number): LabelBox =>
-    horizontal ? { x: start, y: across.across, ...size } : { x: across.across, y: start, ...size }
-  const wholeLine = horizontal
-    ? { ...boxAt(plotStart), width: plotLength }
-    : { ...boxAt(plotStart), height: plotLength }
+
+  const wholeLine = { x: area.x, y: across.across, width: area.width, height: thickness }
   const blocks = across.obstacles
+    .map(turn)
     .filter((box) => overlaps(wholeLine, box, LABEL_GAP))
-    .map((box) =>
-      horizontal
-        ? { start: box.x, end: box.x + box.width }
-        : { start: box.y, end: box.y + box.height },
-    )
-  const blocking = (start: number, extra = 0) =>
-    blocks.filter(
-      (block) =>
-        start < block.end + LABEL_GAP + extra && block.start < start + length + LABEL_GAP + extra,
-    )
-  const isClear = (start: number, extra = 0) => !blocking(start, extra).length
-  const place = (kind: TextPlace['kind'], start: number) => ({ kind, start, box: boxAt(start) })
-  const isAllowed = (start: number) =>
-    start >= first &&
-    start <= last &&
-    (flip || (anchor === 'start') === start + length / 2 <= plotStart + plotLength / 2)
-
-  const edges = anchor === 'start' ? { own: first, other: last } : { own: last, other: first }
-  const fromOther = previous?.kind === 'other' && flip && isClear(edges.other)
-  const fromInward = previous?.kind === 'inward'
-  const ownRoom = fromOther || fromInward ? RETURN_GAP : 0
-  if (isClear(edges.own, ownRoom)) return place('own', edges.own)
-  if (flip && isClear(edges.other, fromInward ? RETURN_GAP : 0)) return place('other', edges.other)
-  if (fromInward && isAllowed(previous.start) && isClear(previous.start)) {
-    return place('inward', previous.start)
+    .map((box) => ({ start: box.x, end: box.x + box.width }))
+  const place = placeAlong({ ...request, first, last, length, blocks })
+  if (!place) return undefined
+  return {
+    ...place,
+    box: turn({ x: place.start, y: across.across, width: length, height: thickness }),
   }
-
-  let start = edges.own
-  for (let inWay = blocking(start, ownRoom); inWay.length; inWay = blocking(start)) {
-    start =
-      anchor === 'start'
-        ? Math.max(...inWay.map((block) => block.end)) + MOVED_GAP
-        : Math.min(...inWay.map((block) => block.start)) - MOVED_GAP - length
-  }
-  if (isAllowed(start)) return place('inward', start)
-  // Nothing else is left, so that a little room is enough.
-  if (isClear(edges.own)) return place('own', edges.own)
-  return flip && isClear(edges.other) ? place('other', edges.other) : undefined
 }
