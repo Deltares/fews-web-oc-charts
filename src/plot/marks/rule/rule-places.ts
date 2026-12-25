@@ -8,6 +8,10 @@ const LABEL_GAP = 1
 const MOVED_GAP = 4
 /** How much more room a better place needs before a label returns to it. */
 const RETURN_GAP = 8
+/** How far a text sticks out of the plot on the side of an axis; the tick labels are farther. */
+const AXIS_ROOM = 5
+/** How much farther than its own line another one is from the middle of a text. */
+const CLEARLY = 1.5
 
 /** Where a text is on its line: at its own edge, at the other one, or moved inward. */
 export interface TextPlace {
@@ -27,13 +31,15 @@ export interface TextRequest {
   /** Whether the text may leave its own half of the line. */
   readonly flip: boolean
   readonly plot: Readonly<Region>
+  /** Size of the drawing, which the text stays in. */
+  readonly bounds: Readonly<Size>
   /** Labels that the text gives way to. */
   readonly obstacles: readonly LabelBox[]
   /** The other lines in the same direction. */
   readonly lines: readonly { readonly position: number; readonly width: number }[]
   /**
    * The labels outside the plot, for a text that sticks out before (above, left of) or after it.
-   * Undefined when it cannot stick out there.
+   * Undefined on the side of an axis.
    */
   outside(this: void, side: 'before' | 'after'): readonly LabelBox[] | undefined
   /** The place that the text has now, in a plot of the same size. */
@@ -43,20 +49,41 @@ export interface TextRequest {
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value))
 
 /**
- * The position across the line, and what is in the way there. The text is on its line. At the edge
- * of the plot it moves inside, but not onto another line, which it would seem to name: then it
- * stays on its own line and sticks out of the plot, when there is room for that.
+ * The positions across the line, best first, each with what is in the way there. The text is on its
+ * line. At the edge of the plot it moves inside, but not onto another line, which it would seem to
+ * name: then it sticks out of the plot as far as there is room. A position that covers another line
+ * is only used when its own line is clearly the nearest to its middle.
  */
-function placeAcross(request: TextRequest, thickness: number, low: number, length: number) {
-  const { position, lines, obstacles, outside } = request
+function* placesAcross(request: TextRequest, thickness: number, plot: Region, bounds: Size) {
+  const { position, obstacles, outside } = request
   const centred = position - thickness / 2
-  const inside = clamp(centred, low, low + length - thickness)
-  const covered = lines.some(
-    (line) => Math.abs(line.position - inside - thickness / 2) < (thickness + line.width) / 2,
-  )
-  if (Math.abs(inside - centred) < 1 || !covered) return { across: inside, obstacles }
+  const inside = clamp(centred, plot.y, plot.y + plot.height - thickness)
+  const others = request.lines.filter((line) => Math.abs(line.position - position) >= 0.5)
+  const distance = (line: { position: number }, across: number) =>
+    Math.abs(line.position - across - thickness / 2)
+  const isClear = (across: number) => {
+    const shift = Math.abs(across - centred)
+    return shift < 1.5 || others.every((line) => distance(line, across) >= CLEARLY * shift)
+  }
+  if (
+    Math.abs(inside - centred) < 1 ||
+    others.every((line) => distance(line, inside) >= (thickness + line.width) / 2)
+  ) {
+    yield { across: inside, obstacles }
+    return
+  }
   const texts = outside(centred < inside ? 'before' : 'after')
-  return texts && { across: centred, obstacles: [...obstacles, ...texts] }
+  // Beside an axis it covers the tick marks at most, and never the tick labels.
+  const limit = texts ? thickness : AXIS_ROOM
+  const nearest = clamp(centred, inside - limit, inside + limit)
+  const outermost = clamp(nearest, 0, bounds.height - thickness)
+  const inTheWay = [...obstacles, ...(texts ?? [])]
+  // From there back to the plot, as a label outside of it can leave room halfway.
+  const steps = Math.max(1, Math.ceil(Math.abs(inside - outermost)))
+  for (let step = 0; step <= steps; step += 1) {
+    const across = outermost + ((inside - outermost) * step) / steps
+    if (isClear(across)) yield { across, obstacles: inTheWay }
+  }
 }
 
 interface Line extends Pick<TextRequest, 'anchor' | 'flip' | 'previous'> {
@@ -88,6 +115,7 @@ function nearestToEdge({ anchor, first, last, length, blocks }: Line, room: numb
 function placeAlong(line: Line): Omit<TextPlace, 'box'> | undefined {
   const { anchor, flip, previous, first, last, length, blocks } = line
   const [own, other] = anchor === 'start' ? [first, last] : [last, first]
+  const fromOwn = (start: number) => Math.abs(start - own)
   const isClear = (start: number, room = 0) =>
     blocks.every(
       (block) =>
@@ -96,17 +124,19 @@ function placeAlong(line: Line): Omit<TextPlace, 'box'> | undefined {
   const isFree = (kind: TextPlace['kind'], start: number, room = 0) => {
     if (kind === 'other' && !flip) return false
     if (kind === 'inward' && (start < first || start > last)) return false
-    if (kind === 'inward' && !flip && Math.abs(start - own) >= Math.abs(start - other)) return false
+    if (kind === 'inward' && !flip && fromOwn(start) >= Math.abs(start - other)) return false
     return isClear(start, room)
   }
   const wasInward = previous?.kind === 'inward'
   const wasOther = previous?.kind === 'other' && isFree('other', other)
   const ownRoom = wasInward || wasOther ? RETURN_GAP : 0
+  const nearest = nearestToEdge(line, ownRoom)
+  const keeps = wasInward && fromOwn(previous.start) - fromOwn(nearest) < RETURN_GAP
   const places = [
     { kind: 'own', start: own, room: ownRoom },
     { kind: 'other', start: other, room: wasInward ? RETURN_GAP : 0 },
-    ...(wasInward ? [{ kind: 'inward', start: previous.start, room: 0 } as const] : []),
-    { kind: 'inward', start: nearestToEdge(line, ownRoom), room: 0 },
+    ...(keeps ? [{ kind: 'inward', start: previous.start, room: 0 } as const] : []),
+    { kind: 'inward', start: nearest, room: 0 },
     // Nothing else is left, so that a little room is enough.
     { kind: 'own', start: own, room: 0 },
     { kind: 'other', start: other, room: 0 },
@@ -131,18 +161,21 @@ export function placeText(request: TextRequest): TextPlace | undefined {
   const first = area.x + EDGE_GAP
   const last = area.x + area.width - EDGE_GAP - length
   if (last < first || size.height > plot.height - 2 * EDGE_GAP) return undefined
-  const across = placeAcross(request, thickness, area.y, area.height)
-  if (!across) return undefined
 
-  const wholeLine = { x: area.x, y: across.across, width: area.width, height: thickness }
-  const blocks = across.obstacles
-    .map(turn)
-    .filter((box) => overlaps(wholeLine, box, LABEL_GAP))
-    .map((box) => ({ start: box.x, end: box.x + box.width }))
-  const place = placeAlong({ ...request, first, last, length, blocks })
-  if (!place) return undefined
-  return {
-    ...place,
-    box: turn({ x: place.start, y: across.across, width: length, height: thickness }),
+  const bounds = turn({ x: 0, y: 0, ...request.bounds })
+  for (const { across, obstacles } of placesAcross(request, thickness, area, bounds)) {
+    const wholeLine = { x: area.x, y: across, width: area.width, height: thickness }
+    const blocks = obstacles
+      .map(turn)
+      .filter((box) => overlaps(wholeLine, box, LABEL_GAP))
+      .map((box) => ({ start: box.x, end: box.x + box.width }))
+    const place = placeAlong({ ...request, first, last, length, blocks })
+    if (place) {
+      return {
+        ...place,
+        box: turn({ x: place.start, y: across, width: length, height: thickness }),
+      }
+    }
   }
+  return undefined
 }
