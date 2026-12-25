@@ -166,7 +166,7 @@ describe('createPlot named scales', () => {
     expect(alignment.bounds.get()).toBeUndefined()
   })
 
-  test('ignores a plot while its container has no width, even when visibility pauses it late', async () => {
+  test('keeps peers aligned without collapsing or shifting when a plot loses its width', async () => {
     let active = true
     const Native = window.IntersectionObserver
     vi.stubGlobal(
@@ -204,15 +204,14 @@ describe('createPlot named scales', () => {
       expect(first.regions.get().plot).toMatchObject({ x: 80, width: 400 })
       expect(second.regions.get().plot).toMatchObject({ x: 80, width: 400 })
 
+      // Hiding via display: none with a delayed IntersectionObserver neither collapses nor shifts peers.
       secondHost.style.display = 'none'
-      // Wait for the late render before the delayed IntersectionObserver pauses the hidden plot,
-      // and then wait until after it has paused.
       for (let i = 0; i < 14; i += 1) await new Promise(requestAnimationFrame)
       expect(second.paused).toBe(true)
-      expect(first.regions.get().plot).toMatchObject({ x: 40, width: 440 })
+      expect(first.regions.get().plot).toMatchObject({ x: 80, width: 400 })
       const path = first.element.querySelector('[data-mark="line"]')?.getAttribute('d') ?? ''
       expect(path).not.toBe('M0,170L0,0L0,170')
-      expect(path).toContain('440')
+      expect(path).toContain('400')
 
       secondHost.style.display = ''
       for (let i = 0; i < 14; i += 1) await new Promise(requestAnimationFrame)
@@ -220,7 +219,34 @@ describe('createPlot named scales', () => {
       expect(first.regions.get().plot).toMatchObject({ x: 80, width: 400 })
       expect(second.regions.get().plot).toMatchObject({ x: 80, width: 400 })
 
-      // Also works for a plot created in an initially hidden container that later gets a width.
+      // Collapsing width to 0 via style while staying on-screen keeps peers steady too.
+      secondHost.style.width = '0px'
+      for (let i = 0; i < 6; i += 1) await new Promise(requestAnimationFrame)
+      expect(first.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+      secondHost.style.width = '500px'
+      for (let i = 0; i < 6; i += 1) await new Promise(requestAnimationFrame)
+      expect(first.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+      expect(second.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+
+      // A plot paused by the app while hidden is still in line with its peers when shown again
+      // before the app resumes it.
+      second.pause()
+      secondHost.style.display = 'none'
+      for (let i = 0; i < 14; i += 1) await new Promise(requestAnimationFrame)
+      expect(first.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+      secondHost.style.display = ''
+      for (let i = 0; i < 14; i += 1) await new Promise(requestAnimationFrame)
+      expect(second.paused).toBe(true)
+      expect(first.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+      expect(second.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+      expect(second.element.firstElementChild?.getAttribute('x')).toBe('80')
+      expect(second.element.firstElementChild?.getAttribute('width')).toBe('400')
+      second.resume()
+      for (let i = 0; i < 4; i += 1) await new Promise(requestAnimationFrame)
+      expect(second.paused).toBe(false)
+      expect(second.regions.get().plot).toMatchObject({ x: 80, width: 400 })
+
+      // A plot that never had a width does not take part until it gets one, and releases on removal.
       const thirdHost = host(500, 200)
       thirdHost.style.display = 'none'
       const third = plot(thirdHost, {
@@ -236,6 +262,10 @@ describe('createPlot named scales', () => {
       expect(third.paused).toBe(false)
       expect(first.regions.get().plot).toMatchObject({ x: 120, width: 360 })
       expect(third.regions.get().plot).toMatchObject({ x: 120, width: 360 })
+
+      third.update({ align: undefined })
+      for (let i = 0; i < 4; i += 1) await new Promise(requestAnimationFrame)
+      expect(first.regions.get().plot).toMatchObject({ x: 80, width: 400 })
     } finally {
       active = false
     }
