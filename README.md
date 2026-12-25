@@ -798,7 +798,9 @@ badge holds both: `Now · 12:00`. Labels of `timeMarkers` and
 `crossSectionSelect` stay clear of it.
 The badge and the line use `--fews-chart-accent`. Set the tint with
 `--fews-chart-future-tint` (default: the accent color) and `--fews-chart-future-tint-opacity`
-(default `0.08`); both keep their current values in exported SVGs without the page styles.
+(default `0.08`); both keep their rendered values in exported SVGs without the page styles
+(those fallbacks refresh when the plot renders, so set `themeElement` if a tint variable
+changes on an ancestor, otherwise an export before the next render still has the old value).
 When the whole domain is after the current time, all of it is tinted.
 
 Without a `clock`, the plugin updates every 10 seconds on a private clock, which pauses
