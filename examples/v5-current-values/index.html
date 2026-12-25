@@ -30,6 +30,8 @@
     <figure>
       <div id="chart" class="plot-host"></div>
     </figure>
+    <h2>At the selected time</h2>
+    <ul id="samples"></ul>
     <h2>Without data</h2>
     <p>The value axis has no numbers while there is no data, and the time axis stays.</p>
     <figure>
@@ -43,6 +45,7 @@
 })
 const selection = crossSectionSelect(time, onChange, { x: 'time', missing: 'ended' })
 selection.update({ showLabels: false })
+plot.subscribe(selection.samples, (samples) => updateLegend(samples))
 axis('level', { whenEmpty: 'blank' })</code></pre>
     <script type="module" src="./v5-current-values.ts"></script>
   </body>
