@@ -14,13 +14,18 @@ import {
   type CurrentTimeOptions,
 } from './current-time.js'
 import { readableTextColor } from '../../../theme/color-contrast.js'
-import { applyFont, type ThemeTokens } from '../../../theme/theme.js'
+import { applyFont, FUTURE_TINT_OPACITY, type ThemeTokens } from '../../../theme/theme.js'
 import type { ScaleBinding } from '../../../scales/scale.js'
-import { overlaps, plotLabelBoxes, plotTextBoxes, type LabelBox } from '../label-boxes.js'
+import {
+  overlaps,
+  plotLabelBoxes,
+  plotTextBoxes,
+  visiblePosition,
+  type LabelBox,
+} from '../label-boxes.js'
 import { configuredTimeScales, liveTimeScales, resolveTimeScale } from '../time-scale.js'
 
 const REFRESH_INTERVAL = 10_000
-const FUTURE_TINT_OPACITY = 0.08
 
 /**
  * Resolves a custom property on the plot element and keeps its current value as the `var()`
@@ -74,38 +79,67 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
 
   const ownClock = sharedClock({ interval: REFRESH_INTERVAL })
 
-  /** Covers the visible part of the domain after `value`, on either side of a reversed scale. */
-  function renderTint(value: number, binding: ScaleBinding, enabled: boolean, theme: ThemeTokens) {
+  interface Tint {
+    readonly x: number
+    readonly width: number
+    readonly fill: string
+    readonly opacity: string
+  }
+
+  /** The visible part of the domain after `value`, on either side of a reversed scale. */
+  function tintArea(value: number, binding: ScaleBinding, theme: ThemeTokens): Tint | undefined {
     const [start, end] = binding.scale.domain.get().map(Number)
-    if (!enabled || value >= end) {
-      tint.setAttribute('display', 'none')
-      return
-    }
+    if (value >= end) return undefined
     const plot = context.regions.get().plot
     const clamp = (x: number) => Math.max(plot.x, Math.min(plot.x + plot.width, x))
     const from = clamp(binding.project(Math.max(value, start)))
     const to = clamp(binding.project(end))
     const style = getComputedStyle(context.element)
-    tint.setAttribute('x', String(Math.min(from, to)))
+    return {
+      x: Math.min(from, to),
+      width: Math.abs(to - from),
+      fill: exportedVariable(style, '--fews-chart-future-tint', theme.accent),
+      opacity: exportedVariable(style, '--fews-chart-future-tint-opacity', FUTURE_TINT_OPACITY),
+    }
+  }
+
+  function renderTint(area: Tint | undefined) {
+    if (!area) {
+      tint.setAttribute('display', 'none')
+      return
+    }
+    const plot = context.regions.get().plot
+    tint.setAttribute('x', String(area.x))
     tint.setAttribute('y', String(plot.y))
-    tint.setAttribute('width', String(Math.abs(to - from)))
+    tint.setAttribute('width', String(area.width))
     tint.setAttribute('height', String(plot.height))
-    tint.setAttribute('fill', exportedVariable(style, '--fews-chart-future-tint', theme.accent))
-    tint.setAttribute(
-      'fill-opacity',
-      exportedVariable(style, '--fews-chart-future-tint-opacity', FUTURE_TINT_OPACITY),
-    )
+    tint.setAttribute('fill', area.fill)
+    tint.setAttribute('fill-opacity', area.opacity)
     tint.removeAttribute('display')
   }
 
   /** Puts the badge on top of the line: above the plot, or inside it when there is no room. */
-  function badgeBox(x: number, width: number, height: number): LabelBox {
+  function badgeBox(
+    x: number,
+    width: number,
+    height: number,
+    texts: readonly LabelBox[],
+  ): LabelBox {
     const plot = context.regions.get().plot
     const size = context.size.get()
     const left = Math.max(0, Math.min(size.width - width, x - width / 2))
     const above = { x: left, y: plot.y - height, width, height }
-    const covers = plotTextBoxes(context.element, size).some((text) => overlaps(above, text))
+    const covers = texts.some((text) => overlaps(above, text))
     return above.y < 0 || covers ? { ...above, y: plot.y } : above
+  }
+
+  /** What the last drawing showed, to skip clock ticks that change nothing visible. */
+  let drawn: readonly unknown[] = []
+  function changed(...state: readonly unknown[]) {
+    const same =
+      state.length === drawn.length && state.every((value, index) => value === drawn[index])
+    drawn = state
+    return !same
   }
 
   function render() {
@@ -114,9 +148,36 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     const value = (options.clock ?? ownClock).time.get()
     const name = resolveTimeScale(options.x, liveTimeScales(context), 'currentTime')
     const binding = context.scales[name]
-    const domain = binding.scale.domain.get()
-    renderTint(value, binding, options.futureTint, context.theme.get())
-    if (value < Number(domain[0]) || value > Number(domain[1])) {
+    const [start, end] = binding.scale.domain.get().map(Number)
+    const theme = context.theme.get()
+    const area = options.futureTint ? tintArea(value, binding, theme) : undefined
+    const inside = value >= start && value <= end
+    const x = binding.project(value)
+    const showTime =
+      inside && (options.label === 'always' || (options.label === 'hover' && hovered.get()))
+    const time = showTime
+      ? (options.format?.(value) ?? displayInspectionValue(value, context, name))
+      : undefined
+    const size = context.size.get()
+    const texts = inside ? plotTextBoxes(context.element, size) : []
+    const moved = changed(
+      // Reading the options gives a copy each time; the version tells whether they changed.
+      handle.options.version,
+      theme,
+      context.regions.get(),
+      size,
+      inside,
+      inside && visiblePosition(x),
+      time,
+      area && visiblePosition(area.x),
+      area && visiblePosition(area.width),
+      area?.fill,
+      area?.opacity,
+      texts.map((box) => Object.values(box).map(visiblePosition).join()).join(';'),
+    )
+    if (!moved) return
+    renderTint(area)
+    if (!inside) {
       guide.setAttribute('display', 'none')
       nowLabel.set(undefined)
       return
@@ -124,9 +185,6 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     guide.removeAttribute('display')
 
     const plot = context.regions.get().plot
-    const theme = context.theme.get()
-    const size = context.size.get()
-    const x = binding.project(value)
     const bottom = plot.y + plot.height
     line.setAttribute('x1', String(x))
     line.setAttribute('x2', String(x))
@@ -141,16 +199,12 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     // Only the hover mode needs the indicator as a pointer target.
     indicator.setAttribute('pointer-events', options.label === 'hover' ? 'all' : 'none')
 
-    const showTime = options.label === 'always' || (options.label === 'hover' && hovered.get())
     if (!showTime && !options.text) {
       nowLabel.set(undefined)
       label.setAttribute('display', 'none')
       return
     }
     label.removeAttribute('display')
-    const time = showTime
-      ? (options.format?.(value) ?? displayInspectionValue(value, context, name))
-      : undefined
     labelText.textContent = [options.text, time].filter(Boolean).join(' · ')
     const height = theme.fonts.tooltip.size + 10
     labelBackground.setAttribute('fill', options.text ? theme.accent : theme.tooltipBackground)
@@ -167,7 +221,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     labelBackground.setAttribute('width', String(width))
     labelBackground.setAttribute('height', String(height))
     const box = options.text
-      ? badgeBox(x, width, height)
+      ? badgeBox(x, width, height, texts)
       : {
           x: Math.max(0, Math.min(size.width - width, x + 6)),
           y: Math.max(0, bottom - height - 6),
@@ -175,7 +229,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
           height,
         }
     label.setAttribute('transform', `translate(${box.x} ${box.y})`)
-    nowLabel.set({ box, fixed: !!options.text, x })
+    nowLabel.set({ box, fixed: !!options.text, x, texts })
   }
 
   const check = (options: Readonly<CurrentTimeOptions>) => {
@@ -219,6 +273,7 @@ export const currentTimeDefinition: PluginDefinition<CurrentTimeHandle> = {
     resolveTimeScale(handle.options.get().resolved.x, configuredTimeScales(context), 'currentTime')
   },
   install: installCurrentTime,
+  tintsPlot: (handle) => handle.options.get().resolved.futureTint,
 }
 
 export function currentTime(initial: OptionPatch<CurrentTimeOptions> = {}): CurrentTimeHandle {

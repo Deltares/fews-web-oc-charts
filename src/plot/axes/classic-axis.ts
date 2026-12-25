@@ -10,6 +10,7 @@ import { zoneOffset, zonedParts } from '../../time/zoned-time.js'
 import { svgElement } from '../rendering/svg.js'
 import { applyFont, type FontTokens, type ThemeTokens } from '../../theme/theme.js'
 import { textAnchorForAngle } from '../../Utils/textAnchorForAngle.js'
+import { fitTickLabels, type AxisTickLabel, type TickFitting } from './fit-ticks.js'
 import { AxisOrientation } from '../../Axis/axisOrientation.js'
 
 const numbers = formatLocale({
@@ -86,49 +87,74 @@ function localScale(binding: ScaleBinding, horizontal: boolean, plot: Plot) {
 }
 
 type ClassicRenderer = ReturnType<typeof factories.bottom<ScaleValue>>
+type Formatted = (values: readonly number[], format: (value: number) => string) => AxisTickLabel[]
 
-function timeTicks(renderer: ClassicRenderer, binding: ScaleBinding, options: Options) {
+const labelled: Formatted = (values, format) =>
+  values.map((value) => ({ value, primary: format(value), secondary: '' }))
+
+function timeTicks(binding: ScaleBinding, options: Options) {
   const config = binding.scale.options.get().resolved
   const timeZone = options.timeZone ?? config.timeZone
   const locale = options.locale ?? config.locale
   const offsetDomain = binding.scale.domain
     .get()
     .map((value) => new Date(Number(value) + zoneOffset(timeZone, Number(value)) * 60_000))
-  const values = scaleUtc()
-    .domain(offsetDomain)
-    .ticks(options.tickCount)
-    .map((value) => +value - zoneOffset(timeZone, +value) * 60_000)
-  renderer
-    .tickValues(values)
-    .tickFormat((value) => options.format?.(+value) ?? timeLabel(+value, timeZone, locale))
+  const scale = scaleUtc().domain(offsetDomain)
+  const offset = (value: number) => zoneOffset(timeZone, value) * 60_000
+  return {
+    ticks(count: number) {
+      // Two local times around a DST change can stand for the same instant.
+      const values = new Set(scale.ticks(count).map((value) => +value - offset(+value)))
+      return labelled(
+        [...values],
+        (value) => options.format?.(value) ?? timeLabel(value, timeZone, locale),
+      )
+    },
+    dayNumber: (value: ScaleValue) => Math.floor((Number(value) + offset(Number(value))) / 864e5),
+  }
 }
 
 function numericTicks(
-  renderer: ClassicRenderer,
   binding: ScaleBinding,
   options: Options,
   numeric: ReturnType<typeof scaleLinear<number>>,
 ) {
-  const ticks = options.tickCount
   const degrees = binding.scale.kind === 'degrees'
-  renderer.tickValues(degrees ? binding.ticks(ticks).map(Number) : numeric.ticks(ticks))
-  renderer.tickFormat((value) => options.format?.(value) ?? numbers.format('~g')(Number(value)))
-  if (!options.format && !degrees) {
-    const domain = binding.scale.domain.get()
-    const precision = precisionFixed(tickStep(Number(domain[0]), Number(domain[1]), ticks))
-    renderer.tickFormat((value) => numbers.format(`,.${precision}f`)(Number(value)))
+  return {
+    ticks(count: number) {
+      const values = degrees ? binding.ticks(count).map(Number) : numeric.ticks(count)
+      if (options.format) return labelled(values, options.format)
+      if (degrees) return labelled(values, numbers.format('~g'))
+      const domain = binding.scale.domain.get()
+      const precision = precisionFixed(tickStep(Number(domain[0]), Number(domain[1]), count))
+      return labelled(values, numbers.format(`,.${precision}f`))
+    },
+    dayNumber: undefined,
   }
 }
 
+/** Sets the ticks of the axis; `fitting` thins them on a horizontal axis. */
 function configureTicks(
   renderer: ClassicRenderer,
   binding: ScaleBinding,
   options: Options,
   numeric: ReturnType<typeof scaleLinear<number>>,
+  fitting: Pick<TickFitting, 'position' | 'measure' | 'lineHeight'> | undefined,
 ) {
-  if (binding.scale.kind === 'band') renderer.tickValues([...binding.scale.domain.get()])
-  else if (binding.scale.kind === 'time') timeTicks(renderer, binding, options)
-  else numericTicks(renderer, binding, options, numeric)
+  if (binding.scale.kind === 'band') {
+    renderer.tickValues([...binding.scale.domain.get()])
+    return
+  }
+  const source =
+    binding.scale.kind === 'time'
+      ? timeTicks(binding, options)
+      : numericTicks(binding, options, numeric)
+  const { tickCount: count, labelAngle } = options
+  const labels = fitting
+    ? fitTickLabels({ ...fitting, ...source, count, labelAngle })
+    : source.ticks(count)
+  const texts = new Map(labels.map(({ value, primary }) => [value, primary]))
+  renderer.tickValues(labels.map(({ value }) => value)).tickFormat((value) => texts.get(value)!)
 }
 
 /** Plot-local pixel where the axis crosses the other scale at `crossAt.value`. */
@@ -261,6 +287,7 @@ export function renderClassicAxis(
   regions: PlotLayout,
   bindings: Readonly<Record<string, ScaleBinding>>,
   theme: ThemeTokens,
+  measure?: (text: string) => number,
 ) {
   const options = handle.options.get().resolved
   const { position } = options
@@ -271,7 +298,11 @@ export function renderClassicAxis(
   const plot = regions.plot
   const { scale, numeric } = localScale(binding, horizontal, plot)
   const renderer = factories[position](scale)
-  configureTicks(renderer, binding, options, numeric)
+  const fitting =
+    horizontal && measure
+      ? { position: scale, measure, lineHeight: theme.fonts.tick.size }
+      : undefined
+  configureTicks(renderer, binding, options, numeric, fitting)
   const local = svgElement('g', {
     transform: `translate(${plot.x},${plot.y})`,
     'font-size': '1em',

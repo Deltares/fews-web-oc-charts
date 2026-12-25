@@ -364,7 +364,10 @@ describe('timeMarkers', () => {
     const { plot } = await setup({
       margins: { top: 0, right: 0, bottom: 0, left: 0 },
       plugins: [
-        timeMarkers({ markers: [at('a', 50, 'T0 [1]'), at('b', 47, 'T0 [2]')] }),
+        // A third run beyond the line of now takes the room there.
+        timeMarkers({
+          markers: [at('a', 50, 'T0 [1]'), at('b', 47, 'T0 [2]'), at('c', 57, 'T0 [3]')],
+        }),
         now(53.4),
       ],
     })
@@ -407,4 +410,47 @@ test('moveAside takes the nearest free place within reach', () => {
   expect(moveAside(box, [blocker], 200, 10)).toBeUndefined()
   expect(moveAside(box, [blocker, { ...blocker, x: 0 }], 200, 60)?.x).toBe(104)
   expect(moveAside(box, [{ ...blocker, y: 40 }], 200, 0)).toEqual(box)
+})
+
+describe('timeMarkers next to the line of now', () => {
+  // Web OC: two runs six hours apart in a period of four days, with inset classic axes.
+  const webOc = (width: number, hoursAfter: number) =>
+    setup({
+      width,
+      height: 420,
+      axisLayout: 'inset',
+      margins: { top: 27, right: 50, bottom: 40, left: 50 },
+      axes: [
+        axis('t', { position: 'bottom', style: 'classic' }),
+        axis('q', { position: 'left', style: 'classic', label: 'Water level', unit: 'm' }),
+      ],
+      plugins: [
+        now(48 + hoursAfter),
+        timeMarkers({ markers: [at('a', 48, 'T0 [1]'), at('b', 42, 'T0 [2]')] }),
+      ],
+    })
+
+  test.each([
+    [780, 3],
+    [600, 4],
+    [600, 5],
+    [460, 6],
+    [460, 7],
+    [460, 8],
+  ])('at %i px, %i hours after T0, no label is struck through', async (width, hours) => {
+    const element = document.documentElement
+    element.style.setProperty('--fews-chart-font-size', '14.4px')
+    try {
+      const { plot } = await webOc(width, hours)
+      const guide = rect(plot.element.querySelector('[data-current-time-line]'))
+      const labels = ['a', 'b'].map((id) => rect(label(plot, id)))
+      for (const box of labels) {
+        expect(box.left > guide.left || box.right < guide.left).toBe(true)
+        expect(overlap(box, nowBadge(plot))).toBe(false)
+      }
+      expect(overlap(labels[0], labels[1])).toBe(false)
+    } finally {
+      element.style.removeProperty('--fews-chart-font-size')
+    }
+  })
 })

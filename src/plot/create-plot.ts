@@ -52,7 +52,7 @@ import { projectPolarPoint } from './coordinates/polar-geometry.js'
 import { watchCanvasPixelRatio } from './rendering/render-composite-canvas.js'
 import type { CoordinateSystem } from './marks/mark-definition.js'
 import { isPlotMark, type PlotMark } from './marks/marks.js'
-import { createPluginHost, isPlotPlugin, type PlotPlugin } from './plugins/plugins.js'
+import { createPluginHost, isPlotPlugin, tintsPlot, type PlotPlugin } from './plugins/plugins.js'
 import {
   collectHits,
   isHoverMark,
@@ -361,12 +361,17 @@ function createPlotInternal(
   const regions = reactive.signal(layout({ width: 0, height: 0 }))
   const initialThemeMode = options.get().resolved.theme
   const initialColorContrast = options.get().resolved.colorContrast
+  // Only adjusted colors depend on the tint.
+  const isTinted = (current: Readonly<PlotOptions>) =>
+    current.colorContrast === 'auto' && tintsPlot(current.plugins)
+  const initialTinted = isTinted(options.get().resolved)
   const theme = reactive.signal(
     resolveTheme(
       host,
       initialThemeMode,
       matchMedia('(prefers-color-scheme: dark)').matches,
       initialColorContrast,
+      initialTinted,
     ),
   )
   const themeVersion = reactive.signal(0)
@@ -403,6 +408,7 @@ function createPlotInternal(
   }
   let lastThemeMode: ThemeMode | undefined
   let lastColorContrast: ColorContrast | undefined
+  let lastTinted: boolean | undefined
   let lastThemeVersion = -1
   let dependencySnapshot: PlotDependencySnapshot | undefined
   let stopTheme = watchTheme(options.get().resolved.themeElement, () =>
@@ -679,6 +685,11 @@ function createPlotInternal(
 
   const insetThickness = (axis: AxisHandle) => axisWidths.get(axis)?.thickness ?? 0
 
+  function measureTickLabel({ fonts: { tick } }: ThemeTokens) {
+    const font = canvasFont(tick)
+    return (text: string) => measurer.measure(text, font, tick.variantNumeric)
+  }
+
   function layoutMargins(
     current: PlotOptions,
     tokens: ThemeTokens,
@@ -896,6 +907,7 @@ function createPlotInternal(
       regions.get(),
       tokens,
       insetThickness,
+      measureTickLabel(tokens),
     )
   }
 
@@ -932,6 +944,7 @@ function createPlotInternal(
       regions.get(),
       tokens,
       insetThickness,
+      measureTickLabel(tokens),
     )
     adjustInsetMargins(current, tokens)
   }
@@ -1020,9 +1033,11 @@ function createPlotInternal(
     reactive.effect(() => {
       const version = themeVersion.get()
       const current = options.get().resolved
+      const tinted = isTinted(current)
       if (
         lastThemeMode === current.theme &&
         lastColorContrast === current.colorContrast &&
+        lastTinted === tinted &&
         lastThemeVersion === version
       )
         return
@@ -1031,6 +1046,7 @@ function createPlotInternal(
         lastThemeMode === undefined &&
         current.theme === initialThemeMode &&
         current.colorContrast === initialColorContrast &&
+        tinted === initialTinted &&
         version === 0
           ? previous
           : resolveTheme(
@@ -1038,7 +1054,9 @@ function createPlotInternal(
               current.theme,
               matchMedia('(prefers-color-scheme: dark)').matches,
               current.colorContrast,
+              tinted,
             )
+      lastTinted = tinted
       lastThemeMode = current.theme
       lastColorContrast = current.colorContrast
       lastThemeVersion = version
