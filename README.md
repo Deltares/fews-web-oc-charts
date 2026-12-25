@@ -949,12 +949,12 @@ is only taken when no step leaves two. While a plot is panned the axis does not 
 step, so that the labels don't jump; a new span, width or format starts afresh. A log axis in the
 default style keeps all its ticks and gridlines and only leaves out labels.
 
-The same holds for the height of a vertical axis: in a low plot it takes fewer ticks, so that its
-labels stay at least 2 pixels apart, and `tickCount` is the most that it asks for. The labels are
-at multiples of one step, so zero keeps its label when it is in the domain, also on a reversed
-axis. Two labels remain when a regular step leaves room for them. Every axis of a plot fits its own
-labels, so the ticks of a left and a right axis need not be at the same height. The labels of a
-band scale are never left out.
+The same holds for the height of a vertical axis: in a low plot it takes fewer ticks, so that the
+lines of its labels keep at least 2 pixels between them, and `tickCount` is the most that it asks
+for. The labels are at multiples of one step, so zero keeps its label when it is in the domain,
+also on a reversed axis. Two labels remain when a regular step leaves room for them. Every axis of
+a plot fits its own labels, so the ticks of a left and a right axis need not be at the same height.
+The labels of a band scale are never left out.
 
 Labels of a time axis that would lie under the time of `crossSectionSelect` or of the pointer
 (`crosshair` with `labels.x`) are hidden completely while it is there, so that no half date stays
