@@ -290,6 +290,26 @@ function groupEnded(
   return groups
 }
 
+/** The labels of current values from top to bottom, per side of the line on which they go. */
+function createCurrentLabels(points: readonly CrossSectionPoint[], labelContext: LabelContext) {
+  const { plot } = labelContext
+  const sides: Record<'left' | 'right', Label[]> = { left: [], right: [] }
+  const labels = points
+    .map((point) => ({
+      point,
+      label: createLabel([{ value: point.value, points: [point] }], labelContext),
+    }))
+    .sort((a, b) => a.point.y - b.point.y)
+  for (const { point, label } of labels) {
+    const right = point.x + LABEL_OFFSET
+    const left = point.x - LABEL_OFFSET - label.width
+    const side = right + label.width > plot.x + plot.width && left >= plot.x ? 'left' : 'right'
+    label.left = side === 'left' ? left : right
+    sides[side].push(label)
+  }
+  return sides
+}
+
 /** Draws the markers, value labels and connecting stems of the sampled points. */
 export function renderCrossSectionLabels(
   points: readonly CrossSectionPoint[],
@@ -346,20 +366,7 @@ export function renderCrossSectionLabels(
     })
   }
 
-  const currentLabels = current
-    .map((point) => ({
-      point,
-      label: createLabel([{ value: point.value, points: [point] }], labelContext),
-    }))
-    .sort((a, b) => a.point.y - b.point.y)
-  const sides: Record<'left' | 'right', Label[]> = { left: [], right: [] }
-  for (const { point, label } of currentLabels) {
-    const right = point.x + LABEL_OFFSET
-    const left = point.x - LABEL_OFFSET - label.width
-    const side = right + label.width > plot.x + plot.width && left >= plot.x ? 'left' : 'right'
-    label.left = side === 'left' ? left : right
-    sides[side].push(label)
-  }
+  const sides = createCurrentLabels(current, labelContext)
   // On each side the labels have the order of their points, so their stems don't cross.
   for (const labels of [sides.right, sides.left]) {
     const tops = columnTops(
