@@ -46,6 +46,38 @@ describe('sampleRows', () => {
     expect(at(-1, hourly, 1)).toBe(0)
   })
 
+  test('reaches a little beyond the first and last value, at most half a step', () => {
+    const reach = (time: number, series: TimeRows) => {
+      const { state, index } = sampleRows(time, series, 0, 10)
+      return index ?? state
+    }
+    expect(reach(189, hourly)).toBe(3)
+    expect(reach(191, hourly)).toBe('ended')
+    expect(reach(-9, hourly)).toBe(0)
+    expect(reach(-11, hourly)).toBe('notStarted')
+    const dense = rows([0, 4, 8], [1, 2, 3])
+    expect(reach(10, dense)).toBe(2)
+    expect(reach(11, dense)).toBe('ended')
+    expect(reach(-3, dense)).toBe('notStarted')
+    // The step also counts when the next row has no value, or the last time comes twice.
+    expect(reach(11, rows([0, 4, 8, 12], [1, 2, 3, null]))).toBe('ended')
+    expect(reach(11, rows([0, 4, 8, 8], [1, 2, null, 3]))).toBe('ended')
+    const lone = rows([50], [1])
+    expect(reach(41, lone)).toBe(0)
+    expect(reach(59, lone)).toBe(0)
+    expect(reach(61, lone)).toBe('ended')
+  })
+
+  test('finds the value of a time that comes more than once', () => {
+    const later = rows([1, 2, 2, 3], [1, null, 2, 3])
+    const earlier = rows([1, 2, 2, 3], [1, 2, null, 3])
+    for (const time of [1.6, 1.9, 2, 2.1, 2.4]) {
+      expect(at(time, later)).toBe(2)
+      expect(at(time, earlier)).toBe(1)
+    }
+    expect(at(1.6, rows([1, 2, 2, 3], [1, null, null, 3]))).toBe('gap')
+  })
+
   test('ignores missing values at the ends', () => {
     const series = rows([0, 60, 120, 180, 240], [null, 1, 2, null, null])
     expect(sampleRows(130, series)).toMatchObject({ state: 'ended', last: 2 })

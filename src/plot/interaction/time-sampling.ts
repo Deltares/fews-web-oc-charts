@@ -61,6 +61,9 @@ type TimeSampledMark = LineMark | SeriesMark | BarMark | StackedAreaMark | Ensem
 /** Pointer coordinates are whole pixels, so a sample this near can be meant exactly. */
 const POINTER_PRECISION = 0.5
 
+/** The radius of a marker in pixels: this far outside a series the pointer is still on its end. */
+const END_REACH = 4
+
 /** An interval this much longer than the usual step has rows missing in it. */
 const LONG_STEP = 1.5
 
@@ -106,10 +109,41 @@ function validAround(time: number, low: number, rows: TimeRows) {
   }
 }
 
+/** The distance from a row to the nearest other time in the rows; infinite for a lone time. */
+function nearestStep(index: number, rows: TimeRows) {
+  const time = rows.xAt(index)
+  let before = index - 1
+  while (before >= 0 && rows.xAt(before) === time) before -= 1
+  let after = index + 1
+  while (after < rows.length && rows.xAt(after) === time) after += 1
+  return Math.min(
+    before >= 0 ? time - rows.xAt(before) : Infinity,
+    after < rows.length ? rows.xAt(after) - time : Infinity,
+  )
+}
+
+/** Whether `time` is outside the values but still on the first or last one, `index`. */
+function touchesEnd(time: number, index: number, rows: TimeRows, reach: number) {
+  const distance = Math.abs(rows.xAt(index) - time)
+  return distance <= reach && distance <= nearestStep(index, rows) / 2
+}
+
+/** Of rows with the same time as `index`, looking in one direction, the first with a value. */
+function validAtSameTime(index: number, direction: 1 | -1, rows: TimeRows) {
+  const time = rows.xAt(index)
+  let row = index
+  while (row >= 0 && row < rows.length && rows.xAt(row) === time) {
+    if (rows.valid(row)) return row
+    row += direction
+  }
+  return undefined
+}
+
 /** The row that counts between the rows `low - 1` and `low`; undefined in a gap. */
 function currentRow(time: number, low: number, rows: TimeRows) {
-  const nearest = nearestRow(time, low - 1, low, rows)
-  if (!rows.valid(nearest)) return undefined
+  const row = nearestRow(time, low - 1, low, rows)
+  const nearest = validAtSameTime(row, row === low ? 1 : -1, rows)
+  if (nearest === undefined) return undefined
   const interval = rows.xAt(low) - rows.xAt(low - 1)
   const step = regularStep(low, rows) ?? interval
   const incomplete = interval > step * LONG_STEP
@@ -118,10 +152,11 @@ function currentRow(time: number, low: number, rows: TimeRows) {
 
 /**
  * Finds what is current at `time`. Between two rows that is the nearest one, so a value is never
- * further away than half a step; before the first and after the last value there is none. When
- * rows are missing in a series with a usual step, each remaining row counts for half that step.
+ * further away than half a step. Before the first and after the last value there is none, except
+ * within `reach` of it, at most half a step. When rows are missing in a series with a usual step,
+ * each remaining row counts for half that step.
  */
-export function sampleRows(time: number, rows: TimeRows, precision = 0): RowSample {
+export function sampleRows(time: number, rows: TimeRows, precision = 0, reach = 0): RowSample {
   const low = firstAtOrAfter(time, rows)
   const { last, next } = validAround(time, low, rows)
   const result = (state: TimeSampleState, index?: number): RowSample => ({
@@ -140,6 +175,8 @@ export function sampleRows(time: number, rows: TimeRows, precision = 0): RowSamp
   const adjacent = [low - 1, low].filter((index) => index >= 0 && index < rows.length)
   const drawn = drawnRow(time, [...new Set([...adjacent, ...valid])], rows, precision)
   if (typeof drawn === 'number') return result('value', drawn)
+  const end = last === undefined || next === undefined ? (last ?? next) : undefined
+  if (end !== undefined && touchesEnd(time, end, rows, reach)) return result('value', end)
   if (last === undefined) return result(next === undefined ? 'gap' : 'notStarted')
   if (next === undefined) return result('ended')
   if (drawn === null) return result('gap')
@@ -176,11 +213,16 @@ function orderedRows(values: LineValues): readonly number[] | undefined {
 
 function sample(
   rows: TimeRows,
-  context: { readonly time: number; readonly precision: number },
+  context: { readonly time: number; readonly precision: number; readonly reach: number },
   hitAt: (index: number) => MarkHit | undefined,
   layer?: TimeSample['layer'],
 ): TimeSample {
-  const { state, index, last, next } = sampleRows(context.time, rows, context.precision)
+  const { state, index, last, next } = sampleRows(
+    context.time,
+    rows,
+    context.precision,
+    context.reach,
+  )
   return {
     state,
     hit: index === undefined ? undefined : hitAt(index),
@@ -194,7 +236,9 @@ interface Sampling extends TimeSamplingContext {
   readonly x: ScaleBinding
   readonly y: ScaleBinding
   readonly time: number
+  /** `POINTER_PRECISION` and `END_REACH` in time. */
   readonly precision: number
+  readonly reach: number
 }
 
 function pointSamples(mark: LineMark | SeriesMark, context: Sampling): readonly TimeSample[] {
@@ -303,8 +347,15 @@ export function timeSamples(
   if (!x || !y || x.scale.kind !== 'time' || !isTimeSampled(mark)) return undefined
   const time = Number(x.invert(context.point.x))
   if (!Number.isFinite(time)) return undefined
-  const precision = Math.abs(Number(x.invert(context.point.x + POINTER_PRECISION)) - time)
-  const sampling: Sampling = { ...context, x, y, time, precision }
+  const duration = (px: number) => Math.abs(Number(x.invert(context.point.x + px)) - time)
+  const sampling: Sampling = {
+    ...context,
+    x,
+    y,
+    time,
+    precision: duration(POINTER_PRECISION),
+    reach: duration(END_REACH),
+  }
   if (isBarMark(mark) || isStackedAreaMark(mark)) return compositeSamples(mark, sampling)
   if (isEnsembleMark(mark)) return ensembleSamples(mark, sampling)
   return pointSamples(mark, sampling)

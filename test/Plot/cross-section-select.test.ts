@@ -500,7 +500,7 @@ describe('cross-section select plugin', () => {
         xValues: values.map((_, index) => from + index),
         yValues: values,
         digits: 1,
-        stroke: id === 'b' ? '#d55e00' : '#1677a6',
+        stroke: { b: '#d55e00', middle: '#009e73', low: '#cc79a7' }[id] ?? '#1677a6',
       })
     const summary = (interaction: ReturnType<typeof crossSectionSelect>) =>
       interaction.currentData.get().map(({ id, data, ended }) => [id, data.x, data.y, !!ended])
@@ -620,11 +620,11 @@ describe('cross-section select plugin', () => {
         expect(texts).toEqual([['9.0'], ['38.0 · at 5'], ['30.0', '18.0', '8.0', 'at 3']])
         const box = entries(plot)[2]
         expect(box.querySelectorAll('[data-cross-section-time]')).toHaveLength(1)
-        // Each value has the color of its series, also when the text itself has not.
+        // Text of ended series is muted, so each row has a mark in the color of its own series.
         const colors = [...box.querySelectorAll('[data-cross-section-swatch]')].map((swatch) =>
           swatch.getAttribute('stroke'),
         )
-        expect(colors).toHaveLength(3)
+        expect(colors).toEqual(['#1677a6', '#009e73', '#cc79a7'])
         const background = box.querySelector('rect')!.getBoundingClientRect()
         for (const text of box.querySelectorAll('text')) {
           const rect = text.getBoundingClientRect()

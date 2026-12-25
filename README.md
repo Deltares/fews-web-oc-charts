@@ -363,6 +363,9 @@ series has one at the pointer's time:
   uses the values on either side of the pointer, however far apart.
 - A bar and the step of an ensemble step curve are current over the time they are drawn.
 - A sample within half a pixel of the pointer always counts.
+- The first and last value, or a lone one, also count up to 4 pixels outside the series,
+  about the radius of a marker, but never more than half a step. `ownX` has the time of
+  the value there when it reads differently from the header.
 
 `missing` sets what happens with a series without a value:
 
