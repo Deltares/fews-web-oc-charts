@@ -102,35 +102,57 @@ export interface PluginHost {
 }
 
 interface MountedPlugin {
+  /** What the plugin draws over the plot. */
+  readonly layers: readonly Element[]
   readonly scope: ReactiveScope
   readonly releases: Set<() => void>
   destroy?(): void
 }
 
+const layerName = (layer: Element) => layer.getAttribute('data-layer')
+
+/** The layers from bottom to top, given those of all plugins in the order of the plugins. */
+function paintOrder(layers: readonly Element[]): readonly Element[] {
+  let order = [...layers]
+  const first = (name: string) => order.find((layer) => layerName(layer) === name)
+  const putBelow = (names: readonly string[], top: Element | undefined) => {
+    if (!top) return
+    const isAbove = (layer: Element, index: number) =>
+      index > order.indexOf(top) && names.includes(layerName(layer)!)
+    const moved = order.filter(isAbove)
+    const rest = order.filter((layer) => !moved.includes(layer))
+    const index = rest.indexOf(top)
+    order = [...rest.slice(0, index), ...moved, ...rest.slice(index)]
+  }
+  // Mouseover callouts must cover persistent guides and their labels.
+  putBelow(
+    ['cross-section-select', 'current-time', 'time-markers', 'time-marker-labels'],
+    first('crosshair'),
+  )
+  // The labels of markers interrupt the line of now, which itself covers the marker lines.
+  const labels = first('time-marker-labels')
+  if (labels) {
+    putBelow(['time-marker-labels'], first('cross-section-select'))
+    putBelow(['current-time'], labels)
+    putBelow(['time-markers'], first('current-time') ?? labels)
+  }
+  return order
+}
+
 /**
- * SVG paints in DOM order, and that may not depend on the order of the plugins. Only layers in the
+ * SVG paints in DOM order, and that may not depend on when a plugin was added. Only layers in the
  * wrong place are moved, because moving one ends a drag that starts in it.
  */
-function orderGuides(plot: SVGSVGElement) {
-  const layers = (...names: string[]) => [
-    ...plot.querySelectorAll(names.map((name) => `:scope > [data-layer="${name}"]`).join()),
-  ]
-  const putBelow = (sections: readonly Element[], top: Element | undefined) => {
-    for (const section of sections) {
-      if (top && top.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING) {
-        top.before(section)
-      }
+function orderLayers(plot: SVGSVGElement, layers: readonly Element[]) {
+  // A legend over the plot covers everything else.
+  const legend = plot.querySelector(':scope > [data-layer="legend"]')
+  const order = [...paintOrder(layers), ...(legend ? [legend] : [])]
+  for (let index = order.length - 2; index >= 0; index -= 1) {
+    const next = order[index + 1]
+    if (next.compareDocumentPosition(order[index]) & Node.DOCUMENT_POSITION_FOLLOWING) {
+      next.before(order[index])
     }
   }
-  const markers = ['time-markers', 'time-marker-labels']
-  // Mouseover callouts must cover persistent guides and their labels.
-  putBelow(layers('cross-section-select', 'current-time', ...markers), layers('crosshair').at(0))
-  // The labels of markers interrupt the line of now, which itself covers the marker lines.
-  const labels = layers('time-marker-labels').at(0)
-  if (!labels) return
-  putBelow([labels], layers('cross-section-select').at(0))
-  putBelow(layers('current-time'), labels)
-  putBelow(layers('time-markers'), layers('current-time').at(0) ?? labels)
 }
 
 export function createPluginHost(
@@ -140,7 +162,7 @@ export function createPluginHost(
   const mounted = new Map<PlotPlugin, MountedPlugin>()
   const inspections = new Map<CrosshairHandle, ComputedSignal<CrosshairInspection>>()
 
-  function uninstall(entry: MountedPlugin) {
+  function uninstall(entry: Omit<MountedPlugin, 'layers'>) {
     try {
       entry.destroy?.()
     } finally {
@@ -198,9 +220,14 @@ export function createPluginHost(
         return release
       },
     }
+    const before = new Set(shared.element.children)
     try {
       const installed = findPluginDefinition(plugin)!.install(plugin, context)
-      return { scope, releases, destroy: installed.destroy?.bind(installed) }
+      const layers = [...shared.element.children].filter(
+        // The tint lies below the plot, and the legend moves itself in and out of the plot.
+        (node) => !before.has(node) && !['future-tint', 'legend'].includes(layerName(node)!),
+      )
+      return { scope, releases, layers, destroy: installed.destroy?.bind(installed) }
     } catch (error) {
       uninstall({ scope, releases })
       throw error
@@ -224,7 +251,10 @@ export function createPluginHost(
       for (const plugin of plugins) {
         if (!mounted.has(plugin)) mounted.set(plugin, install(plugin))
       }
-      orderGuides(shared.element)
+      orderLayers(
+        shared.element,
+        plugins.flatMap((plugin) => mounted.get(plugin)!.layers),
+      )
     },
     dispose() {
       const entries = [...mounted.values()].reverse()
