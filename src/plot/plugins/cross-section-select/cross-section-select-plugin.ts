@@ -1,23 +1,21 @@
 import { registerPlugin } from '../plugins.js'
 import type { OptionPatch } from '../../../core/options.js'
 import { precisionFixed } from 'd3-format'
-import { reactive, track } from '../../../core/runtime.js'
+import { reactive } from '../../../core/runtime.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
-import {
-  scaleStatus,
-  type ScaleBinding,
-  type ScaleHandle,
-  type ScaleKind,
-} from '../../../scales/scale.js'
+import { scaleStatus, type ScaleBinding, type ScaleKind } from '../../../scales/scale.js'
 import type { PluginDefinition, PlotContext } from '../plugin-definition.js'
 import {
   isCrossSectionMark,
   isCrossSectionSelectHandle,
   notifyCrossSectionChange,
-  publishCrossSectionData,
+  noResult,
+  connectCrossSection,
+  type CrossSectionResult,
   validateCrossSectionSelectUpdates,
   type CrossSectionMark,
   type CrossSectionPoint,
+  type CrossSectionSample,
   type CrossSectionSelectHandle,
   type CrossSectionSelectOptions,
   crossSectionSelect as createCrossSectionSelectHandle,
@@ -29,7 +27,9 @@ import { svgElement } from '../../rendering/svg.js'
 import { applyFont } from '../../../theme/theme.js'
 import { plotLabelBoxes } from '../label-boxes.js'
 import { renderCrossSectionLabels } from './cross-section-labels.js'
-import { nearbySample } from './missing-values.js'
+import { pointSampleAt, type RowSample } from '../../interaction/time-sampling.js'
+import { markDefinition } from '../../marks/marks.js'
+import { isTooltipMark, markName } from '../tooltip/tooltip-model.js'
 
 interface CrossSectionValidationContext {
   readonly marks: readonly object[]
@@ -144,63 +144,51 @@ function firstAtOrAfter(value: number, length: number, xAt: ValueAt) {
 const finite = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value)
 
-/** The point at or after the selection, else the last one, stepping back past missing values. */
-function steppedSample(
-  low: number,
-  length: number,
-  xAt: ValueAt,
-  yAt: ValueAt,
-): Sample | undefined {
-  let index = Math.min(low, length - 1)
-  if (index < 0) return undefined
-  let yValue = yAt(index)
-  if (!finite(yValue)) {
-    for (let candidate = index - 1; candidate >= 0; candidate -= 1) {
-      const previous = yAt(candidate)
-      if (finite(previous)) {
-        index = candidate
-        yValue = previous
-        break
-      }
-    }
-  }
-  return { index, xValue: xAt(index), yValue }
-}
-
-/** The sample to show when a value must be near the selection to count as current. */
-function presentSample(
-  value: number,
+/** What the plot shows: the sample itself, or one that stands in for a missing value. */
+function drawnSample(
+  { index, last, state }: RowSample,
   low: number,
   points: ReturnType<typeof markValues>,
-  options: Readonly<CrossSectionSelectOptions>,
-  interpolate: () => Sample | undefined,
+  { interpolate, missing }: Readonly<CrossSectionSelectOptions>,
+  onLine: () => Sample | undefined,
 ): Sample | undefined {
-  const { current, last } = nearbySample(value, low, points, options.tolerance)
-  const at = (index: number) => ({ index, xValue: points.xAt(index), yValue: points.yAt(index) })
-  if (current !== undefined) {
-    const sample = options.interpolate ? interpolate() : at(current)
-    if (sample && finite(sample.yValue)) return sample
+  const at = (row: number): Sample => ({
+    index: row,
+    xValue: points.xAt(row),
+    yValue: points.yAt(row),
+  })
+  if (missing === 'last') {
+    if (interpolate) return onLine()
+    // The point at or after the selection, else the last one, stepping back past missing values.
+    const row = Math.min(low, points.length - 1)
+    if (row >= 0 && finite(points.yAt(row))) return at(row)
+    return last === undefined ? undefined : at(last)
   }
-  return options.missing === 'ended' && last !== undefined
-    ? { ...at(last), ended: true }
-    : undefined
+  if (index !== undefined) {
+    const sample = interpolate ? onLine() : undefined
+    return finite(sample?.yValue) ? sample : at(index)
+  }
+  return missing === 'ended' && state === 'ended' ? { ...at(last!), ended: true } : undefined
 }
 
-/** Whether the sample is numeric and drawable on the mark's scales. */
-function drawable(
-  sample: Sample,
+type NumericSample = Sample & { readonly xValue: number; readonly yValue: number }
+
+/** Whether the sample is numeric and has a place on the mark's scales. */
+function projectable(
+  sample: Sample | undefined,
   xScale: ScaleBinding,
   yScale: ScaleBinding,
-): sample is Sample & {
-  readonly xValue: number
-  readonly yValue: number
-} {
+): sample is NumericSample {
+  if (!sample) return false
   const { xValue, yValue } = sample
   if (!finite(yValue) || typeof xValue !== 'number') return false
   if (xScale.scale.kind === 'log' && xValue <= 0) return false
-  if (yScale.scale.kind === 'log' && yValue <= 0) return false
-  const domain = yScale.scale.domain.get()
-  return yValue >= Number(domain[0]) && yValue <= Number(domain[1])
+  return yScale.scale.kind !== 'log' || yValue > 0
+}
+
+function inDomain(value: number, { scale }: ScaleBinding) {
+  const domain = scale.domain.get()
+  return value >= Number(domain[0]) && value <= Number(domain[1])
 }
 
 /** The label text: `formatValue`, else the mark's `digits` or a precision from the y domain. */
@@ -228,57 +216,82 @@ function labelText(
   return text
 }
 
-function pointFor(
+interface FoundSample {
+  readonly sample: CrossSectionSample
+  /** Undefined when nothing is drawn for the series. */
+  readonly point: CrossSectionPoint | undefined
+}
+
+/** Finds what a series has at the selection; undefined for a hidden series. */
+function findSample(
   mark: CrossSectionMark,
   value: number,
+  inView: boolean,
   context: PlotContext,
   options: Readonly<CrossSectionSelectOptions>,
-): CrossSectionPoint | undefined {
-  if (isSeriesMark(mark)) {
-    mark.options.get()
-    if (!mark.visible) return undefined
-    track(mark.data.version)
-  }
+): FoundSample | undefined {
   const xScale = context.scales[mark.x]
   const yScale = context.scales[mark.y]
   if (!xScale || !yScale) return undefined
+  // The same rule as in the tooltip, so that they never say different things about a series.
+  const nearby = pointSampleAt(mark, value, { x: xScale, y: yScale }, options.tolerance)
+  if (!nearby) return undefined
   const points = markValues(mark)
   const { length, xAt, yAt } = points
   const low = firstAtOrAfter(value, length, xAt)
-  const interpolate = () => {
+  const sample = drawnSample(nearby, low, points, options, () => {
     if (low >= length) return undefined
     const logY = yScale.scale.kind === 'log'
     return interpolated(value, low, xAt, yAt, (x) => xScale.project(x), logY)
-  }
-  let sample: Sample | undefined
-  if (options.missing !== 'last') sample = presentSample(value, low, points, options, interpolate)
-  else if (options.interpolate) sample = interpolate()
-  else sample = steppedSample(low, length, xAt, yAt)
-  if (!sample || !drawable(sample, xScale, yScale)) return undefined
-  if (sample.ended) {
-    // The end of the series can be scrolled out of view, unlike the selection itself.
-    const domain = xScale.scale.domain.get()
-    if (sample.xValue < Number(domain[0]) || sample.xValue > Number(domain[1])) return undefined
-  }
-  const markId = isLineMark(mark) ? mark.id : mark.options.get().resolved.id
-  return Object.freeze({
-    id: markId,
-    mark,
-    index: sample.index,
-    x: xScale.project(sample.xValue),
-    y: yScale.project(sample.yValue),
-    value: labelText(mark, sample, yScale, options.formatValue),
-    data: Object.freeze({ x: sample.xValue, y: sample.yValue }),
-    ...(sample.ended && { ended: true }),
   })
+  const found = projectable(sample, xScale, yScale) ? sample : undefined
+  const { state } = nearby
+  const text = found && labelText(mark, found, yScale, options.formatValue)
+  // The end of the series can be scrolled out of view, unlike the selection itself.
+  const shown =
+    inView &&
+    found !== undefined &&
+    inDomain(found.yValue, yScale) &&
+    (!found.ended || inDomain(found.xValue, xScale))
+  const id = isLineMark(mark) ? mark.id : mark.options.get().resolved.id
+  const outside = { ended: nearby.last, notStarted: nearby.next, value: undefined, gap: undefined }
+  const end = outside[state]
+  return {
+    sample: Object.freeze({
+      id,
+      name: nameOf(mark, context),
+      mark,
+      state,
+      x: found?.xValue ?? (end === undefined ? undefined : Number(xAt(end))),
+      y: found?.yValue,
+      value: text,
+      shown,
+    }),
+    point: shown
+      ? Object.freeze({
+          id,
+          mark,
+          index: found.index,
+          x: xScale.project(found.xValue),
+          y: yScale.project(found.yValue),
+          value: text!,
+          data: Object.freeze({ x: found.xValue, y: found.yValue }),
+          ...(found.ended && { ended: true }),
+        })
+      : undefined,
+  }
 }
 
-/** Whether the value lies in the domain; a time scale without data has none that counts. */
-function isShown(value: number, scale: ScaleHandle) {
-  const [start, end] = scale.domain.get().map(Number)
-  if (scale.kind === 'time' && scaleStatus(scale).empty.get()) return false
-  return value >= start && value <= end
+/** The name that a tooltip without own `marks` shows. */
+function nameOf(mark: CrossSectionMark, context: PlotContext) {
+  const marks = context.options.get().resolved.marks.filter(isTooltipMark)
+  const legend = markDefinition(mark).legend?.(mark, context.theme.get())
+  return markName(mark, marks.indexOf(mark), legend)
 }
+
+/** Whether a value has a place on the scale; a time scale without data has no meaningful one. */
+const hasPlace = ({ scale }: ScaleBinding) =>
+  scale.kind !== 'time' || !scaleStatus(scale).empty.get()
 
 function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: PlotContext) {
   const guide = svgElement('g', {
@@ -342,6 +355,36 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
     labelLayer.replaceChildren()
   }
 
+  function findResult(): CrossSectionResult {
+    const options = handle.options.get().resolved
+    const value = handle.value.get()
+    const xBinding = binding()
+    if (value === undefined || !xBinding || !hasPlace(xBinding)) return noResult
+    const inView = inDomain(value, xBinding)
+    const found = marksForRender(options, context.options.get().resolved.marks)
+      .map((mark) => findSample(mark, value, inView, context, options))
+      .filter((item) => item !== undefined)
+    return Object.freeze({
+      points: Object.freeze(found.map(({ point }) => point).filter((point) => point !== undefined)),
+      samples: Object.freeze(found.map(({ sample }) => sample)),
+    })
+  }
+
+  let lastResult = noResult
+  /** A failing formatter is kept, so that only drawing reports it. */
+  const found = context.scope.run(() =>
+    reactive.computed<{ readonly result: CrossSectionResult; readonly error?: Error }>(() => {
+      // A plot that does not draw keeps what it shows.
+      if (context.suspended.get()) return { result: lastResult }
+      try {
+        lastResult = findResult()
+        return { result: lastResult }
+      } catch (error) {
+        return { result: noResult, error: error as Error }
+      }
+    }),
+  )
+
   function render() {
     if (context.suspended.get()) return
     const options = handle.options.get().resolved
@@ -350,21 +393,17 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
     const plot = context.regions.get().plot
     const size = context.size.get()
     const theme = context.theme.get()
-    if (value === undefined || !xBinding || !isShown(value, xBinding.scale)) {
+    const { result, error } = found.get()
+    if (error) throw error
+    if (value === undefined || !xBinding || !hasPlace(xBinding) || !inDomain(value, xBinding)) {
       hide()
-      publishCrossSectionData(handle, Object.freeze([]))
       return
     }
-
     const x = xBinding.project(value)
-    const marks = marksForRender(options, context.options.get().resolved.marks)
-    const points = marks
-      .map((mark) => pointFor(mark, value, context, options))
-      .filter((point) => point !== undefined)
+    const { points } = result
     const labelBoxes = plotLabelBoxes(context.element)
     const now = labelBoxes.now.get()
     const obstacles = [...(now?.fixed ? [now.box] : []), ...labelBoxes.markers.get()]
-    publishCrossSectionData(handle, Object.freeze(points))
 
     guide.removeAttribute('display')
     const bottom = plot.y + plot.height
@@ -495,12 +534,18 @@ function installCrossSectionSelect(handle: CrossSectionSelectHandle, context: Pl
     current,
   )
   current()
+  const disconnect = connectCrossSection(handle, {
+    get: () => found.get().result,
+    get version() {
+      return found.version
+    },
+  })
   context.scope.run(() => reactive.effect(render))
   return {
     destroy() {
       finish()
       stopValidation()
-      publishCrossSectionData(handle, Object.freeze([]))
+      disconnect()
       plotLabelBoxes(context.element).selectedTime.set(undefined)
       guide.remove()
     },

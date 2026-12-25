@@ -84,6 +84,8 @@ export type {
   CrossSectionMarkFilter,
   CrossSectionMissing,
   CrossSectionPoint,
+  CrossSectionSample,
+  CrossSectionSampleState,
   CrossSectionSelectHandle,
   CrossSectionSelectOptions,
   CrossSectionValueContext,
@@ -114,6 +116,7 @@ export type {
   TooltipPlacementPosition,
   TooltipDetail,
   TooltipDetailKey,
+  TooltipEntryComparator,
   TooltipEntryContext,
   TooltipEntryFormatter,
   TooltipEntryKind,
@@ -125,7 +128,10 @@ export type {
   TooltipLayout,
   TooltipMissingContext,
   TooltipMissingFormatter,
+  TooltipMoreContext,
+  TooltipMoreFormatter,
   TooltipSampleState,
+  TooltipSortContext,
 } from './plot/plugins/tooltip/tooltip.js'
 export type { MarkHit } from './plot/marks/mark-definition.js'
 export type { PointHit } from './plot/interaction/point-hit-testing.js'

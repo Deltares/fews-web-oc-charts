@@ -377,6 +377,50 @@ describe('cross-section select plugin', () => {
     }
   })
 
+  test.each([
+    [12, 400],
+    [30, 300],
+    [30, 900],
+  ])(
+    'keeps the labels of %i lines in the order of their points (height %i)',
+    async (count, height) => {
+      // The last lines are close together near the top, the others far apart or equal.
+      const values = Array.from({ length: count }, (_, k) =>
+        k % 3 === 0 ? 38 - k * 0.1 : ((k * 7) % count) * (20 / count) + (k % 2),
+      )
+      values[4] = values[1]
+      const interaction = crossSectionSelect(5, undefined, { x: 't' })
+      const { plot } = await setup(interaction, {
+        height,
+        marks: values.map((value, k) =>
+          line({ id: `line-${k}`, x: 't', y: 'q', xValues: [0, 5, 10], yValues: [10, value, 10] }),
+        ),
+      })
+      const region = plot.regions.get().plot
+      for (const selected of [5, 9.9]) {
+        interaction.setValue(selected)
+        await frame()
+        const boxes = [...plot.element.querySelectorAll('[data-cross-section-entry]')]
+          .map((entry) => ({
+            id: entry.querySelector<SVGElement>('[data-cross-section-label]')!.dataset
+              .crossSectionLabel,
+            top: Number(/ ([\d.]+)\)/.exec(entry.getAttribute('transform')!)![1]),
+            height: Number(entry.querySelector('rect')!.getAttribute('height')),
+          }))
+          .sort((a, b) => a.top - b.top)
+        const expected = [...interaction.currentData.get()].sort((a, b) => a.y - b.y)
+        expect(boxes.map(({ id }) => id)).toEqual(expected.map(({ id }) => id))
+        expect(boxes[0].top).toBeGreaterThanOrEqual(region.y)
+        const last = boxes.at(-1)!
+        expect(last.top + last.height).toBeLessThanOrEqual(region.y + region.height + 0.01)
+        if (count * (last.height + 4) > region.height) continue
+        for (const [index, box] of boxes.slice(1).entries()) {
+          expect(box.top - boxes[index].top).toBeGreaterThanOrEqual(box.height + 3.99)
+        }
+      }
+    },
+  )
+
   test('does not let selector dragging start pan or brush gestures', async () => {
     const interaction = crossSectionSelect(5, undefined, { x: 't', draggable: true })
     const brushSelection = brush({ mode: 'x', modifier: ModifierKey.None })
@@ -557,6 +601,9 @@ describe('cross-section select plugin', () => {
       expect(summary(interaction)).toEqual([['a', 5, 15, false]])
       interaction.setValue(2)
       await frame()
+      expect(summary(interaction)).toEqual([['a', 1, 11, false]])
+      interaction.setValue(3)
+      await frame()
       expect(summary(interaction)).toEqual([['a', 4, 14, false]])
     })
 
@@ -569,7 +616,11 @@ describe('cross-section select plugin', () => {
       const marks = [hourly('a', 0, [10, 12, NaN, 14, 16])]
       await setup(interaction, { marks })
       expect(summary(interaction)).toEqual([['a', 0.5, 11, false]])
-      interaction.setValue(1.5)
+      // Beside a missing value there is no line; the nearest value counts, like in the tooltip.
+      interaction.setValue(1.4)
+      await frame()
+      expect(summary(interaction)).toEqual([['a', 1, 12, false]])
+      interaction.setValue(1.8)
       await frame()
       expect(summary(interaction)).toEqual([])
       interaction.setValue(4)
