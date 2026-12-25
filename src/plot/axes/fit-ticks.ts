@@ -7,6 +7,8 @@ const MIN_LINE_GAP = 2
 const DAY = 86_400_000
 /** Steps of days that d3 and the calendar ticks skip, between two days and a week. */
 const DAY_STEPS = [3, 4]
+/** How much smaller than a remembered step a step still counts as the same: months differ. */
+const SAME_STEP = 0.9
 
 export interface AxisTickLabel {
   value: ScaleValue
@@ -22,8 +24,35 @@ export interface TickFitting {
   readonly measure: (text: string) => number
   lineHeight: number
   labelAngle?: number
-  /** For time scales: the calendar day of a value, counted from 1970 in the time zone. */
-  dayNumber?: (value: ScaleValue) => number
+  /** For time scales that span a few days or more. */
+  days?: {
+    /** A tick at every midnight of the domain. */
+    readonly ticks: () => readonly AxisTickLabel[]
+    /** The calendar day of a value, counted from 1970 in the time zone. */
+    readonly number: (value: ScaleValue) => number
+  }
+  /** The step that the axis took before, updated with the one it takes now. */
+  memory?: TickMemory
+}
+
+/** The step of an axis, for as long as `key` holds: its span, width and formats. */
+export interface TickMemory {
+  readonly key: string
+  step?: number
+}
+
+/** The memory of `axis`, which starts anew when `key` changes. */
+export function tickMemory<A extends object>(
+  memories: WeakMap<A, TickMemory>,
+  axis: A,
+  key: string,
+): TickMemory {
+  let memory = memories.get(axis)
+  if (memory?.key !== key) {
+    memory = { key }
+    memories.set(axis, memory)
+  }
+  return memory
 }
 
 type Ticks = readonly AxisTickLabel[]
@@ -68,31 +97,42 @@ function fitted(ticks: Ticks, fitting: TickFitting): Ticks | undefined {
   return fits ? trimmed : undefined
 }
 
-/** Every third or fourth day of daily ticks, counted from a fixed day so panning is stable. */
-function* dayMultiples(ticks: Ticks, step: number, dayNumber: (value: ScaleValue) => number) {
-  for (const days of DAY_STEPS) {
-    if (days % step === 0) yield ticks.filter(({ value }) => dayNumber(value) % days === 0)
-  }
+/** The typical distance between ticks, which is infinite for fewer than two. */
+function stepOf(ticks: Ticks) {
+  const values = ticks.map(({ value }) => Number(value)).sort((a, b) => a - b)
+  const steps = values.slice(1).map((value, i) => value - values[i])
+  return steps.sort((a, b) => a - b)[Math.floor(steps.length / 2)] ?? Infinity
+}
+
+/** Every nth day of daily ticks, counted from a fixed day so panning is stable. */
+function* dayMultiples(
+  daily: Ticks,
+  number: (value: ScaleValue) => number,
+  steps: readonly number[],
+) {
+  for (const step of steps) yield daily.filter(({ value }) => number(value) % step === 0)
 }
 
 /** Ticks at ever larger regular steps. */
 function* coarser(first: Ticks, fitting: TickFitting) {
-  const { count, dayNumber } = fitting
-  let daily: { ticks: Ticks; step: number } | undefined
-  for (let next = count; next > 0; next -= 1) {
-    const ticks = next === count ? first : fitting.ticks(next)
-    const days =
-      ticks.length > 1 ? (Number(ticks[1].value) - Number(ticks[0].value)) / DAY : Number.NaN
-    const pastDays = Number.isNaN(days) || days >= 2.5
-    if (dayNumber && daily && pastDays) {
-      yield* dayMultiples(daily.ticks, daily.step, dayNumber)
-      daily = undefined
-    } else if (dayNumber && days > 0.9 && days < 2.1) {
-      daily ??= { ticks, step: Math.round(days) }
+  const { count, days } = fitting
+  // The tick sets skip the steps between two days and a week.
+  const daily = days && stepOf(first) < 4.5 * DAY ? days.ticks() : undefined
+  let pending = daily
+  for (let next = count - 1; next > 0; next -= 1) {
+    const ticks = fitting.ticks(next)
+    if (pending && stepOf(ticks) > 4.5 * DAY) {
+      yield* dayMultiples(pending, days!.number, DAY_STEPS)
+      pending = undefined
     }
-    if (next < count) yield ticks
+    yield ticks
   }
-  if (dayNumber && daily) yield* dayMultiples(daily.ticks, daily.step, dayNumber)
+  if (pending) yield* dayMultiples(pending, days!.number, DAY_STEPS)
+  // Longer steps, for where a week leaves a single label.
+  if (daily) {
+    const longer = daily.map((_, i) => i + 1).filter((step) => step > 4)
+    yield* dayMultiples(daily, days!.number, longer)
+  }
 }
 
 /** Leaves out every label that would touch the one before it. */
@@ -114,14 +154,29 @@ function thinned(ticks: Ticks, fitting: TickFitting): Ticks {
 /**
  * The ticks of a horizontal axis, at the first regular step at which the labels keep their
  * distance: the requested count when it fits, and fewer when the plot is too narrow for it.
+ * A coarser step with a single label is only taken when no step leaves two. With a `memory`,
+ * the axis does not return to a finer step, so that labels don't jump while panning.
  */
 export function fitTickLabels(fitting: TickFitting): Ticks {
-  const first = fitting.ticks(fitting.count)
-  const unchanged = fitted(first, fitting)
-  if (unchanged) return unchanged
-  for (const ticks of coarser(first, fitting)) {
-    const result = ticks.length ? fitted(ticks, fitting) : undefined
-    if (result) return result
+  const { memory } = fitting
+  const smallest = (memory?.step ?? 0) * SAME_STEP
+  const accept = (ticks: Ticks) =>
+    ticks.length && stepOf(ticks) >= smallest ? fitted(ticks, fitting) : undefined
+  const take = (ticks: Ticks, result: Ticks) => {
+    const step = stepOf(ticks)
+    if (memory && Number.isFinite(step)) memory.step = step
+    return result
   }
-  return thinned(first, fitting)
+
+  const first = fitting.ticks(fitting.count)
+  const unchanged = accept(first)
+  if (unchanged) return take(first, unchanged)
+  let single: Ticks | undefined
+  for (const ticks of coarser(first, fitting)) {
+    const result = accept(ticks)
+    if (!result) continue
+    if (result.length > 1) return take(ticks, result)
+    single ??= result
+  }
+  return single ?? thinned(first, fitting)
 }

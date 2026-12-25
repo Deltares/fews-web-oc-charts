@@ -303,9 +303,9 @@ export function formatZonedTickLabels(
   locale: string,
   ticks: readonly number[],
   domain: readonly number[],
-  count: number,
+  count: number | 'day',
 ): readonly ZonedTickLabels[] {
-  const interval = intervalFor(domain[1] - domain[0], count)
+  const interval = count === 'day' ? { unit: count } : intervalFor(domain[1] - domain[0], count)
   const dateTime = (options: Intl.DateTimeFormatOptions) =>
     new Intl.DateTimeFormat(locale, { timeZone, ...options })
   const { primaryOptions, secondaryOptions } = tickLabelOptions(interval.unit)

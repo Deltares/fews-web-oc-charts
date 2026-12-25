@@ -47,6 +47,7 @@ import { validatePlotUpdates } from '../core/plot-checks.js'
 import { observeSize } from './resize.js'
 import { observeVisibility } from './visibility.js'
 import { svgElement, renderAxes, renderPolarAxes, axisTickLabels } from './axes/render-axes.js'
+import type { TickMemory } from './axes/fit-ticks.js'
 import { arc } from 'd3-shape'
 import { projectPolarPoint } from './coordinates/polar-geometry.js'
 import { watchCanvasPixelRatio } from './rendering/render-composite-canvas.js'
@@ -379,6 +380,7 @@ function createPlotInternal(
   let alignment: { group: AlignGroup; member: ReturnType<typeof connectAlignGroup> } | undefined
   const measurer = createTextMeasurer()
   const axisWidths = new Map<AxisHandle, { version: number; thickness: number }>()
+  const tickMemories = new WeakMap<AxisHandle, TickMemory>()
   const insetWidths = new Map<AxisHandle, number>()
   const axisValidators = new Map<AxisHandle, () => void>()
   const scaleBindings = createScaleBindings({
@@ -685,9 +687,13 @@ function createPlotInternal(
 
   const insetThickness = (axis: AxisHandle) => axisWidths.get(axis)?.thickness ?? 0
 
-  function measureTickLabel({ fonts: { tick } }: ThemeTokens) {
+  function axisMeasures({ fonts: { tick } }: ThemeTokens) {
     const font = canvasFont(tick)
-    return (text: string) => measurer.measure(text, font, tick.variantNumeric)
+    return {
+      thickness: insetThickness,
+      label: (text: string) => measurer.measure(text, font, tick.variantNumeric),
+      memories: tickMemories,
+    }
   }
 
   function layoutMargins(
@@ -899,10 +905,15 @@ function createPlotInternal(
     })
     if (!changed) return
     renderLayout(current, tokens)
-    renderAxes(axesLayer, gridLayer, current.axes, scaleBindings.scales, regions.get(), tokens, {
-      thickness: insetThickness,
-      label: measureTickLabel(tokens),
-    })
+    renderAxes(
+      axesLayer,
+      gridLayer,
+      current.axes,
+      scaleBindings.scales,
+      regions.get(),
+      tokens,
+      axisMeasures(tokens),
+    )
   }
 
   function renderAxesForCurrent(current: PlotOptions, tokens: ThemeTokens) {
@@ -930,10 +941,15 @@ function createPlotInternal(
       return
     }
 
-    renderAxes(axesLayer, gridLayer, current.axes, scaleBindings.scales, regions.get(), tokens, {
-      thickness: insetThickness,
-      label: measureTickLabel(tokens),
-    })
+    renderAxes(
+      axesLayer,
+      gridLayer,
+      current.axes,
+      scaleBindings.scales,
+      regions.get(),
+      tokens,
+      axisMeasures(tokens),
+    )
     adjustInsetMargins(current, tokens)
   }
 
