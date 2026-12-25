@@ -5,8 +5,6 @@ import type { AxisOptions } from './axis.js'
 const MIN_GAP = 8
 /** The smallest space between two tick labels above each other. */
 const MIN_LINE_GAP = 2
-/** The height of a line of text, as a part of its font size. */
-const LINE_HEIGHT = 1.2
 const DAY = 86_400_000
 /** Steps of days that d3 and the calendar ticks skip, between two days and a week. */
 const DAY_STEPS = [3, 4]
@@ -49,7 +47,7 @@ export function labelLines(
 ): Pick<TickFitting, 'lineHeight' | 'labelAngle' | 'regular'> {
   const horizontal = position === 'top' || position === 'bottom'
   return {
-    lineHeight: horizontal ? fontSize : fontSize * LINE_HEIGHT,
+    lineHeight: fontSize,
     labelAngle: horizontal ? labelAngle : labelAngle + 90,
     regular: kind !== 'time' && kind !== 'log',
   }

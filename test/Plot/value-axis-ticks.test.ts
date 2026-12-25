@@ -71,10 +71,18 @@ const labelNodes = (plot: Plot, scale = 'q') =>
 const labels = (plot: Plot, scale?: string) =>
   labelNodes(plot, scale).map((node) => node.textContent)
 
-/** The smallest space between two labels; negative when they overlap. */
+/**
+ * The smallest space between two labels; negative when they overlap. A line of text is as high as
+ * its font size here: the box of the browser has empty space above and below it.
+ */
 function smallestGap(plot: Plot, scale?: string) {
   const boxes = labelNodes(plot, scale)
-    .map((node) => node.getBoundingClientRect())
+    .map((node) => {
+      const { top, bottom, height } = node.getBoundingClientRect()
+      const rotated = !!node.getAttribute('transform')
+      const space = rotated ? 0 : (height - Number.parseFloat(getComputedStyle(node).fontSize)) / 2
+      return { top: top + space, bottom: bottom - space }
+    })
     .sort((a, b) => a.top - b.top)
   return Math.min(Infinity, ...boxes.slice(1).map((box, i) => box.top - boxes[i].bottom))
 }
@@ -108,7 +116,7 @@ describe.each(['classic', 'default'] as const)('value axis in the %s style', (st
           const plot = await plotOf(linearScale({ domain, reverse }), { height, style })
           const name = `${domain.join()} ${reverse ? 'reversed ' : ''}${height}px`
           const count = labels(plot).length
-          if (smallestGap(plot) < 0) failures.push(`${name}: overlap`)
+          if (smallestGap(plot) < 1.5) failures.push(`${name}: overlap`)
           if (count < 2) failures.push(`${name}: ${count} labels`)
           if (domain[0] === 0 && !labels(plot).some((text) => Number(text) === 0)) {
             failures.push(`${name}: no zero`)
