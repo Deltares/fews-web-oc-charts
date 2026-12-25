@@ -149,7 +149,7 @@ function* everyNth(ticks: Ticks) {
 
 /** The ticks of a log scale that start with 1, 2 or 5, and the powers of ten. */
 function* logMultiples(ticks: Ticks) {
-  const lead = (value: ScaleValue) => Number(Number(value).toExponential(0)[0])
+  const lead = (value: ScaleValue) => Number(Number(value).toExponential(6).split('e')[0])
   for (const leads of [[1, 2, 5], [1]]) {
     yield ticks.filter(({ value }) => leads.includes(lead(value)))
   }

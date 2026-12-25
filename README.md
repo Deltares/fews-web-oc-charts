@@ -949,7 +949,7 @@ is only taken when no step leaves two. While a plot is panned the axis does not 
 step, so that the labels don't jump; a new span, width or format starts afresh. A log axis
 that has no room for all labels shows the powers of ten, or 1, 2 and 5 of each power where that
 would be a single label. In the default style it keeps all its ticks and gridlines and only leaves
-out labels.
+out labels, unless the labels that fit are at other values, such as 1.5 and 2 instead of 1.2 and 1.4.
 
 The same holds for the height of a vertical axis: in a low plot it takes fewer ticks, so that the
 lines of its labels keep at least 2 pixels between them, and `tickCount` is the most that it asks
