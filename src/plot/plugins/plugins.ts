@@ -109,7 +109,7 @@ interface MountedPlugin {
   destroy?(): void
 }
 
-const layerName = (layer: Element) => layer.getAttribute('data-layer')
+const layerName = (layer: Element) => (layer as SVGElement).dataset.layer
 
 /** The layers from bottom to top, given those of all plugins in the order of the plugins. */
 function paintOrder(layers: readonly Element[]): readonly Element[] {
@@ -117,9 +117,8 @@ function paintOrder(layers: readonly Element[]): readonly Element[] {
   const first = (name: string) => order.find((layer) => layerName(layer) === name)
   const putBelow = (names: readonly string[], top: Element | undefined) => {
     if (!top) return
-    const isAbove = (layer: Element, index: number) =>
-      index > order.indexOf(top) && names.includes(layerName(layer)!)
-    const moved = order.filter(isAbove)
+    const above = order.slice(order.indexOf(top) + 1)
+    const moved = above.filter((layer) => names.includes(layerName(layer)!))
     const rest = order.filter((layer) => !moved.includes(layer))
     const index = rest.indexOf(top)
     order = [...rest.slice(0, index), ...moved, ...rest.slice(index)]
