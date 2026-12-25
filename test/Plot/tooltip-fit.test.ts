@@ -275,6 +275,8 @@ describe('tooltip rows', () => {
       short,
       (index) => (index === 3 ? 2 : 10),
     )
+    // The mouse of the browser can be over the new plot already, at another time.
+    sortEntries.mockClear()
     await point(300, 300)
     expect(names()).toEqual(['s2', 's1', 's0', 's3'])
     expect(formatHeader).toHaveBeenLastCalledWith(
