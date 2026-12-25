@@ -8,7 +8,7 @@ import type { RuleMark } from './rule.js'
  * The width of the line inside its outline. Both together are as wide as a line without one, so
  * that a level does not look heavier for having a light color.
  */
-export const innerWidth = (strokeWidth: number) => strokeWidth / 2
+export const innerWidth = (strokeWidth: number) => strokeWidth / 3
 
 /** The color of a rule, and that of its outline when the line needs one. */
 export function ruleColors(mark: RuleMark, tokens: ThemeTokens) {

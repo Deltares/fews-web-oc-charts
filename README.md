@@ -1056,8 +1056,9 @@ linearScale({
 **Bright colors.** With `colorContrast: 'auto'`, yellow becomes olive on a white plot. A rule with
 `outline: true` keeps its exact color, with or without that setting. When it has less than 3:1
 contrast, it gets an outline on both sides, in the nearest shade of the same color that does have
-3:1. The outline is part of `strokeWidth`: a quarter on each side, so that all rules look equally
-heavy. The dot at the text and the symbol in the legend have the same outline.
+3:1. The outline is part of `strokeWidth`: a third on each side, so that all rules look equally
+heavy. On a thin line the screen blends both colors, which gives less contrast; a wider line shows
+them better. The dot at the text and the symbol in the legend have the same outline.
 
 **Screen readers.** The texts are hidden from them, like all of the drawing. Give each rule a
 `label` and show the legend, or mention the values near the plot.

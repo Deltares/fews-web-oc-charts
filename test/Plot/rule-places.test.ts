@@ -312,7 +312,7 @@ test.each(['light', 'dark'] as const)(
       expect(Math.max(...widths)).toBe(1.5)
       if (widths.length > 1) {
         outlined += 1
-        expect(widths[1]).toBe(0.75)
+        expect(widths[1]).toBe(0.5)
       }
       const { symbol } = plot.legend.entries.get()[index]
       expect(
