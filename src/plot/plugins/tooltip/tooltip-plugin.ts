@@ -13,7 +13,11 @@ import {
   tooltip as createTooltipHandle,
 } from './tooltip.js'
 import { TooltipPosition } from '../../../Tooltip/tooltip.js'
-import { calculateTooltipPlacement } from '../../../Utils/tooltipPlacement.js'
+import {
+  calculateTooltipPlacement,
+  type TooltipPlacement,
+  type TooltipPlacementInput,
+} from '../../../Utils/tooltipPlacement.js'
 import { positionTooltipArrow } from '../../../Utils/tooltipArrow.js'
 import { computeTooltipModel, type TooltipEntry, type TooltipModel } from './tooltip-model.js'
 import { createLegendSwatch } from '../legend/legend-swatch.js'
@@ -27,18 +31,59 @@ const tooltipTransforms: Partial<Record<TooltipPosition, string>> = {
   [TooltipPosition.Left]: 'translate(calc(-100% - 6px), -50%)',
 }
 
+const TOOLTIP_GAP = 6
+
+function coversPointer(
+  { x, y, position }: TooltipPlacement,
+  { tooltipWidth: width, tooltipHeight: height }: PlacementInput,
+  pointer: { readonly x: number; readonly y: number },
+) {
+  let left = x - width / 2
+  let top = y - height / 2
+  if (position === TooltipPosition.Left) left = x - width - TOOLTIP_GAP
+  else if (position === TooltipPosition.Right) left = x + TOOLTIP_GAP
+  else if (position === TooltipPosition.Top) top = y - height - TOOLTIP_GAP
+  else top = y + TOOLTIP_GAP
+  return (
+    pointer.x >= left && pointer.x <= left + width && pointer.y >= top && pointer.y <= top + height
+  )
+}
+
+type PlacementInput = Omit<TooltipPlacementInput, 'preferredPosition'>
+
+/**
+ * Near an edge a large tooltip is moved back into view, and beside a snapped point it can reach
+ * the pointer. The other sides are then tried, so the pointer keeps what it points at in view.
+ */
+function uncoveredPlacement(
+  input: PlacementInput,
+  preferred: TooltipPosition,
+  pointer: { readonly x: number; readonly y: number },
+): TooltipPlacement {
+  const placements = [
+    preferred,
+    TooltipPosition.Right,
+    TooltipPosition.Left,
+    TooltipPosition.Bottom,
+    TooltipPosition.Top,
+  ].map((preferredPosition) => calculateTooltipPlacement({ ...input, preferredPosition }))
+  return placements.find((placement) => !coversPointer(placement, input, pointer)) ?? placements[0]
+}
+
 function positionTooltip(
   element: HTMLDivElement,
   context: PlotContext,
-  x: number,
-  y: number,
-  preferred: TooltipPlacementPosition,
+  { point, pointer, position: preferred }: TooltipModel,
 ) {
   const rect = context.element.getBoundingClientRect()
   const size = context.size.get()
   if (rect.width <= 0 || rect.height <= 0 || size.width <= 0 || size.height <= 0) return
-  const clientX = rect.left + (x / size.width) * rect.width
-  const clientY = rect.top + (y / size.height) * rect.height
+  const client = ({ x, y }: { readonly x: number; readonly y: number }) => ({
+    x: rect.left + (x / size.width) * rect.width,
+    y: rect.top + (y / size.height) * rect.height,
+  })
+  const anchor = client(point)
+  const mouse = client(pointer)
   const tooltipRect = element.getBoundingClientRect()
   const style = getComputedStyle(element)
   // Body zoom scales fixed-position CSS coordinates, but client rectangles are already scaled.
@@ -50,19 +95,22 @@ function positionTooltip(
     right: TooltipPosition.Right,
     top: TooltipPosition.Top,
   }
-  const position = calculateTooltipPlacement({
-    x: clientX / scaleX,
-    y: clientY / scaleY,
-    preferredPosition: preferredPosition[preferred],
+  const input = {
+    x: anchor.x / scaleX,
+    y: anchor.y / scaleY,
     containerWidth: window.innerWidth / scaleX,
     containerHeight: window.innerHeight / scaleY,
     tooltipWidth: tooltipRect.width / scaleX,
     tooltipHeight: tooltipRect.height / scaleY,
+  }
+  const position = uncoveredPlacement(input, preferredPosition[preferred], {
+    x: mouse.x / scaleX,
+    y: mouse.y / scaleY,
   })
   element.style.left = `${position.x}px`
   element.style.top = `${position.y}px`
   element.style.transform = tooltipTransforms[position.position] ?? 'translate(6px, -50%)'
-  positionTooltipArrow(element, position, clientX / scaleX, clientY / scaleY)
+  positionTooltipArrow(element, position, input.x, input.y)
 }
 
 function renderHeader(content: HTMLDivElement, header: string) {
@@ -78,6 +126,8 @@ function renderHeader(content: HTMLDivElement, header: string) {
 function renderEntry(content: HTMLDivElement, entry: TooltipEntry, columns: boolean) {
   const row = document.createElement('div')
   row.dataset.tooltipEntry = ''
+  row.dataset.tooltipState = entry.state
+  row.style.color = entry.color
   // In columns the row's cells join the content grid, so names and values align.
   row.style.display = columns ? 'contents' : 'flex'
   row.style.alignItems = 'center'
@@ -88,7 +138,6 @@ function renderEntry(content: HTMLDivElement, entry: TooltipEntry, columns: bool
   symbol.style.flex = 'none'
   const name = document.createElement('span')
   name.dataset.tooltipLabel = ''
-  name.style.color = entry.color
   name.textContent = entry.label
   const values = document.createElement('span')
   values.dataset.tooltipValues = ''
@@ -128,7 +177,7 @@ function renderTooltip(element: HTMLDivElement, context: PlotContext, model: Too
     return
   }
   element.style.visibility = 'hidden'
-  positionTooltip(element, context, model.point.x, model.point.y, model.position)
+  positionTooltip(element, context, model)
   element.style.visibility = 'visible'
   element.setAttribute('aria-hidden', 'false')
 }

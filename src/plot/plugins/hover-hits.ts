@@ -34,10 +34,18 @@ export interface HoverHit {
   readonly index: number
 }
 
-export interface HoverSelection {
+export interface HoverSelection extends HoverTarget {
+  readonly hits: readonly HoverHit[]
+}
+
+/** What the pointer inspects, before looking for hits. */
+export interface HoverTarget {
+  readonly marks: readonly HoverMark[]
+  readonly axis: 'x' | 'y' | 'xy'
+  /** Whether the pointer, and an installed crosshair, inspect this plot now. */
+  readonly active: boolean
   readonly point: { readonly x: number; readonly y: number }
   readonly inspection: CrosshairInspection | undefined
-  readonly hits: readonly HoverHit[]
 }
 
 export function isHoverMark(mark: object): mark is HoverMark {
@@ -56,23 +64,24 @@ export function isHeatmapHit(hit: MarkHit): hit is HeatmapHit {
   return 'xStart' in hit
 }
 
-/** Selects the hits under the pointer, following an installed crosshair when given. */
-export function selectHoverHits(
-  options: {
-    readonly axis: 'x' | 'y' | 'xy'
-    readonly marks?: readonly HoverMark[]
-    readonly crosshair?: CrosshairHandle
-  },
-  context: Pick<PlotContext, 'scales' | 'inspectCrosshair'>,
-  state: {
-    readonly marks: readonly object[]
-    readonly pointer: PlotPointer
-    readonly region: Readonly<Region>
-  },
-  pathContext: () => CanvasRenderingContext2D | undefined,
-): HoverSelection {
-  const { pointer, region } = state
-  const marks = options.marks ?? state.marks.filter(isHoverMark)
+export interface HoverOptions {
+  readonly axis: 'x' | 'y' | 'xy'
+  readonly marks?: readonly HoverMark[]
+  readonly crosshair?: CrosshairHandle
+}
+
+export interface HoverState {
+  readonly marks: readonly object[]
+  readonly pointer: PlotPointer
+  readonly region: Readonly<Region>
+}
+
+/** Resolves the inspected point and axis, following an installed crosshair when given. */
+export function hoverTarget(
+  options: HoverOptions,
+  context: Pick<PlotContext, 'inspectCrosshair'>,
+  { marks, pointer, region }: HoverState,
+): HoverTarget {
   const inspection = options.crosshair ? context.inspectCrosshair(options.crosshair) : undefined
   const local = { x: pointer.px + region.x, y: pointer.py + region.y }
   // A shared pointer only carries the axes it is synchronized by; the other axis falls back to the
@@ -84,19 +93,40 @@ export function selectHoverHits(
           x: inspection.axes.includes('x') ? inspection.point.x : local.x,
           y: inspection.axes.includes('y') ? inspection.point.y : local.y,
         }
-  const axis = inspection?.options.snap?.axis ?? options.axis
-  const hits =
-    pointer.inside && (!inspection || inspection.visible)
-      ? collectHits(marks, axis, (mark) => {
-          if (axis === 'xy' && inspection?.options.snap && mark !== inspection.options.snap.mark) {
-            return []
-          }
-          return inspection?.options.snap?.mark === mark
-            ? inspection.hits
-            : markHitsAt(mark, { scales: context.scales, point, axis, region, pathContext })
-        })
-      : []
-  return { point, inspection, hits }
+  return {
+    marks: options.marks ?? marks.filter(isHoverMark),
+    axis: inspection?.options.snap?.axis ?? options.axis,
+    active: pointer.inside && (!inspection || inspection.visible),
+    point,
+    inspection,
+  }
+}
+
+/** Selects the hits under the pointer, following an installed crosshair when given. */
+export function selectHoverHits(
+  options: HoverOptions,
+  context: Pick<PlotContext, 'scales' | 'inspectCrosshair'>,
+  state: HoverState,
+  pathContext: () => CanvasRenderingContext2D | undefined,
+): HoverSelection {
+  const target = hoverTarget(options, context, state)
+  const { marks, axis, point, inspection } = target
+  const snap = inspection?.options.snap
+  const hits = target.active
+    ? collectHits(marks, axis, (mark) => {
+        if (axis === 'xy' && snap && mark !== snap.mark) return []
+        return snap?.mark === mark
+          ? inspection!.hits
+          : markHitsAt(mark, {
+              scales: context.scales,
+              point,
+              axis,
+              region: state.region,
+              pathContext,
+            })
+      })
+    : []
+  return { ...target, hits }
 }
 
 /** One mark's hits at an SVG point, from its mark definition. */
@@ -140,12 +170,7 @@ export function collectHits(
 }
 
 /** Resolves the color of the hovered datum, including composite layers and heatmap cells. */
-export function markColor(
-  mark: HoverMark,
-  hit: MarkHit,
-  tokens: ThemeTokens,
-  role: 'mark' | 'text' = 'mark',
-) {
+export function markColor(mark: HoverMark, hit: MarkHit, tokens: ThemeTokens) {
   const resolve = (color: string | undefined) =>
     resolveMarkColor(
       color ??
@@ -153,7 +178,6 @@ export function markColor(
           ? tokens.accent
           : 'var(--fews-chart-accent, currentColor)'),
       tokens,
-      role,
     )
   if ('layerId' in hit && (isBarMark(mark) || isStackedAreaMark(mark))) {
     const options = mark.options.get().resolved

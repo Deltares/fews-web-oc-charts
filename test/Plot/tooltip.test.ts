@@ -534,12 +534,10 @@ describe('tooltip plugin', () => {
     expect(entries?.[0].querySelector('[data-tooltip-symbol] circle')?.getAttribute('fill')).toBe(
       '#1677a6',
     )
-    expect(entries?.[0].querySelector<HTMLElement>('[data-tooltip-label]')?.style.color).toBe(
-      'rgb(22, 119, 166)',
-    )
-    expect(entries?.[1].querySelector<HTMLElement>('[data-tooltip-label]')?.style.color).toBe(
-      'rgb(213, 94, 0)',
-    )
+    const text = getComputedStyle(node!).color
+    for (const entry of entries!) {
+      expect(getComputedStyle(entry.querySelector('[data-tooltip-label]')!).color).toBe(text)
+    }
     expect(node?.getAttribute('aria-hidden')).toBe('false')
     expect(node?.style.visibility).toBe('visible')
     expect(plot.element.getAttribute('aria-describedby')).toBe(node?.id)

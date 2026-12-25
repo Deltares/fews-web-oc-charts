@@ -87,6 +87,23 @@ function rowRectangles(
   return result
 }
 
+/** The pixels one row takes along the category axis; undefined outside a band domain. */
+export function barRowSpan(mark: BarMark, category: ScaleBinding, row: number) {
+  return categorySpan(mark, mark.options.get().resolved, category, category.range.get(), row)
+}
+
+/** The rectangles of one row, also when it lies outside the plot. */
+export function barRowRectangles(
+  mark: BarMark,
+  scales: Readonly<Record<string, ScaleBinding>>,
+  row: number,
+): readonly BarRectangle[] {
+  const options = mark.options.get().resolved
+  const span = barRowSpan(mark, scales[options.scales.x], row)
+  if (!span) return []
+  return rowRectangles(mark, options, barEndpoints(mark), scales[options.scales.y], row, span)
+}
+
 export function barRectangles(
   mark: BarMark,
   scales: Readonly<Record<string, ScaleBinding>>,

@@ -17,6 +17,7 @@ import { isEnsembleMark, type EnsembleMark } from '../../marks/ensemble/ensemble
 import type { MarkHit } from '../../marks/mark-definition.js'
 import type { EnsembleHitPart } from '../../interaction/ensemble-hit-testing.js'
 import type { ScaleValue } from '../../../scales/scale.js'
+import type { TimeSampleState } from '../../interaction/time-sampling.js'
 
 export type TooltipAxis = 'x' | 'y' | 'xy'
 export type TooltipPlacementPosition = 'bottom' | 'left' | 'right' | 'top'
@@ -98,7 +99,41 @@ export interface TooltipEntryContext {
   readonly part: Readonly<EnsembleHitPart> | undefined
   /** Threshold and probability of an `exceedance` row. */
   readonly exceedance: Readonly<{ threshold: number; probability: number }> | undefined
+  /**
+   * On a time axis, the sample's own time when it reads differently from the time in the header;
+   * otherwise undefined.
+   */
+  readonly ownX: number | undefined
 }
+
+/**
+ * What a row's series has at the inspected time: a `value`, or none because its last value is
+ * earlier (`ended`), its first is later (`notStarted`), or there is no value there (`gap`).
+ */
+export type TooltipSampleState = TimeSampleState
+
+/** A series without a value at the inspected time. */
+export interface TooltipMissingContext {
+  readonly state: Exclude<TooltipSampleState, 'value'>
+  readonly mark: TooltipMark
+  /** The mark's `label`; undefined when it has none and its name falls back to its id. */
+  readonly markLabel: string | undefined
+  /** The row's name. */
+  readonly name: string
+  /** The layer of a bar or stacked-area mark. */
+  readonly layer: { readonly id: string; readonly label: string | undefined } | undefined
+  /** The name of the time scale, e.g. to format times as its axis does. */
+  readonly scale: string
+  /** The inspected time. */
+  readonly x: number
+  /** Time of the last value before `x`; undefined when there is none. */
+  readonly lastX: number | undefined
+  /** Time of the first value after `x`; undefined when there is none. */
+  readonly nextX: number | undefined
+}
+
+/** Returns the text after the name, e.g. when the series ended, or `null` to hide the row. */
+export type TooltipMissingFormatter = (context: TooltipMissingContext) => string | null
 
 /**
  * Replaces parts of a row. Omitted fields keep their defaults; the accessible label is built
@@ -117,13 +152,20 @@ export type TooltipEntryFormatter = (
 ) => TooltipEntryOverride | null | undefined
 
 export interface TooltipHeaderContext {
-  /** The inspected x: the crosshair's x coordinate, else the first row's sample x. */
+  /**
+   * The inspected x: the crosshair's x coordinate, else the pointer's time on a time axis, else
+   * the first row's sample x.
+   */
   readonly x: ScaleValue | undefined
   readonly scale: string | undefined
   /** `x` formatted as an x coordinate would be, or '' without an x. */
   readonly defaultText: string
   /** The rows below the header, after `formatEntry`. */
-  readonly entries: readonly TooltipEntryText[]
+  readonly entries: readonly TooltipHeaderEntry[]
+}
+
+export interface TooltipHeaderEntry extends TooltipEntryText {
+  readonly state: TooltipSampleState
 }
 
 /** Returns a header line above the rows, or `undefined`/'' for none. */
@@ -162,6 +204,15 @@ export interface TooltipOptions {
    */
   maxDistance?: number
   /**
+   * What to do, inspecting along a time axis, with a series that has no value at the pointer:
+   * before its first value, after its last, or where values are missing. 'hide' leaves it out,
+   * 'show' adds a muted row with the text of `formatMissing`, and 'nearest' shows its nearest
+   * value, however far away. Default: 'hide'.
+   */
+  missing: 'hide' | 'show' | 'nearest'
+  /** Text of a row without a value, for `missing: 'show'`. Default: '–'. */
+  formatMissing?: TooltipMissingFormatter
+  /**
    * 'inline' follows each name with its details; 'columns' aligns names and right-aligns
    * details in a grid, so tabular figures line up. Default: 'inline'.
    */
@@ -193,6 +244,8 @@ const optionKeys = [
   'formatEntry',
   'formatHeader',
   'maxDistance',
+  'missing',
+  'formatMissing',
   'layout',
 ]
 
@@ -244,6 +297,9 @@ function validateLayout(options: Readonly<TooltipOptions>) {
   ) {
     throw new RangeError('tooltip.maxDistance must be a nonnegative number.')
   }
+  if (!['hide', 'show', 'nearest'].includes(options.missing)) {
+    throw new Error('tooltip.missing must be hide, show or nearest.')
+  }
   if (!['inline', 'columns'].includes(options.layout)) {
     throw new Error('tooltip.layout must be inline or columns.')
   }
@@ -256,6 +312,7 @@ function validateFormatting(options: Readonly<TooltipOptions>) {
     'formatRange',
     'formatEntry',
     'formatHeader',
+    'formatMissing',
   ] as const) {
     if (options[key] !== undefined && typeof options[key] !== 'function') {
       throw new TypeError(`tooltip.${key} must be a function.`)
@@ -310,6 +367,8 @@ export function tooltip(initial: OptionPatch<TooltipOptions> = {}): TooltipHandl
       formatEntry: undefined,
       formatHeader: undefined,
       maxDistance: undefined,
+      missing: 'hide',
+      formatMissing: undefined,
       layout: 'inline',
     }),
     validate(options) {

@@ -212,9 +212,33 @@ export function ensembleHits(
       ? nearestStep(mark, xScale, point.x)
       : stepIndexAt(store, curve, xScale.invert(point.x))
   if (index === undefined) return []
+  const hit = ensembleHitAt(mark, index, scales, point, axis)
+  return hit && hit.px >= plot.x && hit.px <= plot.x + plot.width ? [hit] : []
+}
+
+/** Tells whether anything is drawn at a row. */
+export function ensembleRowCheck(mark: EnsembleMark) {
+  const options = visibleParts(mark.options.get().resolved)
+  const statistics = ensembleStatistics(options, mark.data)
+  return (index: number) =>
+    nearestLine(statistics, options, mark.data, index, () => 0) !== undefined
+}
+
+/** The hit of one row, also outside the plot; undefined when nothing is drawn there. */
+export function ensembleHitAt(
+  mark: EnsembleMark,
+  index: number,
+  scales: Readonly<Record<string, ScaleBinding>>,
+  point: { readonly x: number; readonly y: number },
+  axis: 'x' | 'y' | 'xy',
+): EnsembleHit | undefined {
+  const options = visibleParts(mark.options.get().resolved)
+  const store = mark.data
+  const xScale = scales[mark.x]
+  const yScale = scales[mark.y]
+  const curve = options.curve
   const x = store.xAt(index)
   const px = curve === 'linear' ? xScale.project(x) : onStep(store, curve, index, xScale, point.x)
-  if (px < plot.x || px > plot.x + plot.width) return []
 
   const statistics = ensembleStatistics(options, store)
   const reported = reportedStatistics(statistics, index)
@@ -223,26 +247,24 @@ export function ensembleHits(
   const nearest = nearestLine(statistics, options, store, index, (value) =>
     Math.abs(yScale.project(value) - point.y),
   )
-  if (!nearest) return []
+  if (!nearest) return undefined
   const py = yScale.project(nearest.value)
   const dx = px - point.x
   const dy = py - point.y
   const threshold = options.exceedance ? options.exceedance.threshold : undefined
-  return [
-    Object.freeze({
-      index,
-      x,
-      y: nearest.value,
-      px,
-      py,
-      distance: axisDistance(axis, dx, dy),
-      member: nearest.member === undefined ? undefined : store.members[nearest.member],
-      parts: Object.freeze(parts),
-      statistics: Object.freeze(reported.filter(({ value }) => Number.isFinite(value))),
-      exceedance:
-        threshold === undefined
-          ? undefined
-          : Object.freeze({ threshold, probability: store.exceedance(threshold).at(index) }),
-    }),
-  ]
+  return Object.freeze({
+    index,
+    x,
+    y: nearest.value,
+    px,
+    py,
+    distance: axisDistance(axis, dx, dy),
+    member: nearest.member === undefined ? undefined : store.members[nearest.member],
+    parts: Object.freeze(parts),
+    statistics: Object.freeze(reported.filter(({ value }) => Number.isFinite(value))),
+    exceedance:
+      threshold === undefined
+        ? undefined
+        : Object.freeze({ threshold, probability: store.exceedance(threshold).at(index) }),
+  })
 }

@@ -115,8 +115,12 @@ export type {
   TooltipEntryOverride,
   TooltipEntryText,
   TooltipHeaderContext,
+  TooltipHeaderEntry,
   TooltipHeaderFormatter,
   TooltipLayout,
+  TooltipMissingContext,
+  TooltipMissingFormatter,
+  TooltipSampleState,
 } from './plot/plugins/tooltip/tooltip.js'
 export type { MarkHit } from './plot/marks/mark-definition.js'
 export type { PointHit } from './plot/interaction/point-hit-testing.js'
