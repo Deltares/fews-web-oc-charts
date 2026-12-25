@@ -3017,6 +3017,11 @@ pointer's time: a value, or none because it ended, has not started or has a gap.
 it on time axes. The labels of `crossSectionSelect` have their own rule (`missing`), because a
 selection is a chosen time and not a pointer position.
 
+**Images.** `plot/image` draws a second, temporary plot from the same handles instead of copying the
+SVG on the page, so that size, theme and label places are right for the image. Its scales are frozen
+copies, and only plugins with `imageCopy` take part. It is made and removed within one task, so it is
+never painted. Everything in the result is a presentation attribute, because of a strict CSP.
+
 ## 8. Additional improvements to consider
 
 - **Missing-value & quality flags**: render gaps, flag-based styling (FEWS flags/doubtful

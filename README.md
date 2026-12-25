@@ -991,6 +991,85 @@ font. They are part of the SVG, so they are in exported images,
 in the color they have on the page. Like the current time, they are
 hidden from screen readers: mention an important moment in the text next to the chart as well.
 
+## Exporting a plot as an image
+
+`plotToPng()` makes a PNG of what a plot shows now, and `plotToSvg()` a standalone SVG document.
+They also accept a polar or skew-T plot.
+
+```ts
+const image = {
+  title: 'Water level at Example Lock',
+  lines: ['Run: 1 January 2026 06:00', 'Time zone: UTC'],
+  unit: 'm',
+  width: 1200,
+  height: 675,
+}
+
+// Copy. Safari only allows this within the click: pass the promise, without an await before it.
+const item = new ClipboardItem({ 'image/png': plotToPng(plot, image) })
+await navigator.clipboard.write([item])
+
+// Download.
+const link = document.createElement('a')
+link.href = URL.createObjectURL(await plotToPng(plot, image))
+link.download = 'water-level.png'
+link.click()
+setTimeout(() => URL.revokeObjectURL(link.href), 10_000)
+```
+
+The image has the current domains, so a zoomed plot stays zoomed, and leaves out hidden marks. It
+includes the current time, its tint, time markers, and the selected time with its value labels. It
+leaves out the crosshair, tooltip, brush and highlight. The plot on the page does not change: it is
+not resized, and no events are sent.
+
+| Option         | Default        | Meaning                                                                             |
+| -------------- | -------------- | ----------------------------------------------------------------------------------- |
+| `width`        | plot + padding | Width of the whole image in CSS pixels.                                             |
+| `height`       | plot + header  | Height of the whole image. It grows if the header leaves the plot less than 120 px. |
+| `scale`        | `2`            | PNG only: pixels per CSS pixel.                                                     |
+| `theme`        | `light`        | `light` or `dark`, whatever the page has. `colorContrast` follows it.               |
+| `background`   | by theme       | Color of the image.                                                                 |
+| `variables`    | -              | CSS variables for the image, such as `{ '--fews-chart-accent': '#0a5' }`.           |
+| `title`        | plot title     | Title above the plot. It wraps, as do the lines and the legend.                     |
+| `lines`        | -              | Lines of text below the title. For example, the time zone of the time axis.         |
+| `legend`       | `true`         | `false`, a list of `{ label, symbol }`, or a function that makes one (see below).   |
+| `unit`         | -              | Caption directly above the plot.                                                    |
+| `crossSection` | `true`         | Whether the selected time and its value labels are in the image.                    |
+| `fonts`        | -              | Font files to embed (see below).                                                    |
+
+By default the legend has all visible marks with a `label`. A function gets all legend entries, with
+the hidden ones and in the colors of the image:
+
+```ts
+await plotToPng(plot, {
+  legend: (entries) =>
+    entries
+      .filter((entry) => entry.visibility !== 'hidden')
+      .map(({ label, symbol }) => ({ label: translate(label), symbol })),
+})
+```
+
+**Colors.** When the plot already has the wanted theme, the image uses the `--fews-chart-*` colors
+of the page. Otherwise it uses the defaults of the library. Give mark colors that come from a
+variable of the application, such as `var(--brand)`, their light value in `variables`.
+
+**Fonts.** An image cannot use the web fonts of the page. Without `fonts`, the text gets the next
+font in the `font-family` list. To embed a web font, which the page must have loaded as well:
+
+```ts
+await plotToPng(plot, { fonts: [{ family: 'Example Sans', source: '/fonts/example-sans.woff2' }] })
+```
+
+The page must be allowed to fetch it (`connect-src`). Digits do not get `tabular-nums` in an image.
+
+**Content-Security-Policy.** `'unsafe-inline'` is not needed. `plotToPng()` needs `blob:` or `data:`
+in `img-src`.
+
+**Limits.** Marks with `renderer: 'canvas'` become shapes in the image, so a very large heatmap
+takes longer and makes a large SVG. WebKit does not draw the soft shadow of value labels. The
+promise is rejected with the reason when an option is not valid, a font cannot be loaded, the plot
+is destroyed, or the browser cannot make a canvas of this size.
+
 ## Rebuilding configurations
 
 `plot.setConfig(config)` reconciles by identity. Mark renderers are reused for the same
