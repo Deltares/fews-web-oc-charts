@@ -951,7 +951,7 @@ function createPlotInternal(
     coordinateSystem === 'cartesian'
       ? createRuleLabels({
           element,
-          below: axesLayer,
+          above: title,
           marks: () => options.get().resolved.marks,
           size,
           regions,

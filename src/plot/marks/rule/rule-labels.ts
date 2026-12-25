@@ -16,8 +16,8 @@ const DOT_RADIUS = 3.5
 
 export interface RuleLabelsContext {
   readonly element: SVGSVGElement
-  /** The layer that the labels are drawn directly above. */
-  readonly below: Element
+  /** What the labels are drawn directly below; it follows the axes and the marks, in any order. */
+  readonly above: Element
   readonly marks: () => readonly object[]
   readonly size: ReadonlySignal<Readonly<Size>>
   readonly regions: ReadonlySignal<PlotLayout>
@@ -172,7 +172,7 @@ export function createRuleLabels(context: RuleLabelsContext) {
         layer.remove()
         return
       }
-      if (!layer.isConnected) context.below.after(layer)
+      if (!layer.isConnected) context.above.before(layer)
       const { plot } = context.regions.get()
       const tokens = context.theme.get()
       const obstacles = occupiedBoxes()
