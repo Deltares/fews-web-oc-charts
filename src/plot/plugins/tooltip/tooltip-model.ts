@@ -6,10 +6,13 @@ import type {
   TooltipEntryOverride,
   TooltipEntryText,
   TooltipFormatContext,
+  TooltipHeaderEntry,
   TooltipLayout,
   TooltipMark,
+  TooltipMissingContext,
   TooltipOptions,
   TooltipPlacementPosition,
+  TooltipSampleState,
 } from './tooltip.js'
 import { isLineMark } from '../../marks/line/line.js'
 import { isSeriesMark } from '../../marks/line/series.js'
@@ -26,12 +29,22 @@ import { isHeatmapMark } from '../../marks/heatmap/heatmap.js'
 import { isEnsembleMark } from '../../marks/ensemble/ensemble.js'
 import { ensemblePartSymbol, ensembleSymbol } from '../../marks/ensemble/ensemble-mark.js'
 import { isEnsembleHit } from '../../interaction/ensemble-hit-testing.js'
-import { isHeatmapHit, isHoverMark, markColor, selectHoverHits } from '../hover-hits.js'
+import {
+  hoverTarget,
+  isHeatmapHit,
+  isHoverMark,
+  markHitsAt,
+  selectHoverHits,
+  type HoverTarget,
+} from '../hover-hits.js'
+import { timeSamples, type TimeSample } from '../../interaction/time-sampling.js'
+import { mutedTooltipColor } from '../../../theme/color-contrast.js'
 import { markDefinition } from '../../marks/marks.js'
 import type { MarkHit, MarkLegend } from '../../marks/mark-definition.js'
 import type { SymbolSpec } from '../legend/legend.js'
 import { lineLegendSymbol } from '../../marks/mark-styles.js'
 import type { ScaleValue } from '../../../scales/scale.js'
+import type { ThemeTokens } from '../../../theme/theme.js'
 
 type TooltipHit = MarkHit
 type TooltipContext = Pick<PlotContext, 'scales' | 'inspectCrosshair' | 'theme'>
@@ -42,8 +55,17 @@ interface TooltipHitEntry {
   readonly index: number
 }
 
+/** A series without a value at the inspected time. */
+interface TooltipMissingEntry {
+  readonly mark: TooltipMark
+  readonly index: number
+  readonly sample: TimeSample
+}
+
 export interface TooltipEntry {
   readonly label: string
+  readonly state: TooltipSampleState
+  /** Color of the row's text; the symbol keeps the color of the series. */
   readonly color: string
   /** Details for the inline layout, each preceded by ' · '. */
   readonly details: string
@@ -55,6 +77,8 @@ export interface TooltipEntry {
 
 export interface TooltipModel {
   readonly point: { readonly x: number; readonly y: number }
+  /** The pointer, which differs from `point` when a crosshair snaps. */
+  readonly pointer: { readonly x: number; readonly y: number }
   readonly position: TooltipPlacementPosition
   readonly layout: TooltipLayout
   readonly header: string | undefined
@@ -138,7 +162,6 @@ interface DraftEntry {
   readonly details: readonly TooltipDetail[]
   /** All details in accessible order, including coordinates the crosshair already shows. */
   readonly accessibleDetails: readonly TooltipDetail[]
-  readonly color: string
   readonly symbol: SymbolSpec
 }
 
@@ -161,6 +184,7 @@ function entryContext(
     layer: undefined,
     part: undefined,
     exceedance: undefined,
+    ownX: undefined,
     ...extra,
   }
 }
@@ -169,10 +193,10 @@ function draft(
   context: TooltipEntryContext,
   name: string,
   details: readonly TooltipDetail[],
-  style: { readonly color: string; readonly symbol: SymbolSpec },
+  symbol: SymbolSpec,
   accessibleDetails: readonly TooltipDetail[] = details,
 ): DraftEntry {
-  return { context, name, details, accessibleDetails, ...style }
+  return { context, name, details, accessibleDetails, symbol }
 }
 
 /** One row per drawn band, statistic and control member, styled like its legend layer. */
@@ -192,10 +216,12 @@ function ensemblePartDrafts(
       part.part === 'spread'
         ? { key: 'range', text: format.range(part.lower!, part.upper!, 'y', options.digits) }
         : { key: 'value', text: format.value(part.value!, 'y', options.digits) }
-    return draft(entryContext('ensemblePart', item, legend, { part }), part.label, [detail], {
-      color: tokens.tooltipColor,
-      symbol: ensemblePartSymbol(ensembleOptions, tokens, part.part),
-    })
+    return draft(
+      entryContext('ensemblePart', item, legend, { part }),
+      part.label,
+      [detail],
+      ensemblePartSymbol(ensembleOptions, tokens, part.part),
+    )
   })
   const exceedance = hit.exceedance
   if (exceedance && Number.isFinite(exceedance.probability)) {
@@ -206,10 +232,7 @@ function ensemblePartDrafts(
         entryContext('exceedance', item, legend, { exceedance }),
         name,
         [{ key: 'probability', text: probability }],
-        {
-          color: tokens.tooltipColor,
-          symbol: { type: 'line', stroke: tokens.foreground, strokeDasharray: '2 2' },
-        },
+        { type: 'line', stroke: tokens.foreground, strokeDasharray: '2 2' },
       ),
     )
   }
@@ -220,9 +243,13 @@ function ensemblePartDrafts(
  * Like the legend, a layer of an unlabelled mark is named by its own label alone;
  * a labelled mark prefixes its layers with the mark label.
  */
-function layerEntryName(name: string, legend: MarkLegend | undefined, hit: MarkHit) {
-  if (!('layerLabel' in hit) || !hit.layerLabel) return name
-  return legend?.label ? `${name} · ${hit.layerLabel}` : hit.layerLabel
+function layerEntryName(
+  name: string,
+  legend: MarkLegend | undefined,
+  layerLabel: string | undefined,
+) {
+  if (!layerLabel) return name
+  return legend?.label ? `${name} · ${layerLabel}` : layerLabel
 }
 
 interface DraftSetup {
@@ -259,8 +286,8 @@ function heatmapDraft(setup: DraftSetup): DraftEntry | undefined {
   // An unnamed categorical mark is identified by its row rather than by its scale name.
   const name = typeof hit.y === 'string' && !setup.legend?.label && !mark.id ? hit.y : setup.name
   return draft(entryContext('heatmap', item, setup.legend), name, details, {
-    color,
-    symbol: { type: 'bar', fill: color },
+    type: 'bar',
+    fill: color,
   })
 }
 
@@ -281,10 +308,12 @@ function ensembleDraft(setup: DraftSetup): DraftEntry | undefined {
         ]
       : []),
   ]
-  return draft(entryContext('ensemble', item, legend), setup.name, details, {
-    color: markColor(mark, hit, tokens, 'text'),
-    symbol: legend?.symbol ?? ensembleSymbol(mark.options.get().resolved, tokens),
-  })
+  return draft(
+    entryContext('ensemble', item, legend),
+    setup.name,
+    details,
+    legend?.symbol ?? ensembleSymbol(mark.options.get().resolved, tokens),
+  )
 }
 
 /** Raw value, stack and (by `bounds`) the stacked bounds of a bar or stacked-area layer. */
@@ -336,15 +365,29 @@ function coordinateDetails(
   return { details, accessibleDetails }
 }
 
+/** The symbol of a mark, or of one of its layers, as in the legend. */
+function rowSymbol(
+  mark: TooltipMark,
+  legend: MarkLegend | undefined,
+  tokens: ThemeTokens,
+  layerId: string | undefined,
+): SymbolSpec {
+  const layer = legend?.layers?.find((candidate) => candidate.id === layerId)
+  const symbol = isLineMark(mark)
+    ? lineLegendSymbol(mark, tokens)
+    : isEnsembleMark(mark)
+      ? (legend?.symbol ?? ensembleSymbol(mark.options.get().resolved, tokens))
+      : legend?.symbol
+  if (!symbol) throw new Error('Tooltip marks must provide a legend symbol.')
+  return layer?.symbol ?? symbol
+}
+
 function seriesDraft(setup: DraftSetup, inspection: CrosshairInspection | undefined): DraftEntry {
   const { item, context, options, legend } = setup
   const { mark, hit } = item
   const tokens = context.theme.get()
   const pointMark = isLineMark(mark) || isSeriesMark(mark)
-  const symbol = isLineMark(mark) ? lineLegendSymbol(mark, tokens) : legend?.symbol
-  if (!symbol) throw new Error('Tooltip marks must provide a legend symbol.')
   const composite = 'layerId' in hit ? hit : undefined
-  const layer = composite && legend?.layers?.find((candidate) => candidate.id === composite.layerId)
   const digits = options.digits ?? (pointMark ? mark.digits : undefined)
   const valueAxis = composite ? compositeValueAxis(mark) : undefined
   const { details, accessibleDetails } = coordinateDetails(setup, inspection, valueAxis, digits)
@@ -359,9 +402,9 @@ function seriesDraft(setup: DraftSetup, inspection: CrosshairInspection | undefi
     : undefined
   return draft(
     entryContext(kind, item, legend, { layer: layerContext }),
-    layerEntryName(setup.name, legend, hit),
+    layerEntryName(setup.name, legend, composite?.layerLabel),
     details,
-    { color: markColor(mark, hit, tokens, 'text'), symbol: layer?.symbol ?? symbol },
+    rowSymbol(mark, legend, tokens, composite?.layerId),
     accessibleDetails,
   )
 }
@@ -417,11 +460,14 @@ function checkedOverride(result: unknown): TooltipEntryOverride | undefined {
   return override
 }
 
+type FinishedEntry = TooltipEntry & { readonly text: TooltipHeaderEntry }
+
 /** Applies `formatEntry`; returns undefined for a hidden row. */
 function finishEntry(
   entry: DraftEntry,
   formatEntry: TooltipOptions['formatEntry'],
-): (TooltipEntry & { readonly text: TooltipEntryText }) | undefined {
+  tokens: ThemeTokens,
+): FinishedEntry | undefined {
   const defaults: TooltipEntryText = Object.freeze({
     name: entry.name,
     details: Object.freeze([...entry.details]),
@@ -435,29 +481,96 @@ function finishEntry(
   const texts = details.map(detailText)
   return {
     label: name,
-    color: entry.color,
+    state: 'value',
+    color: tokens.tooltipColor,
     details: texts.length ? ` · ${texts.join(' · ')}` : '',
     values: texts.join(' · '),
     accessibleLabel:
       override?.accessibleLabel ?? [name, ...accessibleDetails.map(detailText)].join(' · '),
     symbol: entry.symbol,
-    text: Object.freeze({ name, details: Object.freeze(details) }),
+    text: Object.freeze({ name, details: Object.freeze(details), state: 'value' }),
   }
+}
+
+/** A muted row for a series without a value; undefined when `formatMissing` hides it. */
+function missingEntry(
+  { mark, index, sample }: TooltipMissingEntry,
+  x: number,
+  options: Readonly<TooltipOptions>,
+  tokens: ThemeTokens,
+): FinishedEntry | undefined {
+  const { state, layer, lastX, nextX } = sample
+  if (state === 'value') return undefined
+  const legend = markDefinition(mark).legend?.(mark, tokens)
+  const name = layerEntryName(label(mark, index, legend), legend, layer?.label)
+  const context: TooltipMissingContext = Object.freeze({
+    state,
+    mark,
+    markLabel: legend?.label || undefined,
+    name,
+    layer,
+    scale: mark.x,
+    x,
+    lastX,
+    nextX,
+  })
+  const text = options.formatMissing ? options.formatMissing(context) : '–'
+  if (text === null) return undefined
+  formatterText(text, 'formatMissing')
+  const details = Object.freeze(text ? [{ key: 'value' as const, text }] : [])
+  return {
+    label: name,
+    state,
+    color: mutedTooltipColor(tokens),
+    details: text ? ` · ${text}` : '',
+    values: text,
+    accessibleLabel: text ? `${name} · ${text}` : name,
+    symbol: rowSymbol(mark, legend, tokens, layer?.id),
+    text: Object.freeze({ name, details, state }),
+  }
+}
+
+interface InspectedX {
+  readonly x: ScaleValue | undefined
+  readonly scale: string | undefined
+  /** `x` as it is shown by default. */
+  readonly text: string
+}
+
+function inspectedX(
+  { inspection, point, axis }: HoverTarget,
+  context: TooltipContext,
+  options: Readonly<TooltipOptions>,
+  first: TooltipHitEntry | TooltipMissingEntry | undefined,
+): InspectedX {
+  const shown = inspection?.coordinates.find((coordinate) => coordinate.axis === 'x')
+  const scale = shown ? shown.scale : first?.mark.x
+  const time =
+    axis === 'x' &&
+    options.missing !== 'nearest' &&
+    scale !== undefined &&
+    context.scales[scale]?.scale.kind === 'time'
+  let x: ScaleValue | undefined
+  if (shown) x = shown.value
+  else if (time) x = context.scales[scale].invert(point.x)
+  else if (first && 'hit' in first) x = first.hit.x
+  const text =
+    x === undefined || scale === undefined ? '' : displayValue(x, context, scale, shown?.digits)
+  return { x, scale, text }
+}
+
+/** The time of a hit, when it reads differently from the inspected time. */
+function ownX({ mark, hit }: TooltipHitEntry, inspected: InspectedX, context: TooltipContext) {
+  if (context.scales[mark.x]?.scale.kind !== 'time' || typeof hit.x !== 'number') return undefined
+  return displayValue(hit.x, context, mark.x) === inspected.text ? undefined : hit.x
 }
 
 function headerText(
   options: Readonly<TooltipOptions>,
-  context: TooltipContext,
-  inspection: CrosshairInspection | undefined,
-  first: TooltipHitEntry | undefined,
-  entries: readonly TooltipEntryText[],
+  { x, scale, text: defaultText }: InspectedX,
+  entries: readonly TooltipHeaderEntry[],
 ): string | undefined {
   if (!options.formatHeader || !entries.length) return undefined
-  const shown = inspection?.coordinates.find((coordinate) => coordinate.axis === 'x')
-  const x = shown ? shown.value : first?.hit.x
-  const scale = shown ? shown.scale : first?.mark.x
-  const defaultText =
-    x === undefined || scale === undefined ? '' : displayValue(x, context, scale, shown?.digits)
   const text = options.formatHeader(Object.freeze({ x, scale, defaultText, entries }))
   if (text !== undefined && typeof text !== 'string') {
     throw new TypeError('tooltip.formatHeader must return a string or undefined.')
@@ -465,37 +578,85 @@ function headerText(
   return text || undefined
 }
 
+/** One item per series: a hit, or why there is none at the inspected time. */
+function selectItems(
+  options: Readonly<TooltipOptions>,
+  context: TooltipContext,
+  state: TooltipState,
+  pathContext: () => CanvasRenderingContext2D | undefined,
+): { target: HoverTarget; items: readonly (TooltipHitEntry | TooltipMissingEntry)[] } {
+  const target = hoverTarget(options, context, state)
+  if (!target.active || target.axis !== 'x' || options.missing === 'nearest') {
+    const selection = selectHoverHits(options, context, state, pathContext)
+    return { target: selection, items: selection.hits }
+  }
+  const { point, inspection } = target
+  const { scales } = context
+  const items = target.marks.flatMap<TooltipHitEntry | TooltipMissingEntry>((mark, index) => {
+    const entry = (hit: MarkHit) => ({ mark, hit, index })
+    // A snapping crosshair already moved to a sample of this mark.
+    if (inspection?.options.snap?.mark === mark) return inspection.hits.map(entry)
+    const samples = timeSamples(mark, { scales, point })
+    if (!samples) {
+      const { region } = state
+      return markHitsAt(mark, { scales, point, axis: 'x', region, pathContext }).map(entry)
+    }
+    return samples.flatMap<TooltipHitEntry | TooltipMissingEntry>((sample) => {
+      if (sample.hit) return [entry(sample.hit)]
+      return options.missing === 'show' ? [{ mark, index, sample }] : []
+    })
+  })
+  return { target, items }
+}
+
+interface TooltipState {
+  readonly marks: readonly object[]
+  readonly pointer: PlotPointer
+  readonly region: Readonly<Region>
+}
+
 export function computeTooltipModel(
   options: Readonly<TooltipOptions>,
   context: TooltipContext,
-  state: {
-    readonly marks: readonly object[]
-    readonly pointer: PlotPointer
-    readonly region: Readonly<Region>
-  },
+  state: TooltipState,
   pathContext: () => CanvasRenderingContext2D | undefined,
 ): TooltipModel {
-  const { point, inspection, hits } = selectHoverHits(options, context, state, pathContext)
+  const { target, items } = selectItems(options, context, state, pathContext)
+  const { inspection, point } = target
   const { maxDistance } = options
-  const selected =
-    maxDistance === undefined ? hits : hits.filter((item) => item.hit.distance <= maxDistance)
+  const tokens = context.theme.get()
+  const selected = items.filter(
+    (item) => maxDistance === undefined || !('hit' in item) || item.hit.distance <= maxDistance,
+  )
+  const inspected = inspectedX(target, context, options, selected[0])
   const finished = selected
-    .flatMap((item) => [
-      draftEntry(item, context, options, inspection),
-      ...ensemblePartDrafts(item, context, options),
-    ])
-    .map((entry) => finishEntry(entry, options.formatEntry))
+    .flatMap((item) => {
+      if (!('hit' in item)) return [missingEntry(item, Number(inspected.x), options, tokens)]
+      const own = ownX(item, inspected, context)
+      return [
+        draftEntry(item, context, options, inspection),
+        ...ensemblePartDrafts(item, context, options),
+      ].map((entry) =>
+        finishEntry(
+          { ...entry, context: { ...entry.context, ownX: own } },
+          options.formatEntry,
+          tokens,
+        ),
+      )
+    })
     .filter((entry) => entry !== undefined)
   const entries = finished.map(({ text: _text, ...entry }) => entry)
   const header = headerText(
     options,
-    context,
-    inspection,
-    selected[0],
+    inspected,
     finished.map((entry) => entry.text),
   )
   return {
     point,
+    pointer: {
+      x: state.pointer.px + state.region.x,
+      y: state.pointer.py + state.region.y,
+    },
     position: options.position,
     layout: options.layout,
     header,

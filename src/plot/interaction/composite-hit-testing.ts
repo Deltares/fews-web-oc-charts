@@ -1,7 +1,7 @@
 import type { Region } from '../../layout/layout.js'
 import type { ScaleBinding, ScaleValue } from '../../scales/scale.js'
 import { barEndpoints, barLayers, isBarMark, type BarMark } from '../marks/bar/bar.js'
-import { barRectangles, type BarRectangle } from '../marks/bar/bar-geometry.js'
+import { barRectangles, barRowRectangles, type BarRectangle } from '../marks/bar/bar-geometry.js'
 import {
   isStackedAreaMark,
   stackedAreaEndpoints,
@@ -159,6 +159,35 @@ function barHits(
   return rectangle ? [barHit(mark, rectangle, distance(rectangle), index)] : []
 }
 
+/** The hit of one layer at one row, measured along x; undefined when it has no value there. */
+export function compositeHitAt(
+  mark: BarMark | StackedAreaMark,
+  layerId: string,
+  row: number,
+  scales: Readonly<Record<string, ScaleBinding>>,
+  point: { readonly x: number },
+): CompositeHit | undefined {
+  if (isBarMark(mark)) {
+    const rectangles = barRowRectangles(mark, scales, row)
+    const rectangle = rectangles.find((item) => item.layerId === layerId)
+    if (!rectangle) return undefined
+    const low = Math.min(...rectangles.map((item) => item.x))
+    const high = Math.max(...rectangles.map((item) => item.x + item.width))
+    const distance = Math.abs((low + high) / 2 - point.x)
+    return barHit(mark, rectangle, distance, barLayerIndex(mark))
+  }
+  const layer = stackedAreaEndpoints(mark).layers.find((item) => item.id === layerId)
+  const x = Number(mark.data.valueAt(mark.options.get().resolved.x, row))
+  return layer && areaHit(mark, layer, row, scales, Math.abs(scales[mark.x].project(x) - point.x))
+}
+
+function barLayerIndex(mark: BarMark): Pick<BarHitIndex, 'layers' | 'endpoints'> {
+  return {
+    layers: new Map(barLayers(mark.options.get().resolved).map((layer) => [layer.id, layer])),
+    endpoints: new Map(barEndpoints(mark).layers.map((layer) => [layer.id, layer])),
+  }
+}
+
 function barIndex(
   mark: BarMark,
   rectangles: readonly BarRectangle[],
@@ -199,16 +228,13 @@ function barIndex(
     const rightCenter = valueAxis === 'x' ? right.x + right.width / 2 : right.y + right.height / 2
     return leftCenter - rightCenter || left.row - right.row
   })
-  const endpointLayout = barEndpoints(mark)
-  const layerOptions = barLayers(options)
   const index: BarHitIndex = {
     plotKey,
     rows: indexedRows,
     values,
     order: new Map(rectangles.map((rectangle, order) => [rectangle, order])),
     spatial: undefined,
-    layers: new Map(layerOptions.map((layer) => [layer.id, layer])),
-    endpoints: new Map(endpointLayout.layers.map((layer) => [layer.id, layer])),
+    ...barLayerIndex(mark),
   }
   barIndexes.set(rectangles, index)
   return index
@@ -218,7 +244,7 @@ function barHit(
   mark: BarMark,
   rectangle: ReturnType<typeof barRectangles>[number],
   distance: number,
-  index: BarHitIndex,
+  index: Pick<BarHitIndex, 'layers' | 'endpoints'>,
 ): CompositeHit {
   const options = mark.options.get().resolved
   const layer = index.layers.get(rectangle.layerId)!

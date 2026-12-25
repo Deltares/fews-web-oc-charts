@@ -100,7 +100,7 @@ describe('contrast-aware plot colors', () => {
       const node = document.querySelector('[data-layer="tooltip"]')!
       expect(node.parentElement).toBe(document.body)
       expect(getComputedStyle(node.querySelector('[data-tooltip-label]')!).color).toBe(
-        rgb(label).formatRgb(),
+        rgb(theme.tooltipColor).formatRgb(),
       )
       expect(node.querySelector('[data-tooltip-symbol] line')?.getAttribute('stroke')).toBe(stroke)
       expect(mark.stroke).toBe('#111')

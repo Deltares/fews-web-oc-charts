@@ -20,7 +20,7 @@ const finite = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value)
 
 /** The distance between point `index - 1` and `index`, if both exist and differ. */
-function stepBefore(index: number, points: SeriesPoints) {
+function stepBefore(index: number, points: Omit<SeriesPoints, 'yAt'>) {
   if (index < 1 || index >= points.length) return undefined
   const step = Number(points.xAt(index)) - Number(points.xAt(index - 1))
   return step > 0 && Number.isFinite(step) ? step : undefined
@@ -28,9 +28,29 @@ function stepBefore(index: number, points: SeriesPoints) {
 
 /** The step that most of `steps` are close to, if there is one. */
 function usualStep(steps: readonly number[]) {
+  if (!steps.length) return undefined
   const median = [...steps].sort((a, b) => a - b)[Math.floor((steps.length - 1) / 2)]
   const close = steps.filter((step) => Math.abs(step - median) <= median / 4)
   return close.length * 2 > steps.length ? median : undefined
+}
+
+/** The steps before and after the one that contains the selection. */
+function stepsAround(low: number, points: Omit<SeriesPoints, 'yAt'>) {
+  const around = (direction: 1 | -1) =>
+    Array.from({ length: NEIGHBOURS }, (_, offset) =>
+      stepBefore(low + direction * (offset + 1), points),
+    ).filter((step) => step !== undefined)
+  return { before: around(-1), after: around(1) }
+}
+
+/** The step that a series keeps to around `low`; undefined when it has no fixed step there. */
+export function regularStep(low: number, points: Omit<SeriesPoints, 'yAt'>): number | undefined {
+  const { before, after } = stepsAround(low, points)
+  // One step on a side says nothing about how regular that side is.
+  const usual = [before, after]
+    .map((steps) => (steps.length > 1 ? usualStep(steps) : undefined))
+    .filter((step) => step !== undefined)
+  return usual.length ? Math.max(...usual) : usualStep([...before, ...after])
 }
 
 /**
@@ -40,13 +60,8 @@ function usualStep(steps: readonly number[]) {
  * before and after it: then rows are missing there, and the usual step counts. Points with a
  * missing value do count as steps, because they are part of the time grid.
  */
-export function localStep(low: number, points: SeriesPoints): number {
-  const around = (direction: 1 | -1) =>
-    Array.from({ length: NEIGHBOURS }, (_, offset) =>
-      stepBefore(low + direction * (offset + 1), points),
-    ).filter((step) => step !== undefined)
-  const before = around(-1)
-  const after = around(1)
+export function localStep(low: number, points: Omit<SeriesPoints, 'yAt'>): number {
+  const { before, after } = stepsAround(low, points)
   const all = [...before, ...after]
   const containing = stepBefore(low, points)
   if (!all.length) return containing ?? 0

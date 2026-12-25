@@ -228,7 +228,8 @@ describe('tooltip model', () => {
     expect(result.entries).toHaveLength(2)
     expect(result.entries[0]).toEqual({
       label: '<First>',
-      color: 'blue',
+      state: 'value',
+      color: '#222',
       details: ' · x: 5 · y: 20.12',
       values: 'x: 5 · y: 20.12',
       accessibleLabel: '<First> · x: 5 · y: 20.12',
@@ -551,7 +552,7 @@ describe('tooltip model', () => {
       expect(result.entries).toHaveLength(1)
       expect(result.entries[0]).toMatchObject({
         label: 'Forecast',
-        color: 'red',
+        color: '#222',
         details: ` · ${categoryLabel} · 4.23 · stack: total · bounds: 3.12–7.36`,
         accessibleLabel: `Forecast · ${categoryLabel} · 4.23 · stack: total · bounds: 3.12–7.36`,
         symbol: { type: 'bar', fill: 'red' },

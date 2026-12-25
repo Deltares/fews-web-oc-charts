@@ -123,6 +123,37 @@ export function nearestPoint(
   })
 }
 
+/** The hit of one sample, also outside the plot; undefined when it has no value to draw. */
+export function pointHitAt(
+  mark: PointHitTestMark,
+  index: number,
+  { x: xScale, y: yScale }: { readonly x: ScaleBinding; readonly y: ScaleBinding },
+  point: { readonly x: number; readonly y: number },
+  axis: PointHitTestAxis,
+): PointHit | undefined {
+  const data = isSeriesMark(mark) ? mark.data : undefined
+  const x = data ? data.xAt(index) : (mark as LineMark).xValues[index]
+  const y = data ? data.yAt(index) : (mark as LineMark).yValues[index]
+  const projected = projectPoint(index, x, y, xScale, yScale)
+  if (!projected) return undefined
+  const distance = axisDistance(axis, projected.px - point.x, projected.py - point.y)
+  return Object.freeze({ ...projected, distance })
+}
+
+function projectPoint(
+  index: number,
+  x: unknown,
+  y: unknown,
+  xScale: ScaleBinding,
+  yScale: ScaleBinding,
+): IndexedPoint | undefined {
+  if (!isScaleValue(x) || !isScaleValue(y)) return undefined
+  if (!canProject(xScale, x) || !canProject(yScale, y)) return undefined
+  const px = xScale.project(x)
+  const py = yScale.project(y)
+  return Number.isFinite(px) && Number.isFinite(py) ? { index, x, y, px, py } : undefined
+}
+
 function visiblePoint(
   index: number,
   x: unknown,
@@ -131,15 +162,13 @@ function visiblePoint(
   yScale: ScaleBinding,
   plot: Readonly<Region>,
 ): IndexedPoint | undefined {
-  if (!isScaleValue(x) || !isScaleValue(y)) return undefined
-  if (!canProject(xScale, x) || !canProject(yScale, y)) return undefined
-  const px = xScale.project(x)
-  const py = yScale.project(y)
-  if (!Number.isFinite(px) || !Number.isFinite(py)) return undefined
+  const point = projectPoint(index, x, y, xScale, yScale)
+  if (!point) return undefined
+  const { px, py } = point
   if (px < plot.x || px > plot.x + plot.width || py < plot.y || py > plot.y + plot.height) {
     return undefined
   }
-  return Object.freeze({ index, x, y, px, py })
+  return Object.freeze(point)
 }
 
 function buildPointIndex(
