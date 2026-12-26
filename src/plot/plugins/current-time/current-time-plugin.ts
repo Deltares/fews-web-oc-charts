@@ -194,13 +194,14 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     )
     if (!moved) return
     renderTint(area)
-    nowLine.set(inside ? x : undefined)
     if (inside) {
+      nowLine.set(x)
       renderLine(x, theme, options.label)
       if (options.style === 'plain') renderPlainLabel(x, time, texts, lines, area)
       else renderLabel(x, time, texts)
     } else {
       guide.setAttribute('display', 'none')
+      nowLine.set(undefined)
       nowLabel.set(undefined)
     }
   }
