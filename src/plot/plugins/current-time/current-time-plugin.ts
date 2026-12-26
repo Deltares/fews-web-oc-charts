@@ -76,7 +76,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
   })
   // Below the grid, so grid lines and marks keep their own colors.
   context.element.querySelector(':scope > [data-layer="grid"]')?.before(tint)
-  const { now: nowLabel, markerLines } = plotLabelBoxes(context.element)
+  const { now: nowLabel, nowLine, markerLines } = plotLabelBoxes(context.element)
 
   const hovered = reactive.signal(false)
   const onEnter = () => hovered.set(true)
@@ -194,6 +194,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     )
     if (!moved) return
     renderTint(area)
+    nowLine.set(inside ? x : undefined)
     if (inside) {
       renderLine(x, theme, options.label)
       if (options.style === 'plain') renderPlainLabel(x, time, texts, lines, area)
@@ -335,6 +336,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
       guide.remove()
       tint.remove()
       nowLabel.set(undefined)
+      nowLine.set(undefined)
     },
   }
 }

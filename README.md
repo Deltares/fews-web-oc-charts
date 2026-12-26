@@ -1142,8 +1142,9 @@ reach the margin right of the plot, when a text such as an axis title is in the 
 line follows closely: that of a marker for now, and that of now or another marker for a marker.
 Without a place above the plot it goes inside, up to two rows lower. The label of a marker is left
 out when that has no place either, for example with now close on one side and a run on the other, so
-name the runs near the chart as well. The label of now is always shown, and is the only one that can
-be inside the plot with markers close on both sides; the lines of those markers then start below it.
+name the runs near the chart as well. The label of now is always shown. When it
+is inside the plot with markers close on both sides, the line of a marker that would cross it starts
+below it.
 
 So the line of now or a marker never crosses the label of another. A line extends above the plot
 only next to its own label there, so it does not cross an axis title or the plot title either.

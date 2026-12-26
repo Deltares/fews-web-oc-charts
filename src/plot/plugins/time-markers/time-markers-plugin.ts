@@ -2,7 +2,7 @@ import type { OptionPatch } from '../../../core/options.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import { reactive } from '../../../core/runtime.js'
 import { applyFont, type FontTokens } from '../../../theme/theme.js'
-import type { Size } from '../../../layout/layout.js'
+import type { Region, Size } from '../../../layout/layout.js'
 import { svgElement } from '../../rendering/svg.js'
 import { plotLabelBoxes, plotTextBoxes, type LabelBox, type NowLabel } from '../label-boxes.js'
 import type { PluginDefinition, PlotContext } from '../plugin-definition.js'
@@ -136,6 +136,12 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
     labelBoxes.markerLines.set(visibleMarkers(resolved).map(({ x }) => x))
   }
 
+  /** The line of now for the labels; without a label of now only the plain look avoids it. */
+  function nowLine(plain: boolean, { y, height }: Readonly<Region>): LabelBox | undefined {
+    const x = plain ? labelBoxes.nowLine.get() : labelBoxes.now.get()?.x
+    return x === undefined ? undefined : { x, y, width: 0, height }
+  }
+
   function render() {
     if (context.suspended.get()) return
     const options = handle.options.get().resolved
@@ -165,7 +171,7 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
       width: size.width,
       shapes,
       texts: plotTextBoxes(context.element, size),
-      nowLine: now && { x: now.x, y: plot.y, width: 0, height: plot.height },
+      nowLine: nowLine(plain, plot),
     }
     // The plain look checks the line of now itself.
     const nowBoxes = plain && now ? [now.box] : nowObstacles(now, plot.y)

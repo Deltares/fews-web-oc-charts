@@ -383,6 +383,62 @@ describe('the plain look', () => {
     expect(problems(plot, '')).toEqual([])
   })
 
+  test('puts now left of its line rather than in the margin', async () => {
+    const { plot } = await setup({ now: 98.5 })
+    expect(sides(plot)).toEqual(['left'])
+  })
+
+  test('does not put a label above the plot when its line starts below now', async () => {
+    const titled = (label: string) => ({
+      axes: [
+        axis('t', { position: 'bottom', style: 'classic' }),
+        axis('q', { position: 'left', style: 'classic', label }),
+      ],
+    })
+    const { plot, clock, markers } = await setup({
+      now: 50,
+      config: titled('A title that ends just after now'),
+    })
+    const title = [...plot.element.querySelectorAll('[data-layer="axes"] text')].find(
+      ({ textContent }) => textContent?.startsWith('A title'),
+    )!
+    // Now 10 px before the end of the title, with runs 10 px before and 20 px after now.
+    const now = (title.getBoundingClientRect().right - 10 - margins.left) / 6
+    clock.set(start + now * hour)
+    markers.update({ markers: toMarkers([now - 10 / 6, now + 20 / 6]) })
+    await frame()
+    expect(side(read(plot).now!)).toBe('inside right')
+    expect(read(plot).runs[1].top).toBeGreaterThan(margins.top + 10)
+    expect(problems(plot, '')).toEqual([])
+  })
+
+  test('keeps labels clear of the line of now when that has no label', async () => {
+    const { plot, clock, nowPlugin } = await setup({
+      now: 60,
+      runs: [57],
+      current: { text: undefined },
+    })
+    for (const top of [20, 0]) {
+      plot.update({ margins: { ...margins, top } })
+      for (const style of ['plain', 'default'] as const) {
+        nowPlugin.update({ style })
+        clock.set(start + 60 * hour)
+        await frame()
+        expect(read(plot).now!.label).toBeUndefined()
+        expect(sides(plot)[1]).toMatch(/left$/)
+        expect(problems(plot, `${style} ${top}`)).toEqual([])
+        clock.set(start + 56 * hour)
+        await frame()
+        expect(sides(plot)[1]).toMatch(/right$/)
+        // The line of the run is not shortened for a label that is not there.
+        expect(read(plot).runs[0].top).toBeLessThanOrEqual(top)
+      }
+    }
+    plot.update({ plugins: plot.options.get().resolved.plugins.slice(1), margins })
+    await frame()
+    expect(sides(plot)).toEqual(['right'])
+  })
+
   test('flips the labels at the edge of the plot element', async () => {
     const config = { margins: { ...margins, right: 0 } }
     const { plot, clock, markers } = await setup({ now: 100, config })
