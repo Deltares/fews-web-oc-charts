@@ -25,6 +25,8 @@ export interface NowLabel {
  */
 export interface PlotLabelBoxes {
   readonly now: Signal<NowLabel | undefined>
+  /** Position of the line of now while it is shown, also without a label. */
+  readonly nowLine: Signal<number | undefined>
   /** Positions of the lines of the time markers, in the order of the list. */
   readonly markerLines: Signal<readonly number[]>
   /** Labels and triangles of the time markers. */
@@ -71,6 +73,14 @@ export function plotLabelBoxes(plot: Element): PlotLabelBoxes {
             left.lineTop === right.lineTop &&
             sameBox(left.box, right.box) &&
             sameBoxes(left.texts, right.texts)),
+      ),
+      nowLine: reactive.signal<number | undefined>(
+        undefined,
+        (left, right) =>
+          left === right ||
+          (left !== undefined &&
+            right !== undefined &&
+            visiblePosition(left) === visiblePosition(right)),
       ),
       markerLines: reactive.signal<readonly number[]>(
         [],
