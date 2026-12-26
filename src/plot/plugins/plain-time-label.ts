@@ -20,6 +20,8 @@ export const PLAIN_LINE = { 'stroke-width': '1.5' } as const
 export const LINE_OFFSET = 4
 /** Room kept free on both sides of a label. A little less than the offset, because of rounding. */
 const SIDE_GAP = LINE_OFFSET - 0.5
+/** Lines nearer than this are at the same position: smaller moves are not drawn. */
+const SAME_LINE = 0.5
 /** Distance between the plot and the labels above it. */
 const PLOT_GAP = 2
 /** The line starts at about the height of the capitals. */
@@ -37,12 +39,8 @@ export const besideLine = (x: number, y: number, size: Readonly<Size>, side: 'le
 /** Where a label goes above the plot; negative when there is no room. */
 export const rowAbove = (plot: Readonly<Region>, height: number) => plot.y - PLOT_GAP - height
 
-/** Top of the line of a label at `box`: it extends above the plot only next to its label. */
-export const plainLineTop = (box: LabelBox | undefined, plot: Readonly<Region>) =>
-  box && box.y < plot.y ? box.y + CAP_OFFSET : plot.y
-
-/** How near another line can be to a line before a label between them seems to belong to both. */
-export const lineReach = (width: number) => width + 2 * LINE_OFFSET
+/** Top of a line next to its label above the plot. */
+export const plainLineTop = (box: LabelBox) => box.y + CAP_OFFSET
 
 /** The label with the part of its line beside it. */
 function withLine(box: LabelBox, x: number): LabelBox {
@@ -50,16 +48,31 @@ function withLine(box: LabelBox, x: number): LabelBox {
   return { ...box, x: left, width: Math.max(box.x + box.width, x) - left }
 }
 
-/** Whether a label above the plot and its line stay clear of `obstacles`, with room at the sides. */
-export function isClearAbove(box: LabelBox, x: number, obstacles: readonly LabelBox[]) {
+/** Whether a label and the part of its line beside it stay clear of `obstacles`, with room at the sides. */
+export function isClearBeside(box: LabelBox, x: number, obstacles: readonly LabelBox[]) {
   const { x: left, width, ...rest } = withLine(box, x)
   const wide = { ...rest, x: left - SIDE_GAP, width: width + 2 * SIDE_GAP }
   return !obstacles.some((obstacle) => overlaps(wide, obstacle))
 }
 
-/** Whether the vertical line at `x` keeps its distance to a label. */
-export const isClearOfLine = (box: LabelBox, x: number) =>
-  x <= box.x - SIDE_GAP || x >= box.x + box.width + SIDE_GAP
+/**
+ * Whether another line is not between a label and its own line at `x`, nor through the label or
+ * nearer to it. Lines at the same position, to half a pixel, belong to both.
+ */
+export function isClearOfLine(box: LabelBox, x: number, other: number) {
+  return box.x > x
+    ? other <= x + SAME_LINE || other >= box.x + box.width + LINE_OFFSET
+    : other >= x - SAME_LINE || other <= box.x - LINE_OFFSET
+}
+
+/** Rows tried for a label inside the plot. */
+const INSIDE_ROWS = 3
+
+/** The heights to try inside the plot, from `top` down. */
+export const rowsInside = (top: number, height: number, plot: Readonly<Region>) =>
+  Array.from({ length: INSIDE_ROWS }, (_, row) => top + row * (height + 2 * PLOT_GAP)).filter(
+    (y) => y + height <= plot.y + plot.height,
+  )
 
 export const fitsBetween = (box: LabelBox, start: number, end: number) =>
   box.x >= start && box.x + box.width <= end
@@ -73,27 +86,42 @@ export interface NowLabelSpace {
   readonly markerLines: readonly number[]
 }
 
-/** Right of its line, or left of it when a marker follows closely or there is no room. */
+/**
+ * Right of its line, or left of it when a marker follows closely or there is no room. A place above
+ * the plot goes first, then one inside it. Now always has a label: when markers are close on both
+ * sides, their lines give way to it.
+ */
 export function placeNowLabel(x: number, size: Readonly<Size>, space: NowLabelSpace): LabelBox {
   const { plot, width, texts, markerLines } = space
-  const reach = lineReach(size.width)
-  // A marker at the same time, to half a pixel, is neither before nor after now.
-  const close = markerLines.find((line) => Math.abs(line - x) > 0.5 && Math.abs(line - x) < reach)
+  const end = plot.x + plot.width
+  const close = markerLines.find((line) =>
+    (['left', 'right'] as const).some(
+      (side) => !isClearOfLine(besideLine(x, 0, size, side), x, line),
+    ),
+  )
   const sides =
     close !== undefined && close > x ? (['left', 'right'] as const) : (['right', 'left'] as const)
   const at = (y: number) => sides.map((side) => besideLine(x, y, size, side))
+  const isClear = (box: LabelBox) => markerLines.every((line) => isClearOfLine(box, x, line))
 
   const y = rowAbove(plot, size.height)
-  const above =
-    y < 0
-      ? undefined
-      : at(y).find((box) => fitsBetween(box, 0, width) && isClearAbove(box, x, texts))
-  if (above) return above
-  const inside = at(plot.y)
-  const fitting = inside.filter((box) => fitsBetween(box, plot.x, plot.x + plot.width))
+  const above = (y < 0 ? [] : at(y)).filter(
+    (box) => fitsBetween(box, 0, width) && isClearBeside(box, x, texts),
+  )
+  const clearAbove = above.filter(isClear)
+  // The margin on the right can have something of the application in it.
+  const best = clearAbove.find((box) => fitsBetween(box, 0, end)) ?? clearAbove[0] ?? above[0]
+  if (best) return best
+
+  const inside = rowsInside(plot.y, size.height, plot)
+    .flatMap(at)
+    .filter((box) => fitsBetween(box, plot.x, end))
+  const free = inside.filter((box) => isClearBeside(box, x, texts))
+  const [first] = at(plot.y)
   return (
-    fitting.find((box) => isClearAbove(box, x, texts)) ??
-    fitting[0] ?? { ...inside[0], x: Math.max(0, Math.min(width - size.width, inside[0].x)) }
+    free.find(isClear) ??
+    free[0] ??
+    inside[0] ?? { ...first, x: Math.max(0, Math.min(width - size.width, first.x)) }
   )
 }
 

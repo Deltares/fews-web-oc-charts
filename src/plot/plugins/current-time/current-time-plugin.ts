@@ -260,7 +260,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     )
     setHalo(labelText, theme, inside)
     label.setAttribute('transform', `translate(${box.x} ${box.y})`)
-    const lineTop = plainLineTop(box, plot)
+    const lineTop = inside ? plot.y : plainLineTop(box)
     line.setAttribute('y1', String(lineTop))
     nowLabel.set({ box, fixed: true, x, lineTop, texts })
   }

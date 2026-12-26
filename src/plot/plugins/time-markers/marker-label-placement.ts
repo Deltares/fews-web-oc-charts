@@ -3,17 +3,19 @@ import { moveAside, overlaps, type LabelBox } from '../label-boxes.js'
 import {
   besideLine,
   fitsBetween,
-  isClearAbove,
+  isClearBeside,
   isClearOfLine,
   LINE_OFFSET,
-  lineReach,
   rowAbove,
+  rowsInside,
 } from '../plain-time-label.js'
 
 const TRIANGLE_WIDTH = 10
 const TRIANGLE_HEIGHT = 8
 /** Distance between the triangle and the label. */
 const LABEL_OFFSET = 2
+/** Distance between the line and a label beside the triangle. */
+const SIDE_OFFSET = TRIANGLE_WIDTH / 2 + LABEL_OFFSET
 /** How far the nearest edge of a label may be from its marker. */
 const MAX_DISTANCE = 24
 /** Rows tried for a label inside the plot. */
@@ -41,9 +43,6 @@ export interface MarkerLabelSpace {
   readonly labels: readonly LabelBox[]
   /** The line of the current time. */
   readonly nowLine: LabelBox | undefined
-  /** Whether the line of the current time extends above the plot. */
-  readonly nowExtends: boolean
-  readonly plain: boolean
 }
 
 /** The triangle points down at the top edge of the plot, or hangs below the label of now. */
@@ -70,12 +69,22 @@ export function markerShape(
   }
 }
 
-/** Only a line over the height of the plot; it is extended once its label is above the plot. */
-export function plainMarkerShape(x: number, plot: Readonly<Region>): MarkerShape {
+/**
+ * Only a line over the height of the plot. It starts below the label of now when that is in its way
+ * inside the plot, and is extended once its own label is above the plot.
+ */
+export function plainMarkerShape(
+  x: number,
+  plot: Readonly<Region>,
+  now: LabelBox | undefined,
+): MarkerShape {
+  const covered =
+    !!now && now.y >= plot.y && x > now.x - LABEL_OFFSET && x < now.x + now.width + LABEL_OFFSET
+  const y = covered ? now.y + now.height + LABEL_OFFSET : plot.y
   return {
     x,
-    triangle: { x, y: plot.y, width: 0, height: 0 },
-    line: { x, y: plot.y, width: 0, height: plot.height },
+    triangle: { x, y, width: 0, height: 0 },
+    line: { x, y, width: 0, height: Math.max(0, plot.y + plot.height - y) },
   }
 }
 
@@ -118,25 +127,6 @@ function placeAbove(own: MarkerShape, size: Readonly<Size>, space: MarkerLabelSp
   )
 }
 
-/** Right of the line above the plot, or left when now follows closely or the right is taken. */
-function placeBesideAbove(own: MarkerShape, size: Readonly<Size>, space: MarkerLabelSpace) {
-  const { plot, width, shapes, labels, texts, nowLine, nowExtends } = space
-  const y = rowAbove(plot, size.height)
-  if (y < 0) return undefined
-  const toNow = nowLine ? nowLine.x - own.x : -1
-  const beforeNow = toNow >= 0 && toNow < lineReach(size.width)
-  const sides = beforeNow ? (['left', 'right'] as const) : (['right', 'left'] as const)
-  return sides
-    .map((side) => besideLine(own.x, y, size, side))
-    .find(
-      (box) =>
-        fitsBetween(box, 0, width) &&
-        isClearAbove(box, own.x, [...labels, ...texts]) &&
-        !(nowLine && nowExtends && !isClearOfLine(box, nowLine.x)) &&
-        belongsTo(box, own, shapes),
-    )
-}
-
 /** Beside the line, at the height of the triangle or a few rows lower. */
 function placeInside(
   own: MarkerShape,
@@ -148,8 +138,7 @@ function placeInside(
   const top = Math.max(plot.y, own.triangle.y)
   const candidates = Array.from({ length: INSIDE_ROWS }, (_, row) => {
     // Below the triangle there is room closer to the line.
-    const besideTriangle = own.triangle.width / 2 + LABEL_OFFSET
-    const offset = row === 0 ? Math.max(besideTriangle, LINE_OFFSET) : LINE_OFFSET
+    const offset = row === 0 ? SIDE_OFFSET : LINE_OFFSET
     const y = top + row * (size.height + LABEL_OFFSET * 2)
     return [own.x + offset, own.x - offset - size.width].map((x) => ({
       offset,
@@ -205,17 +194,16 @@ function placeBeyondNow(
 }
 
 /**
- * The place for a label of the given size: above its triangle, moved aside if needed, or in the
- * plain look beside its line above the plot, or else beside its line inside the plot. Never nearer
- * to another marker than to its own, because it would seem to belong to that one. Undefined when
- * there is no such place.
+ * The place for a label of the given size: above its triangle, moved aside if needed, or else
+ * beside its line inside the plot. Never nearer to another marker than to its own, because it
+ * would seem to belong to that one. Undefined when there is no such place.
  */
 export function placeMarkerLabel(
   own: MarkerShape,
   size: Readonly<Size>,
   space: MarkerLabelSpace,
 ): LabelBox | undefined {
-  const above = (space.plain ? placeBesideAbove : placeAbove)(own, size, space)
+  const above = placeAbove(own, size, space)
   if (above) return above
   const obstacles = [
     ...space.labels,
@@ -229,4 +217,36 @@ export function placeMarkerLabel(
     (placeInside(own, size, space, [...obstacles, nowLine]) ??
       placeBeyondNow(own, size, space, nowLine, obstacles))
   return withoutNow ?? placeInside(own, size, space, obstacles)
+}
+
+/**
+ * The place for a label in the plain look: directly beside its line, above the plot or else inside
+ * it. Right of the line, or left when now follows closely, the right is taken or the label would be
+ * in the margin. Undefined when there is none, because without a triangle nothing else shows which
+ * line a label further away belongs to.
+ */
+export function placePlainMarkerLabel(
+  own: MarkerShape,
+  size: Readonly<Size>,
+  space: MarkerLabelSpace,
+): LabelBox | undefined {
+  const { plot, width, shapes, labels, texts, nowLine } = space
+  const { x } = own
+  const end = plot.x + plot.width
+  const at = (y: number) => (['right', 'left'] as const).map((side) => besideLine(x, y, size, side))
+  const isFree = (box: LabelBox) =>
+    isClearBeside(box, x, [...labels, ...texts]) &&
+    (!nowLine || isClearOfLine(box, x, nowLine.x)) &&
+    belongsTo(box, own, shapes)
+
+  const y = rowAbove(plot, size.height)
+  // The line must reach the label.
+  const above = y < 0 || own.line.y > plot.y ? [] : at(y).filter(isFree)
+  return (
+    above.find((box) => fitsBetween(box, 0, end)) ??
+    above.find((box) => fitsBetween(box, 0, width)) ??
+    rowsInside(own.line.y, size.height, plot)
+      .flatMap(at)
+      .find((box) => fitsBetween(box, plot.x, end) && isFree(box))
+  )
 }

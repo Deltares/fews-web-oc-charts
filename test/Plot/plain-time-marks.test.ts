@@ -5,6 +5,7 @@ import {
   createPlot,
   currentTime,
   linearScale,
+  plotToPng,
   plotToSvg,
   sharedClock,
   timeMarkers,
@@ -145,7 +146,7 @@ const overlap = (a: DOMRect, b: DOMRect) =>
   a.top < b.bottom - 0.01 &&
   b.top < a.bottom - 0.01
 
-/** What is wrong in the row above the plot, whatever the positions. */
+/** What is wrong with the labels and lines, whatever the positions. */
 function problems(plot: Plot, where: string) {
   const { now, runs } = read(plot)
   const all = [...(now ? [now] : []), ...runs]
@@ -171,10 +172,19 @@ function problems(plot: Plot, where: string) {
     if ([...labels, ...texts].some((box) => overlap(row, box))) {
       found.push(`${where}: label ${index} covers a text`)
     }
+    for (const { x, top: from, bottom } of others) {
+      if (overlap(new DOMRect(x, from, 0.02, bottom - from), row)) {
+        found.push(`${where}: label ${index} has the line at ${x} through it`)
+      }
+    }
     if (own === now) continue
     const distance = ({ x }: Mark) => Math.max(0, label.left - x, x - label.right)
     if (runs.some((other) => distance(other) < distance(own) - 0.01)) {
       found.push(`${where}: label ${index} is nearer to another run`)
+    }
+    // Now only moves by at least half a pixel.
+    if (now && distance(now) < distance(own) - 0.55) {
+      found.push(`${where}: label ${index} is nearer to now`)
     }
   }
   return found
@@ -196,6 +206,14 @@ function blend(over: string, under: string, opacity: number) {
   return rgb(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b)).toString()
 }
 
+/** What the default look drew before there was another one. */
+const EXPECTED_MARKER =
+  '<g data-time-marker="run-1"><line x1="230" x2="230" y1="20" y2="190" ' +
+  'stroke="var(--fews-chart-time-marker-color, #525252)" stroke-opacity="0.7" ' +
+  'stroke-dasharray="1.5 3" vector-effect="non-scaling-stroke"></line>' +
+  '<polygon points="225,12 235,12 230,20" ' +
+  'fill="var(--fews-chart-time-marker-color, #525252)"></polygon></g>'
+
 describe('the default look', () => {
   test('stays as it was, also after the plain look', async () => {
     const { plot, nowPlugin, markers } = await setup({
@@ -210,15 +228,31 @@ describe('the default look', () => {
         (name) => plot.element.querySelector(`[data-layer="${name}"]`)!.outerHTML,
       )
     const before = drawing()
-    expect(plot.element.querySelectorAll('[data-time-marker] polygon')).toHaveLength(1)
-    expect(plot.element.querySelector('[data-time-marker] line')!.outerHTML).toContain(
-      'stroke-opacity="0.7" stroke-dasharray="1.5 3"',
+    // As it was drawn before there was another style; only the widths depend on the font.
+    const badgeWidth = nowText(plot).getComputedTextLength() + 12
+    const attributes = (selector: string, ...names: string[]) =>
+      names.map((name) => plot.element.querySelector(selector)!.getAttribute(name))
+    expect(plot.element.querySelector('[data-layer="time-markers"]')!.innerHTML).toBe(
+      EXPECTED_MARKER,
     )
-    const badge = plot.element.querySelector('[data-current-time-label] rect')!
-    expect(badge.hasAttribute('display')).toBe(false)
-    expect(Number(badge.getAttribute('height'))).toBe(22)
-    expect(read(plot).now!.top).toBe(plot.regions.get().plot.y)
-
+    expect(
+      attributes('[data-current-time-line]', 'x1', 'x2', 'y1', 'y2', 'stroke', 'stroke-width'),
+    ).toEqual(['410', '410', '20', '190', '#0077bb', null])
+    expect(
+      attributes('[data-current-time-label] rect', 'width', 'height', 'rx', 'fill', 'display'),
+    ).toEqual([String(badgeWidth), '22', '3', '#0077bb', null])
+    expect(
+      attributes('[data-current-time-label] text', 'x', 'y', 'fill', 'font-size', 'font-weight'),
+    ).toEqual(['6', '11', '#fff', '12', '600'])
+    expect(attributes('[data-current-time-label]', 'transform')).toEqual([
+      `translate(${410 - badgeWidth / 2} 20)`,
+    ])
+    expect(attributes('[data-time-marker-label]', 'x', 'y', 'font-size', 'paint-order')).toEqual([
+      '237',
+      '27',
+      '12',
+      'stroke',
+    ])
     // Without room above, so the plain text gets its outline.
     plot.update({ margins: { ...margins, top: 2 } })
     nowPlugin.update({ style: 'plain' })
@@ -305,6 +339,50 @@ describe('the plain look', () => {
     expect(problems(plot, '')).toEqual([])
   })
 
+  test.each<[string, number, number[], number, string[]]>([
+    ['two runs close before now', 60, [59, 57], 20, ['right', 'none', 'left']],
+    ['two runs close before now, inside', 60, [59, 57], 0, ['right', 'none', 'left']],
+    ['a run on both sides without room above', 60, [57, 63], 0, ['right', 'left', 'right']],
+    ['three runs around now', 60, [53, 63, 67], 20, ['left', 'left', 'none', 'right']],
+    ['three runs around now, inside', 60, [53, 63, 67], 0, ['left', 'left', 'none', 'right']],
+  ])('leaves out labels that have no place: %s', async (_, now, runs, top, expected) => {
+    const { plot } = await setup({ now, runs, config: { margins: { ...margins, top } } })
+    expect(problems(plot, '')).toEqual([])
+    expect(sides(plot).map((place) => place.replace('inside ', ''))).toEqual(expected)
+  })
+
+  test('starts the line of a run below now when that has no other place', async () => {
+    const title = 'A long title that is over the time marks'
+    const { plot, clock, markers } = await setup({
+      now: 0.5,
+      runs: [1.5],
+      config: {
+        axes: [
+          axis('t', { position: 'bottom', style: 'classic' }),
+          axis('q', { position: 'left', style: 'classic', label: title }),
+        ],
+      },
+    })
+    const check = () => {
+      const { now, runs } = read(plot)
+      expect(side(now!)).toBe('inside right')
+      expect(runs[0].top).toBeGreaterThan(margins.top + 10)
+      expect(runs[0].top).toBeLessThan(margins.top + 20)
+      expect(problems(plot, '')).toEqual([])
+    }
+    check()
+    plot.update({ margins: { ...margins, top: 5 } })
+    clock.set(start + 60 * hour)
+    markers.update({ markers: toMarkers([57, 63]) })
+    await frame()
+    const { now, runs } = read(plot)
+    expect(now!.label).toBeDefined()
+    // Now stands over the later run here.
+    expect(runs[0].top).toBe(5)
+    expect(runs[1].top).toBeGreaterThan(15)
+    expect(problems(plot, '')).toEqual([])
+  })
+
   test('flips the labels at the edge of the plot element', async () => {
     const config = { margins: { ...margins, right: 0 } }
     const { plot, clock, markers } = await setup({ now: 100, config })
@@ -313,10 +391,18 @@ describe('the plain look', () => {
     markers.update({ markers: toMarkers([99]) })
     await frame()
     expect(sides(plot)).toEqual(['right', 'left'])
-    // With a margin beside the plot there is room for it.
+    // The margin is only for a label without a free place on the left.
     plot.update({ margins })
     await frame()
-    expect(sides(plot)).toEqual(['right', 'right'])
+    expect(sides(plot)).toEqual(['right', 'left'])
+    clock.set(start + 98 * hour)
+    await frame()
+    expect(sides(plot)).toEqual(['left', 'right'])
+    clock.set(start + 99 * hour)
+    markers.update({ markers: toMarkers([97]) })
+    await frame()
+    expect(sides(plot)).toEqual(['right', 'left'])
+    expect(problems(plot, 'margin')).toEqual([])
   })
 
   test('keeps labels and lines clear of a long axis title', async () => {
@@ -361,7 +447,15 @@ describe('the plain look', () => {
       for (const { plot, name, seen } of all) {
         found.push(...problems(plot, `${name}, now ${hours}`))
         const [now, first] = sides(plot)
-        if (first === 'none') found.push(`${name}, now ${hours}: no first label`)
+        // The first label is only left out between two lines: that of now and of another run.
+        const { runs } = read(plot)
+        const isNear = (gap: number) => gap > 0.4 && gap < 45
+        const lines = [start + hours * hour]
+          .map(plot.scales.t.project)
+          .concat(runs.map(({ x }) => x))
+        const gaps = lines.map((x) => x - runs[0].x)
+        const between = gaps.some(isNear) && gaps.some((gap) => isNear(-gap))
+        if (first === 'none' && !between) found.push(`${name}, now ${hours}: no first label`)
         if (seen.at(-1) !== now) seen.push(now)
       }
     }
@@ -528,6 +622,40 @@ describe('the plain look', () => {
       }
     },
   )
+
+  test('is in an exported PNG', async () => {
+    const { plot, element } = await setup({ now: 60, runs: [30] })
+    element.style.setProperty('--fews-chart-accent', 'rgb(0, 0, 255)')
+    element.style.setProperty('--fews-chart-time-marker-color', 'rgb(255, 0, 0)')
+    const bitmap = await createImageBitmap(await plotToPng(plot, { legend: false, scale: 2 }))
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    const context = canvas.getContext('2d')!
+    context.drawImage(bitmap, 0, 0)
+    /** Pixels of one of the colors in a column of the plot, which has 12 px around it. */
+    const count = (x: number, from: number, to: number, channel: number) => {
+      const { data } = context.getImageData((x + 12) * 2 - 2, (from + 12) * 2, 4, (to - from) * 2)
+      let rows = 0
+      for (let row = 0; row < (to - from) * 2; row += 1) {
+        const found = [0, 1, 2, 3].some((column) => {
+          const at = (row * 4 + column) * 4
+          const others = [0, 1, 2].filter((other) => other !== channel)
+          return data[at + channel] > 200 && others.every((other) => data[at + other] < 60)
+        })
+        if (found) rows += 1
+      }
+      return rows / ((to - from) * 2)
+    }
+    // The row above the plot, and the plot itself: solid for now and dashed for the run.
+    for (const [from, to] of [
+      [8, 18],
+      [30, 180],
+    ]) {
+      expect(count(410, from, to, 2)).toBeGreaterThan(0.95)
+      const dashes = count(230, from, to, 0)
+      expect(dashes).toBeGreaterThan(0.4)
+      expect(dashes).toBeLessThan(0.8)
+    }
+  })
 
   test('is in an exported image, without the styles of the page', async () => {
     const { plot, element } = await setup({ now: 60, runs: [30] })
