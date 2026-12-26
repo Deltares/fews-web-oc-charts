@@ -1,21 +1,76 @@
 import type { OptionPatch } from '../../../core/options.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import { reactive } from '../../../core/runtime.js'
-import { applyFont } from '../../../theme/theme.js'
+import { applyFont, type FontTokens } from '../../../theme/theme.js'
 import { svgElement } from '../../rendering/svg.js'
-import { plotLabelBoxes, plotTextBoxes, type LabelBox } from '../label-boxes.js'
+import { plotLabelBoxes, plotTextBoxes, type LabelBox, type NowLabel } from '../label-boxes.js'
 import type { PluginDefinition, PlotContext } from '../plugin-definition.js'
 import { registerPlugin } from '../plugins.js'
 import { configuredTimeScales, liveTimeScales, resolveTimeScale } from '../time-scale.js'
 import { PLAIN_LINE, plainLabelHeight, plainLineTop, setHalo } from '../plain-time-label.js'
-import { markerShape, placeMarkerLabel, plainMarkerShape } from './marker-label-placement.js'
+import {
+  markerShape,
+  placeMarkerLabel,
+  placePlainMarkerLabel,
+  plainMarkerShape,
+  type MarkerShape,
+} from './marker-label-placement.js'
 import {
   isTimeMarkersHandle,
   timeMarkers as createTimeMarkersHandle,
   validateTimeMarkersUpdates,
+  type TimeMarker,
   type TimeMarkersHandle,
   type TimeMarkersOptions,
 } from './time-markers.js'
+
+/** The line of a marker, with its triangle in the default look. */
+function drawMarker(group: SVGGElement, { x, triangle, line }: MarkerShape, look: Look) {
+  const { color, plain } = look
+  const guideLine = svgElement('line', {
+    x1: x,
+    x2: x,
+    y1: line.y,
+    y2: line.y + line.height,
+    stroke: color,
+    ...(plain
+      ? { ...PLAIN_LINE, 'stroke-dasharray': '4 3' }
+      : { 'stroke-opacity': 0.7, 'stroke-dasharray': '1.5 3' }),
+    'vector-effect': 'non-scaling-stroke',
+  })
+  group.append(guideLine)
+  if (plain) return guideLine
+  group.append(
+    svgElement('polygon', {
+      points: `${triangle.x},${triangle.y} ${triangle.x + triangle.width},${triangle.y} ${x},${triangle.y + triangle.height}`,
+      fill: color,
+    }),
+  )
+  return guideLine
+}
+
+function createLabel({ id, label }: TimeMarker, { color, font }: Look) {
+  const text = svgElement('text', {
+    'data-time-marker-label': id,
+    'dominant-baseline': 'central',
+    fill: color,
+  })
+  text.textContent = label
+  applyFont(text, font)
+  return text
+}
+
+/** What the labels must stay clear of: the label of now, and its line beside a plain label. */
+function nowObstacles(now: NowLabel | undefined, plotTop: number): LabelBox[] {
+  if (!now) return []
+  return now.lineTop < plotTop ? [now.box, { ...now.box, x: now.x, width: 0 }] : [now.box]
+}
+
+interface Look {
+  readonly plain: boolean
+  readonly color: string
+  readonly font: FontTokens
+}
 
 function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
   const guide = svgElement('g', {
@@ -77,81 +132,49 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
 
     const visible = visibleMarkers(options).map(({ marker, x }) => ({
       marker,
-      shape: plain ? plainMarkerShape(x, plot) : markerShape(x, plot, now?.box),
+      shape: (plain ? plainMarkerShape : markerShape)(x, plot, now?.box),
     }))
     if (!visible.length) {
       labelBoxes.markers.set([])
       return
     }
 
-    const color = markerColor(theme.foreground)
     const font = plain ? theme.fonts.timeLabel : { ...theme.fonts.tooltip, weight: '600' }
-    const labelHeight = plainLabelHeight(font)
-    const texts = plotTextBoxes(context.element, size)
+    const look: Look = { plain, color: markerColor(theme.foreground), font }
+    const height = plainLabelHeight(font)
     const shapes = visible.map(({ shape }) => shape)
-    const nowLine = now && { x: now.x, y: plot.y, width: 0, height: plot.height }
-    const nowExtends = !!now && now.lineTop < plot.y
-    // The line of a plain now beside its label, which other labels may not cover.
-    const nowBoxes = now
-      ? [now.box, ...(nowExtends && !plain ? [{ ...now.box, x: now.x, width: 0 }] : [])]
-      : []
     const labels: LabelBox[] = []
+    const space = {
+      plot,
+      width: size.width,
+      shapes,
+      texts: plotTextBoxes(context.element, size),
+      nowLine: now && { x: now.x, y: plot.y, width: 0, height: plot.height },
+    }
+    // The plain look checks the line of now itself.
+    const nowBoxes = plain && now ? [now.box] : nowObstacles(now, plot.y)
+    const placeLabel = plain ? placePlainMarkerLabel : placeMarkerLabel
     for (const { marker, shape } of visible) {
-      const { x, triangle, line } = shape
       const group = svgElement('g', { 'data-time-marker': marker.id })
       guide.append(group)
-      const guideLine = svgElement('line', {
-        x1: x,
-        x2: x,
-        y1: line.y,
-        y2: line.y + line.height,
-        stroke: color,
-        ...(plain
-          ? { ...PLAIN_LINE, 'stroke-dasharray': '4 3' }
-          : { 'stroke-opacity': 0.7, 'stroke-dasharray': '1.5 3' }),
-        'vector-effect': 'non-scaling-stroke',
-      })
-      group.append(guideLine)
-      if (!plain) {
-        group.append(
-          svgElement('polygon', {
-            points: `${triangle.x},${triangle.y} ${triangle.x + triangle.width},${triangle.y} ${x},${triangle.y + triangle.height}`,
-            fill: color,
-          }),
-        )
-      }
+      const guideLine = drawMarker(group, shape, look)
       if (!marker.label) continue
-      const text = svgElement('text', {
-        'data-time-marker-label': marker.id,
-        'dominant-baseline': 'central',
-        fill: color,
-      })
-      text.textContent = marker.label
-      applyFont(text, font)
+      const text = createLabel(marker, look)
       labelLayer.append(text)
-      const box = placeMarkerLabel(
+      const box = placeLabel(
         shape,
-        { width: text.getComputedTextLength(), height: labelHeight },
-        {
-          plot,
-          width: size.width,
-          shapes,
-          texts,
-          labels: [...nowBoxes, ...labels],
-          nowLine,
-          nowExtends,
-          plain,
-        },
+        { width: text.getComputedTextLength(), height },
+        { ...space, labels: [...nowBoxes, ...labels] },
       )
       if (!box) {
         text.remove()
         continue
       }
-      text.setAttribute('x', String(box.x))
-      text.setAttribute('y', String(box.y + labelHeight / 2))
-      if (box.y >= plot.y) setHalo(text, theme)
-      if (plain) guideLine.setAttribute('y1', String(plainLineTop(box, plot)))
       labels.push(box)
+      text.setAttribute('x', String(box.x))
+      text.setAttribute('y', String(box.y + height / 2))
+      if (box.y >= plot.y) setHalo(text, theme)
+      else if (plain) guideLine.setAttribute('y1', String(plainLineTop(box)))
     }
     const triangles = plain ? [] : shapes.map(({ triangle }) => triangle)
     labelBoxes.markers.set([...triangles, ...labels])
