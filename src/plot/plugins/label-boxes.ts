@@ -11,6 +11,8 @@ export interface NowLabel {
   readonly fixed: boolean
   /** Position of the line. */
   readonly x: number
+  /** Top of the line, which is above the plot next to a plain label. */
+  readonly lineTop: number
   /** The axis labels and title that the badge was placed against. */
   readonly texts: readonly LabelBox[]
 }
@@ -18,10 +20,13 @@ export interface NowLabel {
 /**
  * Where the plugins of one plot draw their labels. They are placed in a fixed order, and each
  * plugin reads only those before it: `currentTime`, `timeMarkers`, then `crossSectionSelect`. The
- * texts of `rule()` marks come last and give way to all of them.
+ * texts of `rule()` marks come last and give way to all of them. Only the lines of the markers are
+ * known before: a plain label of now stands on the side where no marker is close.
  */
 export interface PlotLabelBoxes {
   readonly now: Signal<NowLabel | undefined>
+  /** Positions of the lines of the time markers, in the order of the list. */
+  readonly markerLines: Signal<readonly number[]>
   /** Labels and triangles of the time markers. */
   readonly markers: Signal<readonly LabelBox[]>
   /** The value labels and points of the selected time. */
@@ -63,8 +68,15 @@ export function plotLabelBoxes(plot: Element): PlotLabelBoxes {
             !!right &&
             left.fixed === right.fixed &&
             visiblePosition(left.x) === visiblePosition(right.x) &&
+            left.lineTop === right.lineTop &&
             sameBox(left.box, right.box) &&
             sameBoxes(left.texts, right.texts)),
+      ),
+      markerLines: reactive.signal<readonly number[]>(
+        [],
+        (left, right) =>
+          left.length === right.length &&
+          left.every((x, index) => visiblePosition(x) === visiblePosition(right[index])),
       ),
       markers: reactive.signal<readonly LabelBox[]>([], sameBoxes),
       values: reactive.signal<readonly LabelBox[]>([], sameBoxes),

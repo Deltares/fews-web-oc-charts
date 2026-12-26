@@ -23,6 +23,7 @@ const now = required<HTMLButtonElement>('#now')
 const label = required<HTMLSelectElement>('#label')
 const text = required<HTMLInputElement>('#text')
 const tint = required<HTMLInputElement>('#tint')
+const plain = required<HTMLInputElement>('#plain')
 const status = required<HTMLElement>('#status')
 
 const hour = 3_600_000
@@ -74,6 +75,10 @@ text.addEventListener('change', () => {
 })
 tint.addEventListener('change', () => {
   for (const guide of guides) guide.update({ futureTint: tint.checked })
+})
+
+plain.addEventListener('change', () => {
+  for (const guide of guides) guide.update({ style: plain.checked ? 'plain' : 'default' })
 })
 
 const format = new Intl.DateTimeFormat('en-GB', {

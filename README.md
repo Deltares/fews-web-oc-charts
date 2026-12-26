@@ -52,7 +52,7 @@ tokens below are set on the host (or `themeElement`). The base pair is
 `--fews-chart-font-family` and `--fews-chart-font-size`, with optional
 `--fews-chart-font-weight` and `--fews-chart-font-variant-numeric`.
 
-Tick labels and tooltips default to `tabular-nums` so digits line up; set their
+Tick labels, tooltips and time labels default to `tabular-nums` so digits line up; set their
 `font-variant-numeric` token (or the base one) to change that.
 
 Each text role has its own tokens, which fall back to the base ones:
@@ -64,6 +64,7 @@ Each text role has its own tokens, which fall back to the base ones:
 | Plot title  | `--fews-chart-title-`      | The plot `title`                                                            |
 | Legend      | `--fews-chart-legend-`     | Built-in legend labels (group headings stay semibold)                       |
 | Tooltip     | `--fews-chart-tooltip-`    | HTML tooltip, crosshair, current-time, time-marker and cross-section labels |
+| Time labels | `--fews-chart-time-label-` | Labels of `currentTime` and `timeMarkers` with `style: 'plain'`             |
 
 Append `font-family`, `font-size` (pixels), `font-weight` or `font-variant-numeric`
 to the prefix:
@@ -1082,14 +1083,15 @@ createPlot(host, {
 })
 ```
 
-| Option       | Default | Meaning                                                                       |
-| ------------ | ------- | ----------------------------------------------------------------------------- |
-| `x`          | -       | Time scale to mark. Required only if the plot has more than one x time scale. |
-| `clock`      | -       | `sharedClock` to follow. The application starts and stops it.                 |
-| `label`      | `hover` | When to show the time: `hover`, `always` or `none`.                           |
-| `text`       | -       | Fixed text such as `Now`, always visible in a badge on top of the line.       |
-| `futureTint` | `false` | Tints the plot area after the current time, behind the grid and the marks.    |
-| `format`     | -       | Formats the label. By default it uses the time zone and locale of the scale.  |
+| Option       | Default   | Meaning                                                                       |
+| ------------ | --------- | ----------------------------------------------------------------------------- |
+| `x`          | -         | Time scale to mark. Required only if the plot has more than one x time scale. |
+| `clock`      | -         | `sharedClock` to follow. The application starts and stops it.                 |
+| `label`      | `hover`   | When to show the time: `hover`, `always` or `none`.                           |
+| `text`       | -         | Fixed text such as `Now`, always visible in a badge on top of the line.       |
+| `style`      | `default` | `plain` for text beside the line instead of a badge (see below).              |
+| `futureTint` | `false`   | Tints the plot area after the current time, behind the grid and the marks.    |
+| `format`     | -         | Formats the label. By default it uses the time zone and locale of the scale.  |
 
 ```ts
 currentTime({ clock, text: t('now'), label: 'none', futureTint: true })
@@ -1111,6 +1113,36 @@ Without a `clock`, the plugin updates every 10 seconds on a private clock, which
 while the plot is off-screen. Share one clock when several plots show the current time,
 so their lines always agree. The line and its label are hidden while the time is outside the
 domain.
+
+### A plain look, with less height
+
+`currentTime` and `timeMarkers` both have `style: 'plain'`: no badge and no triangle, but text
+beside a line of 1.5 px that extends above the plot. The line of now is solid, those of the markers
+are dashed.
+
+```ts
+createPlot(host, {
+  scales,
+  marks,
+  margins: { top: 20 },
+  plugins: [
+    currentTime({ text: 'Now', label: 'none', futureTint: true, style: 'plain' }),
+    timeMarkers({ markers, style: 'plain' }),
+  ],
+})
+```
+
+The labels need the font size plus 4 px above the plot, so 16 px at the default of 12 px. Set the
+font with `--fews-chart-time-label-font-size` and the other `--fews-chart-time-label-font-*`
+variables; the weight is 600 by default. The colors are those of the default look:
+`--fews-chart-accent` and `--fews-chart-time-marker-color`.
+
+A label is on the right of its line. It is on the left at the edge of the plot element, when a text
+such as an axis title is in the way, and when the other line follows closely: that of a marker for
+now, and that of now or another marker for a marker. Without a place on either side the label goes
+inside the plot, beside its line, or that of a marker is left out. A line only extends above the
+plot next to its label there, so it never crosses a text. Inside the plot, now gets a darker or
+lighter shade of the accent color if it needs one to be readable on the tint.
 
 ## Marking other moments
 
@@ -1135,7 +1167,8 @@ runs.update({ markers: [{ id: 'run-3', time: nextT0, label: 'T0' }] })
 or with `null` or `undefined` as its `time`, is not drawn.
 
 Labels at the time axis never cover each other. The label of `currentTime` is placed first,
-then the markers in the order of the list. A label is never nearer to another marker than to
+then the markers in the order of the list. (With `style: 'plain'` the places are different, see
+above, but the same rules apply.) A label is never nearer to another marker than to
 its own. Without room above its triangle it moves aside, or goes beside its line inside the
 plot; that is also its place without a margin above the plot, or when it would cover an axis
 label or the title. When the line of the current time would cross it there and the other side
@@ -1148,7 +1181,7 @@ is the first to get a place. While zooming, the labels of later markers can chan
 disappear and return.
 
 Markers use `--fews-chart-time-marker-color` (default: the foreground color) and the tooltip
-font. They are part of the SVG, so they are in exported images,
+font, or that of the time labels with `style: 'plain'`. They are part of the SVG, so they are in exported images,
 in the color they have on the page. Like the current time, they are
 hidden from screen readers: mention an important moment in the text next to the chart as well.
 

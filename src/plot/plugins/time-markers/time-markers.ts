@@ -6,6 +6,7 @@ import {
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
+import { validateTimeMarkStyle, type TimeMarkStyle } from '../plain-time-label.js'
 
 export interface TimeMarker {
   /** Unique within the plugin. */
@@ -21,6 +22,11 @@ export interface TimeMarkersOptions {
   x?: string
   /** The moments to mark. When labels do not fit next to each other, earlier entries go first. */
   markers: readonly TimeMarker[]
+  /**
+   * `plain` draws each label beside a dashed line that extends above the plot, without a triangle.
+   * The font is that of `--fews-chart-time-label-font-*`.
+   */
+  style: TimeMarkStyle
 }
 
 export interface TimeMarkersHandle {
@@ -31,7 +37,7 @@ export interface TimeMarkersHandle {
 type Validator = (options: Readonly<TimeMarkersOptions>) => void
 
 const validators = new WeakMap<object, Set<Validator>>()
-const optionKeys = ['x', 'markers']
+const optionKeys = ['x', 'markers', 'style']
 const markerKeys = ['id', 'time', 'label']
 
 export function isTimeMarkersHandle(value: object): value is TimeMarkersHandle {
@@ -73,12 +79,13 @@ export function timeMarkers(initial: OptionPatch<TimeMarkersOptions> = {}): Time
   validateKeys(initial, optionKeys, 'timeMarkers')
   const consumers = new Set<Validator>()
   const state = createOptionState<TimeMarkersOptions>(initial, {
-    defaults: () => ({ x: undefined, markers: [] }),
+    defaults: () => ({ x: undefined, markers: [], style: 'default' }),
     validate(options) {
       if (options.x !== undefined && (typeof options.x !== 'string' || options.x.length === 0)) {
         throw new TypeError('timeMarkers.x must name a time scale.')
       }
       validateMarkers(options.markers)
+      validateTimeMarkStyle(options.style, 'timeMarkers')
       for (const validate of consumers) validate(options)
     },
   })

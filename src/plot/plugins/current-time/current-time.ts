@@ -7,6 +7,7 @@ import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
 import type { SharedClock } from '../../../sync/shared-clock.js'
+import { validateTimeMarkStyle, type TimeMarkStyle } from '../plain-time-label.js'
 
 export type CurrentTimeLabel = 'hover' | 'always' | 'none'
 
@@ -26,6 +27,11 @@ export interface CurrentTimeOptions {
    */
   text?: string
   /**
+   * `plain` draws the text beside a line that extends above the plot, without a badge. The color is
+   * `--fews-chart-accent` and the font that of `--fews-chart-time-label-font-*`.
+   */
+  style: TimeMarkStyle
+  /**
    * Tints the plot area after the current time, behind the grid and the marks. Style it with
    * `--fews-chart-future-tint` (default: the accent color) and `--fews-chart-future-tint-opacity`.
    */
@@ -42,7 +48,7 @@ type Validator = (options: Readonly<CurrentTimeOptions>) => void
 
 const handles = new WeakSet<object>()
 const validators = new WeakMap<CurrentTimeHandle, Set<Validator>>()
-const optionKeys = ['x', 'clock', 'label', 'text', 'futureTint', 'format']
+const optionKeys = ['x', 'clock', 'label', 'text', 'style', 'futureTint', 'format']
 
 export function isCurrentTimeHandle(value: object): value is CurrentTimeHandle {
   return handles.has(value)
@@ -69,6 +75,7 @@ export function currentTime(initial: OptionPatch<CurrentTimeOptions> = {}): Curr
       clock: undefined,
       label: 'hover',
       text: undefined,
+      style: 'default',
       futureTint: false,
       format: undefined,
     }),
@@ -86,6 +93,7 @@ export function currentTime(initial: OptionPatch<CurrentTimeOptions> = {}): Curr
       if (options.text !== undefined && typeof options.text !== 'string') {
         throw new TypeError('currentTime.text must be a string.')
       }
+      validateTimeMarkStyle(options.style, 'currentTime')
       if (typeof options.futureTint !== 'boolean') {
         throw new TypeError('currentTime.futureTint must be boolean.')
       }

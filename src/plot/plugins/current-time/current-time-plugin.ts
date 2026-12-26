@@ -13,7 +13,7 @@ import {
   type CurrentTimeHandle,
   type CurrentTimeOptions,
 } from './current-time.js'
-import { readableTextColor } from '../../../theme/color-contrast.js'
+import { readableOnPlot, readableTextColor } from '../../../theme/color-contrast.js'
 import { applyFont, FUTURE_TINT_OPACITY, type ThemeTokens } from '../../../theme/theme.js'
 import type { ScaleBinding } from '../../../scales/scale.js'
 import {
@@ -23,6 +23,13 @@ import {
   visiblePosition,
   type LabelBox,
 } from '../label-boxes.js'
+import {
+  PLAIN_LINE,
+  placeNowLabel,
+  plainLabelHeight,
+  plainLineTop,
+  setHalo,
+} from '../plain-time-label.js'
 import { configuredTimeScales, liveTimeScales, resolveTimeScale } from '../time-scale.js'
 
 const REFRESH_INTERVAL = 10_000
@@ -69,7 +76,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
   })
   // Below the grid, so grid lines and marks keep their own colors.
   context.element.querySelector(':scope > [data-layer="grid"]')?.before(tint)
-  const nowLabel = plotLabelBoxes(context.element).now
+  const { now: nowLabel, markerLines } = plotLabelBoxes(context.element)
 
   const hovered = reactive.signal(false)
   const onEnter = () => hovered.set(true)
@@ -84,6 +91,8 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     readonly width: number
     readonly fill: string
     readonly opacity: string
+    /** The opacity as a number, to know the color that it gives. */
+    readonly opacityValue: number
   }
 
   /** The visible part of the domain after `value`, on either side of a reversed scale. */
@@ -95,11 +104,15 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     const from = clamp(binding.project(Math.max(value, start)))
     const to = clamp(binding.project(end))
     const style = getComputedStyle(context.element)
+    const opacity =
+      style.getPropertyValue('--fews-chart-future-tint-opacity').trim() ||
+      String(FUTURE_TINT_OPACITY)
     return {
       x: Math.min(from, to),
       width: Math.abs(to - from),
       fill: exportedVariable(style, '--fews-chart-future-tint', theme.accent),
       opacity: exportedVariable(style, '--fews-chart-future-tint-opacity', FUTURE_TINT_OPACITY),
+      opacityValue: Number.parseFloat(opacity) / (opacity.endsWith('%') ? 100 : 1),
     }
   }
 
@@ -163,6 +176,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     const time = inside ? shownTime(value, name, options) : undefined
     const size = context.size.get()
     const texts = inside ? plotTextBoxes(context.element, size) : []
+    const lines = inside && options.style === 'plain' ? markerLines.get() : []
     const moved = changed(
       // Reading the options gives a copy each time; the version tells whether they changed.
       handle.options.version,
@@ -172,6 +186,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
       inside,
       inside && visiblePosition(x),
       time,
+      lines.map(visiblePosition).join(),
       ...(area
         ? [visiblePosition(area.x), visiblePosition(area.width), area.fill, area.opacity]
         : []),
@@ -181,7 +196,8 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     renderTint(area)
     if (inside) {
       renderLine(x, theme, options.label)
-      renderLabel(x, time, texts)
+      if (options.style === 'plain') renderPlainLabel(x, time, texts, lines, area)
+      else renderLabel(x, time, texts)
     } else {
       guide.setAttribute('display', 'none')
       nowLabel.set(undefined)
@@ -197,6 +213,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     line.setAttribute('y1', String(plot.y))
     line.setAttribute('y2', String(bottom))
     line.setAttribute('stroke', theme.accent)
+    line.removeAttribute('stroke-width')
     indicator.setAttribute('fill', theme.accent)
     indicator.setAttribute('transform', `translate(${x} ${bottom})`)
 
@@ -204,6 +221,48 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
     else indicator.setAttribute('display', 'none')
     // Only the hover mode needs the indicator as a pointer target.
     indicator.setAttribute('pointer-events', mode === 'hover' ? 'all' : 'none')
+  }
+
+  /** The text beside the line, above the plot or inside it when there is no room. */
+  function renderPlainLabel(
+    x: number,
+    time: string | undefined,
+    texts: readonly LabelBox[],
+    lines: readonly number[],
+    area: Tint | undefined,
+  ) {
+    for (const [name, value] of Object.entries(PLAIN_LINE)) line.setAttribute(name, value)
+    const content = [handle.options.get().resolved.text, time].filter(Boolean).join(' · ')
+    if (!content) {
+      nowLabel.set(undefined)
+      label.setAttribute('display', 'none')
+      return
+    }
+    const theme = context.theme.get()
+    const plot = context.regions.get().plot
+    label.removeAttribute('display')
+    labelBackground.setAttribute('display', 'none')
+    labelText.textContent = content
+    applyFont(labelText, theme.fonts.timeLabel)
+    labelText.setAttribute('x', '0')
+    const height = plainLabelHeight(theme.fonts.timeLabel)
+    labelText.setAttribute('y', String(height / 2))
+    const box = placeNowLabel(
+      x,
+      { width: labelText.getComputedTextLength(), height },
+      { plot, width: context.size.get().width, texts, markerLines: lines },
+    )
+    const inside = box.y >= plot.y
+    const tinted = area && { color: area.fill, opacity: area.opacityValue }
+    labelText.setAttribute(
+      'fill',
+      inside ? readableOnPlot(theme.accent, theme, tinted) : theme.accent,
+    )
+    setHalo(labelText, theme, inside)
+    label.setAttribute('transform', `translate(${box.x} ${box.y})`)
+    const lineTop = plainLineTop(box, plot)
+    line.setAttribute('y1', String(lineTop))
+    nowLabel.set({ box, fixed: true, x, lineTop, texts })
   }
 
   /** The badge with the fixed text, or the time at the bottom of the line. */
@@ -219,6 +278,9 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
       return
     }
     label.removeAttribute('display')
+    labelBackground.removeAttribute('display')
+    setHalo(labelText, theme, false)
+    labelText.setAttribute('x', '6')
     labelText.textContent = [options.text, time].filter(Boolean).join(' · ')
     const height = theme.fonts.tooltip.size + 10
     labelBackground.setAttribute('fill', options.text ? theme.accent : theme.tooltipBackground)
@@ -243,7 +305,7 @@ function installCurrentTime(handle: CurrentTimeHandle, context: PlotContext) {
           height,
         }
     label.setAttribute('transform', `translate(${box.x} ${box.y})`)
-    nowLabel.set({ box, fixed: !!options.text, x, texts })
+    nowLabel.set({ box, fixed: !!options.text, x, lineTop: plot.y, texts })
   }
 
   const check = (options: Readonly<CurrentTimeOptions>) => {

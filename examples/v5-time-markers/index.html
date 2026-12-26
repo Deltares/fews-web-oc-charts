@@ -25,6 +25,7 @@
       <label><input id="second" type="checkbox" checked /> Second run</label>
       <label><input id="now" type="checkbox" checked /> Current time</label>
       <label><input id="margin" type="checkbox" checked /> Room above the plot</label>
+      <label><input id="plain" type="checkbox" /> Plain look</label>
     </fieldset>
     <figure>
       <div id="chart" class="plot-host"></div>
@@ -37,7 +38,11 @@
   ],
 })
 createPlot(host, { scales, marks, plugins: [currentTime({ text: 'Now' }), runs] })
-runs.update({ markers: [{ id: 'run-3', time: nextT0, label: 'T0' }] })</code></pre>
+runs.update({ markers: [{ id: 'run-3', time: nextT0, label: 'T0' }] })
+
+// Text beside lines that extend above the plot, which needs less height.
+currentTime({ text: 'Now', style: 'plain' })
+timeMarkers({ markers, style: 'plain' })</code></pre>
     <script type="module" src="./v5-time-markers.ts"></script>
   </body>
 </html>

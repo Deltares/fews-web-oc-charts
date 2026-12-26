@@ -7,7 +7,8 @@ import { plotLabelBoxes, plotTextBoxes, type LabelBox } from '../label-boxes.js'
 import type { PluginDefinition, PlotContext } from '../plugin-definition.js'
 import { registerPlugin } from '../plugins.js'
 import { configuredTimeScales, liveTimeScales, resolveTimeScale } from '../time-scale.js'
-import { markerShape, placeMarkerLabel } from './marker-label-placement.js'
+import { PLAIN_LINE, plainLabelHeight, plainLineTop, setHalo } from '../plain-time-label.js'
+import { markerShape, placeMarkerLabel, plainMarkerShape } from './marker-label-placement.js'
 import {
   isTimeMarkersHandle,
   timeMarkers as createTimeMarkersHandle,
@@ -42,12 +43,31 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
     return `var(${name}, ${value || foreground})`
   }
 
+  /** The markers in the visible period, with their position. */
+  function visibleMarkers({ x: scale, markers }: Readonly<TimeMarkersOptions>) {
+    const binding = context.scales[resolveTimeScale(scale, liveTimeScales(context), 'timeMarkers')]
+    const [start, end] = binding.scale.domain.get().map(Number)
+    return markers.flatMap((marker) => {
+      const { time } = marker
+      // Without a time there is nothing to mark, instead of a marker in 1970.
+      if (time === null || time === undefined || time < start || time > end) return []
+      return [{ marker, x: binding.project(time) }]
+    })
+  }
+
+  /** Apart from the drawing, which needs the label of now, and that needs these. */
+  function publishLines() {
+    if (context.suspended.get()) return
+    // The positions also depend on the size of the plot.
+    context.regions.get()
+    const { resolved } = handle.options.get()
+    labelBoxes.markerLines.set(visibleMarkers(resolved).map(({ x }) => x))
+  }
+
   function render() {
     if (context.suspended.get()) return
     const options = handle.options.get().resolved
-    const binding =
-      context.scales[resolveTimeScale(options.x, liveTimeScales(context), 'timeMarkers')]
-    const [start, end] = binding.scale.domain.get().map(Number)
+    const plain = options.style === 'plain'
     const plot = context.regions.get().plot
     const size = context.size.get()
     const theme = context.theme.get()
@@ -55,44 +75,51 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
     guide.replaceChildren()
     labelLayer.replaceChildren()
 
-    const visible = options.markers.flatMap((marker) => {
-      const { time } = marker
-      // Without a time there is nothing to mark, instead of a marker in 1970.
-      if (time === null || time === undefined || time < start || time > end) return []
-      return [{ marker, shape: markerShape(binding.project(time), plot, now?.box) }]
-    })
+    const visible = visibleMarkers(options).map(({ marker, x }) => ({
+      marker,
+      shape: plain ? plainMarkerShape(x, plot) : markerShape(x, plot, now?.box),
+    }))
     if (!visible.length) {
       labelBoxes.markers.set([])
       return
     }
 
     const color = markerColor(theme.foreground)
-    const font = { ...theme.fonts.tooltip, weight: '600' }
-    const labelHeight = font.size + 2
+    const font = plain ? theme.fonts.timeLabel : { ...theme.fonts.tooltip, weight: '600' }
+    const labelHeight = plainLabelHeight(font)
     const texts = plotTextBoxes(context.element, size)
     const shapes = visible.map(({ shape }) => shape)
     const nowLine = now && { x: now.x, y: plot.y, width: 0, height: plot.height }
+    const nowExtends = !!now && now.lineTop < plot.y
+    // The line of a plain now beside its label, which other labels may not cover.
+    const nowBoxes = now
+      ? [now.box, ...(nowExtends && !plain ? [{ ...now.box, x: now.x, width: 0 }] : [])]
+      : []
     const labels: LabelBox[] = []
     for (const { marker, shape } of visible) {
       const { x, triangle, line } = shape
       const group = svgElement('g', { 'data-time-marker': marker.id })
       guide.append(group)
-      group.append(
-        svgElement('line', {
-          x1: x,
-          x2: x,
-          y1: line.y,
-          y2: line.y + line.height,
-          stroke: color,
-          'stroke-opacity': 0.7,
-          'stroke-dasharray': '1.5 3',
-          'vector-effect': 'non-scaling-stroke',
-        }),
-        svgElement('polygon', {
-          points: `${triangle.x},${triangle.y} ${triangle.x + triangle.width},${triangle.y} ${x},${triangle.y + triangle.height}`,
-          fill: color,
-        }),
-      )
+      const guideLine = svgElement('line', {
+        x1: x,
+        x2: x,
+        y1: line.y,
+        y2: line.y + line.height,
+        stroke: color,
+        ...(plain
+          ? { ...PLAIN_LINE, 'stroke-dasharray': '4 3' }
+          : { 'stroke-opacity': 0.7, 'stroke-dasharray': '1.5 3' }),
+        'vector-effect': 'non-scaling-stroke',
+      })
+      group.append(guideLine)
+      if (!plain) {
+        group.append(
+          svgElement('polygon', {
+            points: `${triangle.x},${triangle.y} ${triangle.x + triangle.width},${triangle.y} ${x},${triangle.y + triangle.height}`,
+            fill: color,
+          }),
+        )
+      }
       if (!marker.label) continue
       const text = svgElement('text', {
         'data-time-marker-label': marker.id,
@@ -110,8 +137,10 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
           width: size.width,
           shapes,
           texts,
-          labels: now ? [now.box, ...labels] : labels,
+          labels: [...nowBoxes, ...labels],
           nowLine,
+          nowExtends,
+          plain,
         },
       )
       if (!box) {
@@ -120,16 +149,12 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
       }
       text.setAttribute('x', String(box.x))
       text.setAttribute('y', String(box.y + labelHeight / 2))
-      if (box.y >= plot.y) {
-        // Keeps the text readable on top of series, grid lines and the line of now.
-        text.setAttribute('stroke', `var(--fews-chart-background, ${theme.background})`)
-        text.setAttribute('stroke-width', '3')
-        text.setAttribute('stroke-linejoin', 'round')
-        text.setAttribute('paint-order', 'stroke')
-      }
+      if (box.y >= plot.y) setHalo(text, theme)
+      if (plain) guideLine.setAttribute('y1', String(plainLineTop(box, plot)))
       labels.push(box)
     }
-    labelBoxes.markers.set([...shapes.map(({ triangle }) => triangle), ...labels])
+    const triangles = plain ? [] : shapes.map(({ triangle }) => triangle)
+    labelBoxes.markers.set([...triangles, ...labels])
   }
 
   const check = (options: Readonly<TimeMarkersOptions>) => {
@@ -138,12 +163,16 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
   const stopValidation = validatePlotUpdates(validateTimeMarkersUpdates, handle, check, () =>
     check(handle.options.get().resolved),
   )
-  context.scope.run(() => reactive.effect(render))
+  context.scope.run(() => {
+    reactive.effect(publishLines)
+    reactive.effect(render)
+  })
   return {
     destroy() {
       stopValidation()
       guide.remove()
       labelLayer.remove()
+      labelBoxes.markerLines.set([])
       labelBoxes.markers.set([])
     },
   }

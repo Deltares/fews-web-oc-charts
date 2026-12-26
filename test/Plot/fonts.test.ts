@@ -91,6 +91,7 @@ describe('font roles', () => {
       title: 'normal',
       legend: 'normal',
       tooltip: 'tabular-nums',
+      timeLabel: 'tabular-nums',
     })
     expect(variants({ '--fews-chart-tick-font-variant-numeric': 'normal' }).tick).toBe('normal')
     expect(variants({ '--fews-chart-font-variant-numeric': 'oldstyle-nums' })).toMatchObject({
@@ -139,6 +140,7 @@ describe('font roles', () => {
       title: { family: 'serif', size: 18, weight: 'bold', variantNumeric: 'normal' },
       legend: { family: 'serif', size: 13, weight: 'normal', variantNumeric: 'normal' },
       tooltip: { family: 'monospace', size: 11, weight: 'normal', variantNumeric: 'tabular-nums' },
+      timeLabel: { family: 'serif', size: 11, weight: '600', variantNumeric: 'tabular-nums' },
     })
 
     const tick = getComputedStyle(tickText(current))

@@ -22,6 +22,7 @@ const hours = required<HTMLInputElement>('#hours')
 const second = required<HTMLInputElement>('#second')
 const now = required<HTMLInputElement>('#now')
 const margin = required<HTMLInputElement>('#margin')
+const plain = required<HTMLInputElement>('#plain')
 
 const hour = 3_600_000
 const start = Date.UTC(2026, 0, 1)
@@ -41,7 +42,8 @@ const guide = currentTime({
 })
 const selection = crossSectionSelect(current + 6 * hour, undefined, { x: 'time', draggable: true })
 const plugins = () => [zoom({ wheel: 'x' }), selection, ...(now.checked ? [guide] : []), runs]
-const margins = () => ({ top: margin.checked ? 32 : 4, right: 12, bottom: 8, left: 8 })
+const room = () => (plain.checked ? 20 : 32)
+const margins = () => ({ top: margin.checked ? room() : 4, right: 12, bottom: 8, left: 8 })
 
 const plot = createPlot(required<HTMLElement>('#chart'), {
   scales: {
@@ -72,5 +74,11 @@ for (const input of [hours, second]) {
   })
 }
 now.addEventListener('change', () => plot.update({ plugins: plugins() }))
+plain.addEventListener('change', () => {
+  const style = plain.checked ? 'plain' : 'default'
+  guide.update({ style })
+  runs.update({ style })
+  plot.update({ margins: margins() })
+})
 margin.addEventListener('change', () => plot.update({ margins: margins() }))
 window.addEventListener('pagehide', () => plot.destroy(), { once: true })
