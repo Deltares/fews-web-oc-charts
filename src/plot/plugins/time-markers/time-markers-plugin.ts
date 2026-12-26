@@ -2,6 +2,7 @@ import type { OptionPatch } from '../../../core/options.js'
 import { validatePlotUpdates } from '../../../core/plot-checks.js'
 import { reactive } from '../../../core/runtime.js'
 import { applyFont, type FontTokens } from '../../../theme/theme.js'
+import type { Size } from '../../../layout/layout.js'
 import { svgElement } from '../../rendering/svg.js'
 import { plotLabelBoxes, plotTextBoxes, type LabelBox, type NowLabel } from '../label-boxes.js'
 import type { PluginDefinition, PlotContext } from '../plugin-definition.js'
@@ -49,7 +50,14 @@ function drawMarker(group: SVGGElement, { x, triangle, line }: MarkerShape, look
   return guideLine
 }
 
-function createLabel({ id, label }: TimeMarker, { color, font }: Look) {
+/** Draws the label at the place that is found for its size; without one there is no label. */
+function drawLabel(
+  layer: SVGGElement,
+  { id, label }: TimeMarker,
+  { color, font }: Look,
+  findPlace: (size: Size) => LabelBox | undefined,
+) {
+  if (!label) return undefined
   const text = svgElement('text', {
     'data-time-marker-label': id,
     'dominant-baseline': 'central',
@@ -57,7 +65,16 @@ function createLabel({ id, label }: TimeMarker, { color, font }: Look) {
   })
   text.textContent = label
   applyFont(text, font)
-  return text
+  layer.append(text)
+  const height = plainLabelHeight(font)
+  const box = findPlace({ width: text.getComputedTextLength(), height })
+  if (!box) {
+    text.remove()
+    return undefined
+  }
+  text.setAttribute('x', String(box.x))
+  text.setAttribute('y', String(box.y + height / 2))
+  return { text, box }
 }
 
 /** What the labels must stay clear of: the label of now, and its line beside a plain label. */
@@ -141,7 +158,6 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
 
     const font = plain ? theme.fonts.timeLabel : { ...theme.fonts.tooltip, weight: '600' }
     const look: Look = { plain, color: markerColor(theme.foreground), font }
-    const height = plainLabelHeight(font)
     const shapes = visible.map(({ shape }) => shape)
     const labels: LabelBox[] = []
     const space = {
@@ -158,21 +174,12 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
       const group = svgElement('g', { 'data-time-marker': marker.id })
       guide.append(group)
       const guideLine = drawMarker(group, shape, look)
-      if (!marker.label) continue
-      const text = createLabel(marker, look)
-      labelLayer.append(text)
-      const box = placeLabel(
-        shape,
-        { width: text.getComputedTextLength(), height },
-        { ...space, labels: [...nowBoxes, ...labels] },
+      const drawn = drawLabel(labelLayer, marker, look, (labelSize) =>
+        placeLabel(shape, labelSize, { ...space, labels: [...nowBoxes, ...labels] }),
       )
-      if (!box) {
-        text.remove()
-        continue
-      }
+      if (!drawn) continue
+      const { text, box } = drawn
       labels.push(box)
-      text.setAttribute('x', String(box.x))
-      text.setAttribute('y', String(box.y + height / 2))
       if (box.y >= plot.y) setHalo(text, theme)
       else if (plain) guideLine.setAttribute('y1', String(plainLineTop(box)))
     }
