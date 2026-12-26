@@ -3,7 +3,7 @@ import { registerContrastTheme, type ColorContrast } from './color-contrast.js'
 export type ThemeMode = 'auto' | 'light' | 'dark'
 
 /** Text roles with their own font tokens; each falls back to the base font tokens. */
-export type FontRole = 'tick' | 'axisLabel' | 'title' | 'legend' | 'tooltip'
+export type FontRole = 'tick' | 'axisLabel' | 'title' | 'legend' | 'tooltip' | 'timeLabel'
 
 export interface FontTokens {
   /** A font-family list usable in CSS and canvas fonts, never `inherit` or `var()`. */
@@ -37,15 +37,21 @@ const fontRoles: Readonly<Record<FontRole, string>> = {
   title: 'title',
   legend: 'legend',
   tooltip: 'tooltip',
+  timeLabel: 'time-label',
 }
 
 /** Roles whose digits line up by default, so tick and tooltip values align in columns. */
-const tabularRoles: ReadonlySet<FontRole> = new Set(['tick', 'tooltip'])
+const tabularRoles: ReadonlySet<FontRole> = new Set(['tick', 'tooltip', 'timeLabel'])
 
 function roleDefault(role: FontRole, base: FontTokens): FontTokens {
-  return tabularRoles.has(role) && base.variantNumeric === 'normal'
-    ? Object.freeze({ ...base, variantNumeric: 'tabular-nums' })
-    : base
+  const tabular = tabularRoles.has(role) && base.variantNumeric === 'normal'
+  if (!tabular && role !== 'timeLabel') return base
+  return Object.freeze({
+    ...base,
+    ...(tabular && { variantNumeric: 'tabular-nums' }),
+    // Without a badge, only the weight sets these labels apart from the other texts.
+    ...(role === 'timeLabel' && { weight: '600' }),
+  })
 }
 
 export function roleFonts(base: FontTokens): Readonly<Record<FontRole, FontTokens>> {

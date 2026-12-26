@@ -1,5 +1,14 @@
 import type { Region, Size } from '../../../layout/layout.js'
 import { moveAside, overlaps, type LabelBox } from '../label-boxes.js'
+import {
+  besideLine,
+  fitsBetween,
+  isClearAbove,
+  isClearOfLine,
+  LINE_OFFSET,
+  lineReach,
+  rowAbove,
+} from '../plain-time-label.js'
 
 const TRIANGLE_WIDTH = 10
 const TRIANGLE_HEIGHT = 8
@@ -7,10 +16,6 @@ const TRIANGLE_HEIGHT = 8
 const LABEL_OFFSET = 2
 /** How far the nearest edge of a label may be from its marker. */
 const MAX_DISTANCE = 24
-/** Distance between the line and a label beside the triangle. */
-const SIDE_OFFSET = TRIANGLE_WIDTH / 2 + LABEL_OFFSET
-/** Distance between the line and a label beside it, below the triangle. */
-const LINE_OFFSET = 4
 /** Rows tried for a label inside the plot. */
 const INSIDE_ROWS = 3
 /** Differences below this are rounding, or markers at the same time. */
@@ -19,6 +24,7 @@ const TOLERANCE = 0.01
 /** What is drawn at the time of a marker, besides its label. */
 export interface MarkerShape {
   readonly x: number
+  /** Without a size in the plain look, which has no triangle. */
   readonly triangle: LabelBox
   readonly line: LabelBox
 }
@@ -35,6 +41,9 @@ export interface MarkerLabelSpace {
   readonly labels: readonly LabelBox[]
   /** The line of the current time. */
   readonly nowLine: LabelBox | undefined
+  /** Whether the line of the current time extends above the plot. */
+  readonly nowExtends: boolean
+  readonly plain: boolean
 }
 
 /** The triangle points down at the top edge of the plot, or hangs below the label of now. */
@@ -58,6 +67,15 @@ export function markerShape(
     x,
     triangle,
     line: { x, y: top, width: 0, height: Math.max(0, plot.y + plot.height - top) },
+  }
+}
+
+/** Only a line over the height of the plot; it is extended once its label is above the plot. */
+export function plainMarkerShape(x: number, plot: Readonly<Region>): MarkerShape {
+  return {
+    x,
+    triangle: { x, y: plot.y, width: 0, height: 0 },
+    line: { x, y: plot.y, width: 0, height: plot.height },
   }
 }
 
@@ -100,6 +118,25 @@ function placeAbove(own: MarkerShape, size: Readonly<Size>, space: MarkerLabelSp
   )
 }
 
+/** Right of the line above the plot, or left when now follows closely or the right is taken. */
+function placeBesideAbove(own: MarkerShape, size: Readonly<Size>, space: MarkerLabelSpace) {
+  const { plot, width, shapes, labels, texts, nowLine, nowExtends } = space
+  const y = rowAbove(plot, size.height)
+  if (y < 0) return undefined
+  const toNow = nowLine ? nowLine.x - own.x : -1
+  const beforeNow = toNow >= 0 && toNow < lineReach(size.width)
+  const sides = beforeNow ? (['left', 'right'] as const) : (['right', 'left'] as const)
+  return sides
+    .map((side) => besideLine(own.x, y, size, side))
+    .find(
+      (box) =>
+        fitsBetween(box, 0, width) &&
+        isClearAbove(box, own.x, [...labels, ...texts]) &&
+        !(nowLine && nowExtends && !isClearOfLine(box, nowLine.x)) &&
+        belongsTo(box, own, shapes),
+    )
+}
+
 /** Beside the line, at the height of the triangle or a few rows lower. */
 function placeInside(
   own: MarkerShape,
@@ -111,7 +148,8 @@ function placeInside(
   const top = Math.max(plot.y, own.triangle.y)
   const candidates = Array.from({ length: INSIDE_ROWS }, (_, row) => {
     // Below the triangle there is room closer to the line.
-    const offset = row === 0 ? SIDE_OFFSET : LINE_OFFSET
+    const besideTriangle = own.triangle.width / 2 + LABEL_OFFSET
+    const offset = row === 0 ? Math.max(besideTriangle, LINE_OFFSET) : LINE_OFFSET
     const y = top + row * (size.height + LABEL_OFFSET * 2)
     return [own.x + offset, own.x - offset - size.width].map((x) => ({
       offset,
@@ -167,16 +205,17 @@ function placeBeyondNow(
 }
 
 /**
- * The place for a label of the given size: above its triangle, moved aside if needed, or else
- * beside its line inside the plot. Never nearer to another marker than to its own, because it
- * would seem to belong to that one. Undefined when there is no such place.
+ * The place for a label of the given size: above its triangle, moved aside if needed, or in the
+ * plain look beside its line above the plot, or else beside its line inside the plot. Never nearer
+ * to another marker than to its own, because it would seem to belong to that one. Undefined when
+ * there is no such place.
  */
 export function placeMarkerLabel(
   own: MarkerShape,
   size: Readonly<Size>,
   space: MarkerLabelSpace,
 ): LabelBox | undefined {
-  const above = placeAbove(own, size, space)
+  const above = (space.plain ? placeBesideAbove : placeAbove)(own, size, space)
   if (above) return above
   const obstacles = [
     ...space.labels,
