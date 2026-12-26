@@ -77,13 +77,9 @@ function drawLabel(
   return { text, box }
 }
 
-/**
- * What the labels must stay clear of: the label of now, and its line beside a plain label. The
- * plain look of the markers checks that line itself.
- */
-function nowObstacles(now: NowLabel | undefined, plotTop: number, plain: boolean): LabelBox[] {
+/** What the labels must stay clear of: the label of now, and its line beside a plain label. */
+function nowObstacles(now: NowLabel | undefined, plotTop: number): LabelBox[] {
   if (!now) return []
-  if (plain) return [now.box]
   return now.lineTop < plotTop ? [now.box, { ...now.box, x: now.x, width: 0 }] : [now.box]
 }
 
@@ -177,7 +173,8 @@ function installTimeMarkers(handle: TimeMarkersHandle, context: PlotContext) {
       texts: plotTextBoxes(context.element, size),
       nowLine: nowLine(plain, plot),
     }
-    const nowBoxes = nowObstacles(now, plot.y, plain)
+    // The plain look checks the line of now itself.
+    const nowBoxes = plain && now ? [now.box] : nowObstacles(now, plot.y)
     const placeLabel = plain ? placePlainMarkerLabel : placeMarkerLabel
     for (const { marker, shape } of visible) {
       const group = svgElement('g', { 'data-time-marker': marker.id })
