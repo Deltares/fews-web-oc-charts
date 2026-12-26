@@ -97,6 +97,7 @@ export type {
   CurrentTimeLabel,
   CurrentTimeOptions,
 } from './plot/plugins/current-time/current-time.js'
+export type { TimeMarkStyle } from './plot/plugins/plain-time-label.js'
 export { timeMarkers } from './plot/plugins/time-markers/time-markers-plugin.js'
 export type {
   TimeMarker,

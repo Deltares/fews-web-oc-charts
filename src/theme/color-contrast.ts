@@ -1,5 +1,5 @@
 import { rgb, type RGBColor } from 'd3-color'
-import type { ThemeTokens } from './theme.js'
+import type { FutureTint, ThemeTokens } from './theme.js'
 
 export type ColorContrast = 'none' | 'auto'
 
@@ -218,19 +218,43 @@ function resolvedColor(value: string, tokens: ThemeTokens): string {
  */
 export type ColorRole = 'mark' | 'text' | 'plotText'
 
+/** The color of a tint over an opaque background. */
+function blendTint(under: Channels, tint: FutureTint, tokens: ThemeTokens): Channels | undefined {
+  if (/^url\(|^none$/i.test(tint.color.trim()) || !Number.isFinite(tint.opacity)) return undefined
+  const over = parseColor(resolvedColor(tint.color, tokens)).clamp()
+  const opacity = Math.max(0, Math.min(1, tint.opacity)) * over.opacity
+  const [r, g, b] = toChannels(over).map(
+    (channel, i) => channel * opacity + under[i] * (1 - opacity),
+  )
+  return [r, g, b]
+}
+
+/** What is behind an unpainted, translucent or gradient plot is unknown. */
+function opaqueBackground(tokens: ThemeTokens): string | undefined {
+  if (/^none$|^url\(/i.test(tokens.background.trim())) return undefined
+  const plot = resolvedColor(tokens.background, tokens)
+  return parseColor(plot).opacity === 1 ? plot : undefined
+}
+
+/** The nearest shade of a color that is readable as text on the plot, with and without the tint. */
+export function readableOnPlot(color: string, tokens: ThemeTokens, tint?: FutureTint): string {
+  const plot = opaqueBackground(tokens)
+  if (!plot) return color
+  const tinted = tint && blendTint(toChannels(parseColor(plot)), tint, tokens)
+  const backgrounds = [plot, ...(tinted ? [rgb(...tinted).formatRgb()] : [])]
+  return improveColorContrast(resolvedColor(color, tokens), backgrounds, 4.5)
+}
+
 /**
  * The plot background under the tint of the future, when that is the harder one to be seen on: a
  * tint that lightens a dark plot. Light plots keep their colors.
  */
 function tintedBackground(plot: string, tokens: ThemeTokens): string | undefined {
   const tint = tokens.futureTint
-  if (!tint || /^url\(|^none$/i.test(tint.color.trim())) return undefined
   const under = toChannels(parseColor(plot))
-  const over = parseColor(resolvedColor(tint.color, tokens)).clamp()
-  const opacity = Math.max(0, Math.min(1, tint.opacity)) * over.opacity
-  const [r, g, b] = toChannels(over).map((channel, i) =>
-    Math.ceil(channel * opacity + under[i] * (1 - opacity)),
-  )
+  const blended = tint && blendTint(under, tint, tokens)
+  if (!blended) return undefined
+  const [r, g, b] = blended.map(Math.ceil)
   const dark = contrast([255, 255, 255], under, 1) > contrast([0, 0, 0], under, 1)
   const lighter = luminance([r, g, b]) > luminance(under)
   return dark && lighter ? rgb(r, g, b).formatRgb() : undefined
@@ -240,11 +264,9 @@ function tintedBackground(plot: string, tokens: ThemeTokens): string | undefined
 function backgroundsFor(role: ColorRole, tokens: ThemeTokens): string[] {
   const tooltip = resolvedColor(tokens.tooltipBackground, tokens)
   if (role === 'text') return [tooltip]
-  // What is behind an unpainted, translucent or gradient plot is unknown, so only the tooltip can
-  // be compared.
-  if (/^none$|^url\(/i.test(tokens.background.trim())) return [tooltip]
-  const plot = resolvedColor(tokens.background, tokens)
-  if (parseColor(plot).opacity !== 1) return [tooltip]
+  const plot = opaqueBackground(tokens)
+  // Only the tooltip can be compared.
+  if (!plot) return [tooltip]
   const tinted = tintedBackground(plot, tokens)
   return [...new Set([plot, tooltip, ...(tinted ? [tinted] : [])])]
 }

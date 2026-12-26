@@ -30,6 +30,7 @@
       </label>
       <label><input id="text" type="checkbox" /> Fixed text "Now"</label>
       <label><input id="tint" type="checkbox" /> Tint the future</label>
+      <label><input id="plain" type="checkbox" /> Plain look</label>
     </fieldset>
     <figure>
       <div id="upper" class="plot-host"></div>
@@ -49,6 +50,9 @@ createPlot(host, {
 
 // A fixed label, and a tint over the period after now.
 currentTime({ clock, text: 'Now', label: 'none', futureTint: true })
+
+// Text beside the line instead of a badge.
+currentTime({ clock, text: 'Now', label: 'none', style: 'plain' })
 
 // Without a clock, the plugin updates itself every 10 seconds.
 currentTime()</code></pre>

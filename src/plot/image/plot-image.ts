@@ -158,7 +158,7 @@ const colorVariables = [
   'tooltip-color',
 ].map((name) => `--fews-chart-${name}`)
 
-const fontRoles = ['', 'tick-', 'axis-label-', 'title-', 'legend-', 'tooltip-']
+const fontRoles = ['', 'tick-', 'axis-label-', 'title-', 'legend-', 'tooltip-', 'time-label-']
 
 /**
  * The element that the drawing for the image is made in. It has the styles of the plot, but takes
