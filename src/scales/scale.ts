@@ -122,6 +122,11 @@ interface ScaleStatus {
   readonly held: ReadonlySignal<boolean>
   /** The domain that the application set last; undefined when it left that to the data. */
   home(): readonly ScaleValue[] | undefined
+  /**
+   * Sets the domain of a gesture as it is, without `nice`, `padding`, `includeZero` or `symmetric`.
+   * A gesture goes on from the domain in view, so those would count again with every step.
+   */
+  setExact(domain: readonly ScaleValue[]): void
   /** Shows a zoomed domain again that a reset had left. */
   restoreZoom(domain: readonly ScaleValue[]): void
   /** Holds the domain, until none of `causes` is zoomed any more when they are given. */
@@ -436,6 +441,10 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     { readonly domain: readonly ScaleValue[]; readonly dataVersion: number } | undefined
   >(undefined)
   const pausedDomain = reactive.signal<readonly ScaleValue[] | undefined>(undefined)
+  /** The configured domain, when that is the exact result of a gesture. */
+  const exactDomain = reactive.signal<readonly ScaleValue[] | undefined>(undefined)
+  /** Whether the update that runs now sets an exact domain. */
+  let settingExact = false
   /** The domain held by a zoom of the scales in `causes`. */
   const hold = reactive.signal<
     | {
@@ -492,6 +501,8 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       const start = shiftFollowDuration(end, window, -1, config.timeZone)
       return resolveDomain(config, [start, end], true)
     }
+    const exact = exactDomain.get()
+    if (exact !== undefined) return exact
     if (config.domain !== undefined || policy === 'fixed') return resolveDomain(config)
     const extent =
       policy === config.autoscale ? automaticExtent.get() : policyExtent(config, policy)
@@ -530,6 +541,18 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     if (!echoes(patch.domain, held)) return patch
     const { domain: _domain, ...rest } = patch
     return rest
+  }
+  /** Follows whether the domain is exact; returns whether that changed. */
+  function recordExactDomain(patch: OptionPatch<ScaleOptions>, source: DomainChangeSource) {
+    const previous = exactDomain.get()
+    if (!Object.hasOwn(patch, 'domain')) return false
+    const { domain } = patch
+    // An application that writes an exact domain back does not make it a domain to round.
+    const writtenBack =
+      source !== 'reset' && !!domain && previous !== undefined && echoes(domain, previous)
+    const next = domain && (settingExact || writtenBack) ? Object.freeze([...domain]) : undefined
+    exactDomain.set(next)
+    return next !== previous
   }
   /** Follows who set the domain, given the domain before the update. */
   function recordDomainOwner(
@@ -581,7 +604,8 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       const patch = withoutHeldDomain(requested, source)
       const previousOverride = followOverride.get()
       const previousDomain = domainToCompare(patch, source)
-      const changed = state.update(patch)
+      const optionsChanged = state.update(patch)
+      const changed = recordExactDomain(patch, source) || optionsChanged
       recordDomainOwner(patch, source, previousDomain)
       const configuredFollow = options.get().resolved.follow
       if (Object.hasOwn(patch, 'domain') || configuredFollow === undefined || source === 'reset') {
@@ -674,6 +698,14 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
   }
   handles.add(handle)
   const held = reactive.computed(() => hold.get() !== undefined)
+  function setExact(domain: readonly ScaleValue[]) {
+    settingExact = true
+    try {
+      handle.update({ domain })
+    } finally {
+      settingExact = false
+    }
+  }
   function release() {
     const current = hold.get()
     if (!current) return
@@ -692,6 +724,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       const causes = hold.get()?.causes ?? []
       if (causes.length && !causes.some((scale) => scaleStatus(scale).zoomedInPlot())) release()
     },
+    setExact,
     addDependent: (scale) => dependents.add(scale),
     hold(causes) {
       if (options.get().resolved.domain !== undefined && !followingState.get()) return
@@ -706,7 +739,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     },
     restoreZoom(previous) {
       const owned = configured.get()
-      withSource('reset', () => handle.update({ domain: previous }))
+      withSource('reset', () => setExact(previous))
       configured.set(owned)
       zoomed.set(true)
     },

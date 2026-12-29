@@ -607,6 +607,10 @@ through domain updates, autoscaling, live-follow windows and projection. Setting
 `nice: true` opts into UTC calendar-based domain rounding. Converting endpoints to
 JavaScript `Date` objects truncates fractional milliseconds.
 
+A pan sets the domain exactly: `nice`, `padding`, `includeZero` and `symmetric` do not apply to it,
+because they would count again with every step of the drag. A reset, or a domain from the
+application, applies them again.
+
 Continuous scale constructors (`linearScale`, `logScale`, `timeScale`, `degreesScale`,
 `angularScale` and `radialScale`) expose domains as `readonly [number, number]`.
 `bandScale` exposes `readonly string[]`. These types are retained by `sharedScale()`,
