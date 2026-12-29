@@ -273,7 +273,7 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
           : (value: number) => anchor + (value - anchor) * factor
       const nextDomain = [zoomValue(Number(domain[0])), zoomValue(Number(domain[1]))] as const
       if (!isValidScaleDomain(binding.scale.kind, nextDomain)) continue
-      withSource('wheel', () => binding.scale.update({ domain: nextDomain }))
+      withSource('wheel', () => scaleStatus(binding.scale).setExact(nextDomain))
       changed = true
     }
     if (changed) {

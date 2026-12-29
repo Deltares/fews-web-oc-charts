@@ -607,7 +607,7 @@ through domain updates, autoscaling, live-follow windows and projection. Setting
 `nice: true` opts into UTC calendar-based domain rounding. Converting endpoints to
 JavaScript `Date` objects truncates fractional milliseconds.
 
-A pan, and a zoom with two fingers, set the domain exactly: `nice`, `padding`, `includeZero` and
+A pan, and a zoom with the wheel or two fingers, set the domain exactly: `nice`, `padding`, `includeZero` and
 `symmetric` do not apply to it, because they would count again with every step of the gesture. A reset, or a domain from the
 application, applies them again.
 
