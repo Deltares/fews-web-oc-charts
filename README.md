@@ -607,9 +607,12 @@ through domain updates, autoscaling, live-follow windows and projection. Setting
 `nice: true` opts into UTC calendar-based domain rounding. Converting endpoints to
 JavaScript `Date` objects truncates fractional milliseconds.
 
-A pan, and a zoom with the wheel or two fingers, set the domain exactly: `nice`, `padding`, `includeZero` and
-`symmetric` do not apply to it, because they would count again with every step of the gesture. A reset, or a domain from the
-application, applies them again.
+A gesture of many steps goes on from the domain in view, so options that change a domain do not count
+again with every step. A pan and a zoom with two fingers set the domain exactly, without `nice`,
+`padding`, `includeZero` and `symmetric`. The wheel leaves out `nice` and `padding`, and still keeps
+zero in the domain with `includeZero` or in its middle with `symmetric`. A box zoom is a single step
+and applies all of them. A reset, a domain from the application or a change of one of these options
+applies them again.
 
 Continuous scale constructors (`linearScale`, `logScale`, `timeScale`, `degreesScale`,
 `angularScale` and `radialScale`) expose domains as `readonly [number, number]`.
@@ -938,7 +941,9 @@ const plot = createPlot(element, {
   finger only reads, and two fingers move and zoom.
 - The reading line appears when the finger moves sideways or lifts, so scrolling the page does not
   touch it. When the browser takes over a gesture to scroll, the line and the scales go back to where
-  they were.
+  they were before the first finger. That is no choice of the user, so the `domainchange` event does
+  not have the source of the gesture but the one that the domain had before, e.g. `autoscale`, `api`
+  or that of an earlier zoom.
 - A second finger ends what the first one did. After one of two fingers lifts, the other does
   nothing until it lifts too.
 - The zoom follows the distance of the fingers along `axis`. Fingers that spread across it zoom

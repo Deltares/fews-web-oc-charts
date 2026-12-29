@@ -1,5 +1,6 @@
 import { cdp } from 'vite-plus/test/browser'
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test'
+import { withSource } from '../../src/core/runtime.js'
 import {
   axis,
   bandScale,
@@ -673,7 +674,8 @@ describe('a gesture that the browser cancels', () => {
     await frames()
     await vi.waitFor(() => expect(window.scrollY).toBeGreaterThan(50))
     expect(canceled).toHaveBeenCalled()
-    expect(seen('t')).toEqual(['pan'])
+    // Going back is no choice of the user.
+    expect(seen('t')).toEqual(['pan', 'autoscale'])
     expect(t.domain.get()).toEqual(domain)
     expect(t.following.get()).toBe(true)
     expect(t.options.get().explicit.domain).toBeUndefined()
@@ -691,6 +693,8 @@ describe('a gesture that the browser cancels', () => {
     await drags()
     await touch('touchEnd')
     const panned = t.domain.get()
+    const changes: DomainChangeDetail[] = []
+    plot.on('domainchange', (detail) => changes.push(detail))
     await drags()
     expect(t.domain.get()).not.toEqual(panned)
     await touch('touchCancel')
@@ -698,12 +702,60 @@ describe('a gesture that the browser cancels', () => {
     expect(t.domain.get()).toEqual(panned)
     expect(t.following.get()).toBe(false)
     expect(navigation.state.get().zoomed).toBe(true)
+    const last = changes.findLast(({ scale }) => scale === 't')
+    expect(last).toMatchObject({ source: 'pan', domain: panned })
 
     await drags()
     t.update({ follow: undefined, domain: [2 * day, 4 * day] })
     await touch('touchCancel')
     await frames()
     expect(days(t)).toEqual([2, 4])
+  })
+
+  test('has the source of the application or of a reset again', async () => {
+    const { plot, t } = await timeChart()
+    const changes: DomainChangeDetail[] = []
+    plot.on('domainchange', (detail) => changes.push(detail))
+    const from = at(plot, 0.5, 1, 0, 10)
+    const cancelledPan = async () => {
+      await touch('touchStart', from)
+      await slide(from, at(plot, 0.7, 1, 0, 10))
+      await frames()
+      expect(changes.at(-1)?.source).toBe('pan')
+      await touch('touchCancel')
+      await frames()
+      expect(days(t)).toEqual([0, 10])
+    }
+    await cancelledPan()
+    expect(changes.at(-1)?.source).toBe('api')
+    withSource('reset', () => t.update({ domain: [1 * day, 9 * day] }))
+    withSource('reset', () => t.update({ domain: [0, 10 * day] }))
+    await frames()
+    await cancelledPan()
+    expect(changes.at(-1)?.source).toBe('reset')
+  })
+
+  test('undoes what one finger did before the second one came', async () => {
+    const { plot, t, gestures } = await timeChart()
+    gestures.setValue(9 * day)
+    const second = { ...at(plot, 0.2, 0.3), id: 1 }
+    const moved = { ...at(plot, 0.1, 0.3), id: 1 }
+    for (const [height, dy] of [
+      [1, 10],
+      [0.5, 0],
+    ]) {
+      const [from, to] = [at(plot, 0.4, height, 0, dy), at(plot, 0.6, height, 0, dy)]
+      await touch('touchStart', from)
+      await slide(from, to)
+      await touch('touchStart', to, second)
+      await touch('touchMove', to, moved)
+      await frames()
+      expect(days(t)).not.toEqual([0, 10])
+      await touch('touchCancel')
+      await frames()
+      expect(days(t)).toEqual([0, 10])
+      expect(gestures.value.get()).toBe(9 * day)
+    }
   })
 
   test('undoes two fingers, also what they held', async () => {
@@ -948,6 +1000,21 @@ describe('linked charts', () => {
     await frames()
     expect(first.gestures.value.get()).toBeUndefined()
     expect(pointer.state.get()).toMatchObject({ active: true, pinned: false })
+  })
+
+  test('show no old value of a mouse on one while a finger moves the other', async () => {
+    const { pointer, t, first, second } = await linked()
+    const other = await timeChart()
+    await mouse('mouseMoved', at(first.plot, 0.5, 0.5))
+    await frames()
+    expect(pointer.state.get().active).toBe(true)
+    // A chart with other scales does not matter.
+    await drag(at(other.plot, 0.6, 1, 0, 10), at(other.plot, 0.4, 1, 0, 10))
+    expect(first.plot.pointer.get().inside).toBe(true)
+    await drag(at(second.plot, 0.6, 1, 0, 10), at(second.plot, 0.4, 1, 0, 10))
+    expect(days(t)[0]).toBeCloseTo(2, 5)
+    expect(first.plot.pointer.get().inside).toBe(false)
+    expect(pointer.state.get().active).toBe(false)
   })
 
   test('keep the line while it is out of view, and zoom together', async () => {

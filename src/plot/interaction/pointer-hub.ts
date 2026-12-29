@@ -1,6 +1,6 @@
 import { reactive } from '../../core/runtime.js'
 import type { ReadonlySignal } from '../../core/reactive.js'
-import type { ScaleBinding, ScaleValue } from '../../scales/scale.js'
+import type { ScaleBinding, ScaleHandle, ScaleValue } from '../../scales/scale.js'
 import type { PlotLayout, Size } from '../../layout/layout.js'
 import { coordinateAdapter } from '../coordinates/coordinate-system.js'
 import type { CoordinateSystem } from '../marks/mark-definition.js'
@@ -95,6 +95,9 @@ const outside: PlotPointer = Object.freeze({
   inside: false,
   pinned: false,
 })
+
+/** Per plot: how a hovering mouse or pen leaves it, if one of the scales is moved elsewhere. */
+const hovers = new Set<(moved: ReadonlySet<ScaleHandle>) => void>()
 
 export function createPointerHub(context: PointerHubContext): PointerHub {
   const { element, coordinateSystem, size, regions, scales, options } = context
@@ -200,6 +203,14 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
     pointercancel: (event: PointerEvent) => release(event, false),
   }
 
+  const scaleHandles = () => Object.values(scales()).map(({ scale }) => scale)
+
+  function leave(moved: ReadonlySet<ScaleHandle>) {
+    if (!pointer.get().inside || pinned()) return
+    if (scaleHandles().some((scale) => moved.has(scale))) send(outside)
+  }
+  hovers.add(leave)
+
   /** The first finger on this plot decides who handles it and those that join it. */
   function countTouch(event: PointerEvent, owner: TouchOwner) {
     if (event.type === 'pointerup' || event.type === 'pointercancel') {
@@ -209,8 +220,11 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
       if (event.isPrimary) touches.clear()
       if (!touches.size) ownsTouch = owner.accepts(event)
       touches.add(event.pointerId)
-      // A mouse that lies still would keep its values while the finger moves the scales.
-      if (ownsTouch && pointer.get().inside && !pinned()) send(outside)
+      if (!ownsTouch) return
+      // A mouse that lies still would keep its values while the finger moves the scales, also those
+      // of a linked plot.
+      const moved = new Set(scaleHandles())
+      for (const leavePlot of hovers) leavePlot(moved)
     }
   }
 
@@ -309,6 +323,7 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
     dispose() {
       if (disposed) return
       disposed = true
+      hovers.delete(leave)
       for (const type of pointerTypes) element.removeEventListener(type, receive)
       const types = [...gestures.keys()]
       for (const type of types) detachGesture(type)

@@ -74,8 +74,6 @@ describe('the wheel zooms by the same amount in many small steps', () => {
   const cases: [string, ScaleHandle, number[]][] = [
     ['nice', linearScale({ domain: [3, 97], nice: true }), [0, 100]],
     ['padding', linearScale({ domain: [0, 100], padding: 0.05 }), [-5, 105]],
-    ['includeZero', linearScale({ domain: [40, 100], includeZero: true }), [0, 100]],
-    ['symmetric', linearScale({ domain: [-20, 100], symmetric: true }), [-100, 100]],
     ['nice and padding', linearScale({ domain: [0, 95], nice: true, padding: 0.05 }), [-10, 100]],
   ]
 
@@ -91,6 +89,41 @@ describe('the wheel zooms by the same amount in many small steps', () => {
     navigation.reset()
     expect(scale.domain.get()).toEqual(near(full))
     expect(navigation.state.get().zoomed).toBe(false)
+  })
+
+  test.each([
+    ['includeZero', { domain: [40, 100], includeZero: true }, [0, 100]],
+    ['symmetric', { domain: [-20, 100], symmetric: true }, [-100, 100]],
+    [
+      'includeZero, nice and padding',
+      { domain: [40, 95], includeZero: true, nice: true, padding: 0.05 },
+      [-10, 100],
+    ],
+  ] as const)('and keeps zero in place with %s', async (_name, options, full) => {
+    const scale = linearScale(options)
+    const { plot, navigation } = await mount(scale)
+    expect(scale.domain.get()).toEqual(full)
+    /** What a step does to a domain, with zero in it or in its middle. */
+    const step = ([low, high]: readonly number[], fraction: number, factor: number) => {
+      const anchor = low + (high - low) * fraction
+      const next = [anchor + (low - anchor) * factor, anchor + (high - anchor) * factor]
+      const end = Math.max(...next.map(Math.abs))
+      return 'symmetric' in options ? [-end, end] : [Math.min(next[0], 0), Math.max(next[1], 0)]
+    }
+    let expected: readonly number[] = full
+    const fraction = wheel(plot, 'in', 0.8)
+    for (let index = 0; index < steps; index += 1) {
+      expected = step(expected, fraction, Math.exp(-0.02))
+    }
+    expect(scale.domain.get()).toEqual(near(expected))
+    expect(expected[1]).toBeLessThan(95)
+    // One larger step.
+    plot.element.dispatchEvent(
+      new WheelEvent('wheel', { ...at(plot, 0.8), deltaY: -240, cancelable: true }),
+    )
+    expect(scale.domain.get()).toEqual(near(step(expected, fraction, Math.exp(-0.48))))
+    navigation.reset()
+    expect(scale.domain.get()).toEqual(full)
   })
 
   test('on a time scale with nice', async () => {

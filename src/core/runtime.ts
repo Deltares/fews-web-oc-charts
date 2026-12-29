@@ -50,6 +50,16 @@ export function recordScaleSource(scale: ScaleHandle, version: number) {
   scaleSources.set(scale, { source: currentSource ?? 'api', version })
 }
 
+/** Gives a scale the source of before again; without one, it follows from its options. */
+export function restoreScaleSource(
+  scale: ScaleHandle,
+  source: DomainChangeSource | undefined,
+  version: number,
+) {
+  if (source) scaleSources.set(scale, { source, version })
+  else scaleSources.delete(scale)
+}
+
 export function sourceOf(scale: ScaleHandle): DomainChangeSource | undefined {
   const attribution = scaleSources.get(scale)
   return attribution?.version === scale.domain.version ? attribution.source : undefined
