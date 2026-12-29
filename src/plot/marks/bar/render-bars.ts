@@ -21,11 +21,14 @@ export function renderBars(
   if (renderer === 'canvas') {
     renderCompositeCanvas(
       group,
-      rectangles.map((rectangle) => {
-        const path = new Path2D()
-        path.rect(rectangle.x, rectangle.y, rectangle.width, rectangle.height)
-        return { layerId: rectangle.layerId, path }
-      }),
+      // SVG draws no rectangle without width or height, but canvas would still stroke it.
+      rectangles
+        .filter((rectangle) => rectangle.width > 0 && rectangle.height > 0)
+        .map((rectangle) => {
+          const path = new Path2D()
+          path.rect(rectangle.x, rectangle.y, rectangle.width, rectangle.height)
+          return { layerId: rectangle.layerId, path }
+        }),
     )
     renderBarLabels(group, mark, rectangles)
     return
