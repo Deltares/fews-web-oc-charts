@@ -43,7 +43,7 @@ export function panScale(binding: ScaleBinding, fromPixel: number, toPixel: numb
     binding.scale.kind === 'log' ? value * (before / after) : value + before - after
   const nextDomain = domain.map((value) => shiftDomain(Number(value)))
   if (!isValidScaleDomain(binding.scale.kind, nextDomain)) return
-  withSource('pan', () => binding.scale.update({ domain: nextDomain }))
+  withSource('pan', () => scaleStatus(binding.scale).setExact(nextDomain))
 }
 
 /** Two fingers along an axis, in SVG pixels. */
