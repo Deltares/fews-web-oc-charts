@@ -73,6 +73,7 @@ export function resolveEnsembleStyles(options: Readonly<EnsembleOptions>, tokens
       stroke: resolveMarkColor(members.stroke ?? accent(tokens), tokens),
       strokeWidth: members.width ?? 1,
       opacity: members.opacity ?? 0.25,
+      strokeDasharray: members.strokeDasharray,
     },
     // Bands are translucent context areas: `colorContrast: 'auto'` leaves their fill as
     // configured, since darkening it would bury the lines drawn over it.
@@ -95,12 +96,10 @@ function partSymbol(
 ): SymbolPrimitiveSpec {
   if (part === 'spread') return { type: 'area', ...styles.spread }
   if (part === 'members') {
-    return {
-      type: 'line',
-      stroke: styles.members.stroke,
-      strokeWidth: styles.members.strokeWidth,
-      opacity: styles.members.opacity,
-    }
+    const { stroke, strokeWidth, opacity, strokeDasharray } = styles.members
+    // Round caps would close the gaps of a short dash pattern.
+    const dash = strokeDasharray ? { strokeDasharray, strokeLinecap: 'butt' as const } : {}
+    return { type: 'line', stroke, strokeWidth, opacity, ...dash }
   }
   const { stroke, strokeWidth, strokeDasharray } = styles[part]
   return { type: 'line', stroke, strokeWidth, strokeDasharray }
@@ -164,6 +163,11 @@ function ensembleLegend(mark: EnsembleMark, tokens: ThemeTokens): MarkLegend {
 }
 
 type Project = (value: number) => number
+
+function setDash(node: Element, dasharray: string | undefined) {
+  if (dasharray) node.setAttribute('stroke-dasharray', dasharray)
+  else node.removeAttribute('stroke-dasharray')
+}
 
 /**
  * Linear and time scales are affine, so project through D3's bimap arithmetic once
@@ -372,6 +376,7 @@ function createEnsembleRenderer(): MarkRenderer<EnsembleMark> {
         stroke: styles.members.stroke,
         strokeWidth: styles.members.strokeWidth,
         strokeOpacity: styles.members.opacity,
+        strokeDasharray: styles.members.strokeDasharray,
       }
       const canvasLayers = new Map(
         mark.data.members
@@ -383,6 +388,7 @@ function createEnsembleRenderer(): MarkRenderer<EnsembleMark> {
           node.setAttribute('stroke', styles.members.stroke)
           node.setAttribute('stroke-width', String(styles.members.strokeWidth))
           node.setAttribute('stroke-opacity', String(styles.members.opacity))
+          setDash(node, styles.members.strokeDasharray)
         }
       }
       for (const node of spreadGroup.children) {
@@ -391,10 +397,7 @@ function createEnsembleRenderer(): MarkRenderer<EnsembleMark> {
       }
       for (const part of lineParts) {
         const style = styles[part]
-        for (const node of [lines[part], halos[part]]) {
-          if (style.strokeDasharray) node.setAttribute('stroke-dasharray', style.strokeDasharray)
-          else node.removeAttribute('stroke-dasharray')
-        }
+        for (const node of [lines[part], halos[part]]) setDash(node, style.strokeDasharray)
         lines[part].setAttribute('stroke', style.stroke)
         lines[part].setAttribute('stroke-width', String(style.strokeWidth))
         halos[part].setAttribute('stroke', `var(--fews-chart-background, ${tokens.background})`)

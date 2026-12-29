@@ -21,10 +21,16 @@ import {
   retainLayerVisibility,
   validateCompositeLayers,
   validateCompositeStyle,
+  validateSymbolStyle,
   type CompositeLayer,
+  type SymbolStyle,
 } from '../composite.js'
 
-export type BarLayer = CompositeLayer
+export type BarSymbol = SymbolStyle
+export interface BarLayer extends CompositeLayer {
+  /** Style of this layer's symbol; goes before the mark's `symbol`. */
+  symbol?: BarSymbol
+}
 export interface BarOptions {
   text?: {
     format: (value: number, layerId: string, row: number) => string
@@ -52,6 +58,8 @@ export interface BarOptions {
   opacity: number
   stroke?: string
   strokeWidth: number
+  /** Style of the legend, tooltip and image symbol, apart from the style of the bars. */
+  symbol?: BarSymbol
 }
 export interface BarMark {
   readonly id: string | undefined
@@ -178,6 +186,7 @@ export function bar(
     'opacity',
     'stroke',
     'strokeWidth',
+    'symbol',
   ]
   const consumers = new Set<(options: Readonly<BarOptions>) => void>()
   function validate(options: Readonly<BarOptions>) {
@@ -243,7 +252,9 @@ export function bar(
         )
     }
     validateCompositeStyle(options, 'bar')
-    validateCompositeLayers(barLayers(options), 'bar')
+    validateSymbolStyle(options.symbol, 'bar.symbol')
+    validateCompositeLayers(barLayers(options), 'bar', ['symbol'])
+    for (const layer of options.layers ?? []) validateSymbolStyle(layer.symbol, 'bar.layers.symbol')
     validateData(data, options)
     for (const consumer of consumers) consumer(options)
   }

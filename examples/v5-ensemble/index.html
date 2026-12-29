@@ -38,6 +38,10 @@
         Members drawn
         <input id="max-members" type="range" min="0" max="51" value="51" />
       </label>
+      <label for="dashed">
+        <input id="dashed" type="checkbox" />
+        Dashed members
+      </label>
       <label for="control">
         <input id="control" type="checkbox" />
         Control member
@@ -61,7 +65,7 @@ const fc = ensemble(store, {
   x: 't', y: 'q', label: 'Forecast',
   spread: { bands: [[5, 95], [25, 75]] },
   median: {}, mean: false, control: { member: 0 },
-  members: { opacity: 0.25 },
+  members: { opacity: 0.25, strokeDasharray: '4 3' },
   curve: 'linear', // 'step-before' holds each value over the interval ending at its time
   exceedance: { threshold: 100 },
 })

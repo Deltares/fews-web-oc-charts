@@ -1,4 +1,9 @@
-import type { CompositeLayer, CompositeStyle } from './composite.js'
+import {
+  symbolLayerStyle,
+  type CompositeLayer,
+  type CompositeStyle,
+  type SymbolStyle,
+} from './composite.js'
 import type { MarkLegend } from './mark-definition.js'
 import { resolveCompositeStyle } from './mark-styles.js'
 import type { ThemeTokens } from '../../theme/theme.js'
@@ -7,9 +12,10 @@ interface LegendOptions extends CompositeStyle {
   readonly label: string
   readonly legendGroup?: string
   readonly visible: boolean
+  readonly symbol?: SymbolStyle
 }
 
-export function compositeLegend<L extends CompositeLayer>(
+export function compositeLegend<L extends CompositeLayer & { readonly symbol?: SymbolStyle }>(
   type: 'bar' | 'area',
   options: () => LegendOptions,
   layers: () => readonly L[],
@@ -18,7 +24,7 @@ export function compositeLegend<L extends CompositeLayer>(
 ): MarkLegend {
   const symbol = (layer: L) => ({
     type,
-    ...resolveCompositeStyle(layer, options(), tokens),
+    ...resolveCompositeStyle(symbolLayerStyle(layer, options().symbol), options(), tokens),
   })
   const current = layers()
   return {

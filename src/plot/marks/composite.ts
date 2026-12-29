@@ -8,10 +8,34 @@ export interface CompositeStyle {
   readonly strokeWidth?: number
   /** Canvas stroke alpha; internal to stroke-only canvas layers such as ensemble members. */
   readonly strokeOpacity?: number
+  /** Canvas dash pattern; internal to the same layers. */
+  readonly strokeDasharray?: string
 }
+
+/** Overrides the style of a legend, tooltip and image symbol; unset keys keep the drawn style. */
+export type SymbolStyle = Pick<CompositeStyle, 'fill' | 'opacity' | 'stroke' | 'strokeWidth'>
+
+const symbolStyleKeys = ['fill', 'opacity', 'stroke', 'strokeWidth'] as const
 
 export interface CompositeLayer extends StackLayer, CompositeStyle {
   readonly label?: string
+}
+
+export function validateSymbolStyle(symbol: SymbolStyle | undefined, name: string) {
+  if (symbol === undefined) return
+  if (!symbol || typeof symbol !== 'object') throw new TypeError(`${name} must be an object.`)
+  validateKeys(symbol, symbolStyleKeys, name)
+  validateCompositeStyle(symbol, name)
+}
+
+/** The style of a layer symbol: the layer's `symbol` over the mark's, over the drawn style. */
+export function symbolLayerStyle(
+  layer: CompositeStyle & { readonly symbol?: SymbolStyle },
+  symbol: SymbolStyle | undefined,
+): CompositeStyle {
+  return Object.fromEntries(
+    symbolStyleKeys.map((key) => [key, layer.symbol?.[key] ?? symbol?.[key] ?? layer[key]]),
+  )
 }
 
 export function validateCompositeStyle(style: CompositeStyle, name: string) {
@@ -31,13 +55,14 @@ export function validateCompositeStyle(style: CompositeStyle, name: string) {
     throw new RangeError(`${name}.strokeWidth must be nonnegative.`)
 }
 
-export function validateCompositeLayers(layers: readonly CompositeLayer[], name: string) {
+export function validateCompositeLayers(
+  layers: readonly CompositeLayer[],
+  name: string,
+  extraKeys: readonly string[] = [],
+) {
+  const keys = ['id', 'y', 'stack', 'visible', 'label', ...symbolStyleKeys, ...extraKeys]
   for (const layer of layers) {
-    validateKeys(
-      layer,
-      ['id', 'y', 'stack', 'visible', 'label', 'fill', 'opacity', 'stroke', 'strokeWidth'],
-      `${name}.layers`,
-    )
+    validateKeys(layer, keys, `${name}.layers`)
     if (layer.visible !== undefined && typeof layer.visible !== 'boolean')
       throw new Error('Layer visible must be boolean.')
     if (layer.label !== undefined && typeof layer.label !== 'string')

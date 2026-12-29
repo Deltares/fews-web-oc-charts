@@ -769,6 +769,44 @@ const values = createSeries({ x: [t0, t1, t2], y: [1.2, null, 1.4] })
 values.append({ x: [new Date(t3)], y: [null] })
 ```
 
+## Symbols of bars
+
+By default the symbol of a bar in the legend, the tooltip and a saved image has the
+style of the bars. Thin outlines or a light fill, as narrow bars often need, can make
+that symbol hard to read. `symbol` styles it apart from the bars:
+
+```ts
+bar(data, {
+  x: 'time',
+  scales: { x: 't', y: 'q' },
+  interval: { start: 'time', end: 'end' },
+  layout: 'stacked',
+  opacity: 0.3,
+  stroke: '#4477aa',
+  strokeWidth: 0.25,
+  symbol: { opacity: 1, strokeWidth: 0 },
+  layers: [
+    { id: 'rain', y: 'rain', fill: '#4477aa' },
+    { id: 'snow', y: 'snow', fill: '#88ccee', symbol: { stroke: '#4477aa', strokeWidth: 1 } },
+  ],
+})
+```
+
+`symbol` takes `fill`, `opacity` (of the fill), `stroke` and `strokeWidth`. A key of a
+layer's `symbol` goes before the same key of the mark's `symbol`, which goes before the
+style of the bars. `update({ symbol: undefined })` removes it.
+
+## Dashed ensemble members
+
+`members.strokeDasharray` dashes the member lines of an `ensemble()`, in SVG and canvas
+rendering, and in the symbols of the legend, the tooltip and a saved image. It takes a
+value of the SVG `stroke-dasharray` attribute, such as `'4 3'`. Use lengths: canvas
+rendering reads percentages as pixels.
+
+```ts
+ensemble(store, { x: 't', y: 'q', members: { strokeDasharray: '4 3' } })
+```
+
 ## Box zoom and brush-driven domains
 
 `zoom({ mode: 'x' | 'y' | 'xy' | 'auto' })` supports primary-button drag-to-zoom.
