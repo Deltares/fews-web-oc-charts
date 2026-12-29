@@ -4,6 +4,7 @@ import {
   linearScale,
   logScale,
   pan,
+  subscribe,
   timeScale,
   zoom,
   type Plot,
@@ -120,6 +121,53 @@ describe('the domain of a pan', () => {
     doubleClick(plot)
     doubleClick(plot)
     expect(scale.domain.get()).toEqual(moved)
+  })
+
+  test('is written back by a listener to the options without a loop', async () => {
+    const scale = linearScale({ domain: [3, 97], nice: true })
+    const { plot } = await mount(scale)
+    let calls = 0
+    const stop = subscribe(scale.options, ({ explicit }) => {
+      calls += 1
+      scale.update({ domain: explicit.domain })
+    })
+    await drag(plot, -0.2)
+    for (let frame = 0; frame < 5; frame += 1) await nextFrame()
+    const settled = calls
+    for (let frame = 0; frame < 20; frame += 1) await nextFrame()
+    stop()
+    expect(settled).toBeGreaterThan(0)
+    expect(calls).toBe(settled)
+    expect(scale.domain.get()).toEqual(near([20, 120]))
+  })
+
+  test('is still a pan in a linked plot when the first one writes it back', async () => {
+    const scale = linearScale({ domain: [3, 97], nice: true })
+    const { plot } = await mount(scale)
+    const { plot: linked } = await mount(scale)
+    const seen: string[] = []
+    plot.on('domainchange', ({ handle, domain }) => handle.update({ domain }))
+    linked.on('domainchange', ({ source }) => seen.push(source))
+    await drag(plot, -0.2)
+    await nextFrame()
+    expect(new Set(seen)).toEqual(new Set(['pan']))
+  })
+
+  test.each([
+    ['includeZero', { includeZero: true }, [0, 151]],
+    ['symmetric', { symmetric: true }, [-151, 151]],
+    ['padding', { padding: 0.1 }, [41, 161]],
+    ['nice', { nice: true }, [50, 160]],
+  ] as const)('follows a change of %s at once', async (_name, options, expected) => {
+    const scale = linearScale({ domain: [0, 100] })
+    const { plot } = await mount(scale)
+    await drag(plot, -0.51)
+    // The same options again change nothing.
+    const panned = scale.domain.get()
+    scale.update({ nice: false, padding: 0, includeZero: false, symmetric: false })
+    expect(scale.domain.get()).toEqual(panned)
+    scale.update(options)
+    expect(scale.domain.get()).toEqual(near(expected))
   })
 
   test('stays when the application writes it back, and ends with another domain', async () => {

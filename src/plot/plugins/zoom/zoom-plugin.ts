@@ -1,6 +1,7 @@
 import { registerPlugin } from '../plugins.js'
 import type { OptionPatch } from '../../../core/options.js'
 import {
+  domainAroundZero,
   scaleStatus,
   type ScaleBinding,
   type ScaleHandle,
@@ -273,7 +274,9 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
           : (value: number) => anchor + (value - anchor) * factor
       const nextDomain = [zoomValue(Number(domain[0])), zoomValue(Number(domain[1]))] as const
       if (!isValidScaleDomain(binding.scale.kind, nextDomain)) continue
-      withSource('wheel', () => scaleStatus(binding.scale).setExact(nextDomain))
+      // Rounding and padding would count again with every step; zero stays where it has to be.
+      const around = domainAroundZero(binding.scale.options.get().resolved, nextDomain)
+      withSource('wheel', () => scaleStatus(binding.scale).setExact(around))
       changed = true
     }
     if (changed) {

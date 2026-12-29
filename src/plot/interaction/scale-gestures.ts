@@ -1,4 +1,4 @@
-import { withSource, type DomainChangeSource } from '../../core/runtime.js'
+import { withSource } from '../../core/runtime.js'
 import { pauseScaleAutoscale, scaleStatus, type ScaleBinding } from '../../scales/scale.js'
 import type { PlotContext } from '../plugins/plugin-definition.js'
 import { isValidScaleDomain } from '../scales/scale-domain.js'
@@ -68,7 +68,6 @@ export function pinchedDomain(binding: ScaleBinding, from: Pinch, to: Pinch) {
  * domain back, and `held` are released if the gesture held them.
  */
 export function saveScales(
-  source: DomainChangeSource,
   moved: readonly ContinuousScale[],
   held: readonly ContinuousScale[] = [],
 ): () => void {
@@ -77,7 +76,7 @@ export function saveScales(
     .map(({ binding }) => scaleStatus(binding.scale))
     .filter((status) => !status.held.get())
   return () =>
-    withSource(source, () => {
+    withSource('autoscale', () => {
       for (const restore of restores) restore()
       for (const status of free) status.release()
     })

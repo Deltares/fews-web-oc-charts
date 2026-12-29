@@ -45,7 +45,7 @@ const pinchTolerance = 0.01
 type Gesture =
   /** One finger is down, and did not show yet what it does. */
   | { readonly kind: 'press'; readonly id: number; readonly start: PlotPosition }
-  | { readonly kind: 'read'; readonly id: number; readonly before: Reading | undefined }
+  | { readonly kind: 'read'; readonly id: number; readonly undo: () => void }
   | { readonly kind: 'pan'; readonly id: number; last: PlotPosition; readonly undo: () => void }
   | {
       readonly kind: 'pinch'
@@ -157,8 +157,10 @@ function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext)
     const { axes } = context.options.get().resolved
     const onStrip = isOnAxisStrip(axis(), start, axes, context.regions.get())
     const scales = onStrip ? movableScales() : []
-    if (scales.length) return { kind: 'pan', id, last: start, undo: saveScales('pan', scales) }
-    return start.inside ? { kind: 'read', id, before: currentReading() } : undefined
+    if (scales.length) return { kind: 'pan', id, last: start, undo: saveScales(scales) }
+    if (!start.inside) return undefined
+    const before = currentReading()
+    return { kind: 'read', id, undo: () => state.setReading(before) }
   }
 
   function pinchOf([first, second]: readonly [number, number]): Pinch {
@@ -208,7 +210,12 @@ function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext)
       gesture = { kind: 'press', id, start: position }
     } else if (gesture && gesture.kind !== 'pinch') {
       const ids = [gesture.id, id] as const
-      const undo = saveScales('zoom', movableScales(), otherScales())
+      const first = gesture
+      const undoPinch = saveScales(movableScales(), otherScales())
+      const undo = () => {
+        undoPinch()
+        if (first.kind !== 'press') first.undo()
+      }
       gesture = { kind: 'pinch', ids, last: pinchOf(ids), undo }
     }
   }
@@ -264,8 +271,7 @@ function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext)
     gesture = undefined
     if (!cancelled) {
       if (current.kind === 'press') tap(current.start, position)
-    } else if (current.kind === 'read') state.setReading(current.before)
-    else if (current.kind !== 'press') current.undo()
+    } else if (current.kind !== 'press') current.undo()
   }
 
   /** The handles of a brush and of a selected value have a gesture of their own. */

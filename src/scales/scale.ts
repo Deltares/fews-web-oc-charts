@@ -4,6 +4,8 @@ import {
   reactive,
   optionSignal,
   recordScaleSource,
+  restoreScaleSource,
+  sourceOf,
   currentDomainChangeSource,
   withSource,
   type DomainChangeSource,
@@ -124,14 +126,16 @@ interface ScaleStatus {
   home(): readonly ScaleValue[] | undefined
   /**
    * Sets the domain of a gesture as it is, without `nice`, `padding`, `includeZero` or `symmetric`.
-   * A gesture goes on from the domain in view, so those would count again with every step.
+   * A gesture goes on from the domain in view, so those would count again with every step. It lasts
+   * until another domain, a reset or a change of one of those options.
    */
   setExact(domain: readonly ScaleValue[]): void
   /** Shows a zoomed domain again that a reset had left. */
   restoreZoom(domain: readonly ScaleValue[]): void
   /**
    * Remembers the domain with who set it and what it follows. The returned function puts that back
-   * after a gesture, unless the application or a reset has set the domain since.
+   * after a gesture, unless the application or a reset has set the domain since. The change has the
+   * source of before the gesture, as it is no choice of the user.
    */
   save(): () => void
   /** Holds the domain, until none of `causes` is zoomed any more when they are given. */
@@ -165,6 +169,21 @@ function niceDomain(kind: ScaleKind, domain: number[]) {
   const scale = kind === 'log' ? scaleLog() : scaleLinear()
   return scale.domain(domain).nice().domain().map(Number)
 }
+
+/** Widens a domain by the options that keep zero in it or in its middle. */
+export function domainAroundZero(
+  { includeZero, symmetric }: Pick<ScaleOptions, 'includeZero' | 'symmetric'>,
+  [low, high]: NumericDomain,
+): NumericDomain {
+  if (symmetric) {
+    const end = Math.max(Math.abs(low), Math.abs(high))
+    return [-end, end]
+  }
+  return includeZero ? [Math.min(low, 0), Math.max(high, 0)] : [low, high]
+}
+
+/** Options that change a domain; a gesture has already taken them into account. */
+const domainShape = ['nice', 'padding', 'includeZero', 'symmetric'] as const
 
 /** Holds the domain of a scale while `causes` are zoomed, or until it is updated without them. */
 export function pauseScaleAutoscale(scale: ScaleHandle, causes: readonly ScaleHandle[] = []): void {
@@ -388,14 +407,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
         high = Math.min(limit, high + delta)
       }
     }
-    if (config.includeZero) {
-      low = Math.min(low, 0)
-      high = Math.max(high, 0)
-    }
-    if (config.symmetric) {
-      high = Math.max(Math.abs(low), Math.abs(high))
-      low = -high
-    }
+    ;[low, high] = domainAroundZero(config, [low, high])
     if (kind === 'log' && config.padding > 0) {
       const pad = (Math.log(high) - Math.log(low)) * config.padding
       low = Math.exp(Math.log(low) - pad)
@@ -547,17 +559,25 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     const { domain: _domain, ...rest } = patch
     return rest
   }
-  /** Follows whether the domain is exact; returns whether that changed. */
-  function recordExactDomain(patch: OptionPatch<ScaleOptions>, source: DomainChangeSource) {
+  /** Follows whether the domain is exact, given the options before; returns whether that changed. */
+  function recordExactDomain(
+    patch: OptionPatch<ScaleOptions>,
+    source: DomainChangeSource,
+    before: Readonly<ScaleOptions>,
+  ) {
     const previous = exactDomain.get()
-    if (!Object.hasOwn(patch, 'domain')) return false
+    const { resolved } = options.get()
+    const reshaped = domainShape.some((key) => resolved[key] !== before[key])
+    if (!reshaped && !Object.hasOwn(patch, 'domain')) return false
     const { domain } = patch
     // An application that writes an exact domain back does not make it a domain to round.
     const writtenBack =
-      source !== 'reset' && !!domain && previous !== undefined && echoes(domain, previous)
+      !reshaped && source !== 'reset' && !!domain && !!previous && echoes(domain, previous)
     const next = domain && (settingExact || writtenBack) ? Object.freeze([...domain]) : undefined
-    exactDomain.set(next)
-    return next !== previous
+    // The same domain is no change, or an application that writes it back would never be done.
+    const same = next && previous ? equalDomain(next, previous) : next === previous
+    if (!same) exactDomain.set(next)
+    return !same
   }
   /** Follows who set the domain, given the domain before the update. */
   function recordDomainOwner(
@@ -604,13 +624,14 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     ),
     update(requested: OptionPatch<ScaleOptions>) {
       validateKeys(requested, keys, 'scale')
-      const previousFollow = options.get().resolved.follow
+      const previousOptions = options.get().resolved
+      const previousFollow = previousOptions.follow
       const source = currentDomainChangeSource() ?? 'api'
       const patch = withoutHeldDomain(requested, source)
       const previousOverride = followOverride.get()
       const previousDomain = domainToCompare(patch, source)
       const optionsChanged = state.update(patch)
-      const changed = recordExactDomain(patch, source) || optionsChanged
+      const changed = recordExactDomain(patch, source, previousOptions) || optionsChanged
       recordDomainOwner(patch, source, previousDomain)
       const configuredFollow = options.get().resolved.follow
       if (Object.hasOwn(patch, 'domain') || configuredFollow === undefined || source === 'reset') {
@@ -727,6 +748,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       override: followOverride.get(),
       zoomed: zoomed.get(),
       configured: configured.get(),
+      source: sourceOf(handle),
     }
     return () => {
       if (!zoomed.get()) return
@@ -739,7 +761,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       zoomed.set(before.zoomed)
       configured.set(before.configured)
       optionState.publish()
-      recordScaleSource(handle, domain.version)
+      restoreScaleSource(handle, before.source, domain.version)
       releaseDependents()
     }
   }
