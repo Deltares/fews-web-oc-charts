@@ -4,11 +4,14 @@ import {
   bandScale,
   createPlot,
   createTable,
+  crosshair,
   histogram,
   linearScale,
   stackedArea,
+  tooltip,
   type Plot,
 } from '../../src/index.js'
+import { compositeHits } from '../../src/plot/interaction/composite-hit-testing.js'
 import { barEndpoints } from '../../src/plot/marks/bar/bar.js'
 import { stackedAreaEndpoints } from '../../src/plot/marks/stacked-area/stacked-area.js'
 import { resolveMarkColor } from '../../src/theme/color-contrast.js'
@@ -62,6 +65,8 @@ function expectParity(svg: Plot, canvasPlot: Plot) {
   )) {
     const path = new Path2D(node.getAttribute('d') ?? '')
     if (node instanceof SVGRectElement) {
+      // SVG draws no rectangle without width or height, not even its stroke.
+      if (!node.width.baseVal.value || !node.height.baseVal.value) continue
       path.rect(
         node.x.baseVal.value,
         node.y.baseVal.value,
@@ -356,6 +361,90 @@ describe('composite canvas parity', () => {
     await frame()
     expect(hosts[0].children).toHaveLength(0)
   })
+
+  test.each([
+    { zero: 'inside the plot', low: -2, ratio: 1 },
+    { zero: 'inside the plot', low: -2, ratio: 2 },
+    { zero: 'on the axis', low: 0, ratio: 1 },
+    { zero: 'on the axis', low: 0, ratio: 2 },
+  ])('draws nothing for zero values, zero $zero at device ratio $ratio', async ({ low, ratio }) => {
+    vi.stubGlobal('devicePixelRatio', ratio)
+    const data = createTable({ t: [0, 1, 2], end: [1, 2, 3], a: [2, 0, NaN] })
+    const style = { renderer: 'canvas' as const, fill: '#0000ff', stroke: '#ff0000' }
+    const bars = bar(data, {
+      ...style,
+      x: 't',
+      y: 'a',
+      scales: { x: 't', y: 'q' },
+      interval: { start: 't', end: 'end' },
+      strokeWidth: 4,
+    })
+    // No sample falls in the middle bin.
+    const bins = histogram(createTable({ a: [0.5, 2.5] }), {
+      ...style,
+      x: 'a',
+      bins: [0, 1, 2, 3],
+      scales: { x: 't', y: 'q' },
+      strokeWidth: 4,
+    })
+    for (const mark of [bars, bins]) {
+      const current = plot({
+        scales: {
+          t: linearScale({ domain: [0, 3] }),
+          q: linearScale({ domain: [low, 4] }),
+        },
+        directions: { t: 'x' },
+        marks: [mark],
+      })
+      await frame()
+      const context = canvasFor(current).getContext('2d')!
+      const column = (x: number) => context.getImageData(x * ratio, 0, 1, fixed.height * ratio).data
+      expect(column(27).some((value) => value !== 0)).toBe(true)
+      // The middle of the zero value, which spans x 53 to 107.
+      expect(column(80).every((value) => value === 0)).toBe(true)
+    }
+  })
+
+  test.each(['svg', 'canvas'] as const)(
+    '%s bars keep hit testing, tooltip and crosshair on zero values',
+    async (renderer) => {
+      const data = createTable({ t: [0, 1, 2], end: [1, 2, 3], a: [2, 0, 3] })
+      const mark = bar(data, {
+        renderer,
+        x: 't',
+        y: 'a',
+        label: 'Rain',
+        scales: { x: 't', y: 'q' },
+        interval: { start: 't', end: 'end' },
+        stroke: '#ff0000',
+        strokeWidth: 2,
+      })
+      const guide = crosshair({ mode: 'x', snap: { mark, axis: 'x' }, labels: { x: 't' } })
+      const current = plot({
+        scales: { t: linearScale({ domain: [0, 3] }), q: linearScale({ domain: [0, 4] }) },
+        directions: { t: 'x' },
+        marks: [mark],
+        plugins: [guide, tooltip({ marks: [mark], crosshair: guide })],
+      })
+      await frame()
+      vi.spyOn(current.element, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, fixed.width, fixed.height),
+      )
+      current.element.dispatchEvent(
+        new PointerEvent('pointermove', { clientX: 70, clientY: 50, isPrimary: true }),
+      )
+      await frame()
+      const rows = [...document.querySelectorAll('[data-tooltip-entry]')]
+      expect(rows.map((row) => row.textContent)).toEqual([expect.stringContaining('Rain')])
+      expect(rows[0].textContent).toContain('0')
+      // The time cursor snaps to the middle of the zero value.
+      const cursor = current.element.querySelector('[data-crosshair-axis="x"]')!
+      expect(Number(cursor.getAttribute('x1'))).toBeCloseTo(80, 0)
+      expect(
+        compositeHits(mark, current.scales, { x: 80, y: 100 }, 'x', current.regions.get().plot),
+      ).toEqual([expect.objectContaining({ index: 1, value: 0 })])
+    },
+  )
 
   test('invalid renderer updates are atomic', () => {
     const data = createTable({ t: [0, 1], a: [2, 3] })
