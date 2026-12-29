@@ -10,6 +10,7 @@ import {
   notifyPinch,
   panScale,
   pinchedDomain,
+  saveScales,
   zoomScales,
   type Pinch,
 } from '../../interaction/scale-gestures.js'
@@ -33,8 +34,11 @@ import {
 const dragThreshold = 4
 /** How far a finger may move during a tap. */
 const tapTolerance = 10
-/** Closer fingers have no useful ratio of distances. */
-const minimumPinch = 10
+/**
+ * The smallest distance along the axis that counts, in CSS pixels. Fingers that are above each other
+ * have only the noise of a few pixels there, and its ratio would zoom wildly.
+ */
+const minimumPinch = 24
 /** Smaller changes of a pinch are rounding errors. */
 const pinchTolerance = 0.01
 
@@ -42,8 +46,13 @@ type Gesture =
   /** One finger is down, and did not show yet what it does. */
   | { readonly kind: 'press'; readonly id: number; readonly start: PlotPosition }
   | { readonly kind: 'read'; readonly id: number; readonly before: Reading | undefined }
-  | { readonly kind: 'pan'; readonly id: number; last: PlotPosition }
-  | { readonly kind: 'pinch'; readonly ids: readonly [number, number]; last: Pinch }
+  | { readonly kind: 'pan'; readonly id: number; last: PlotPosition; readonly undo: () => void }
+  | {
+      readonly kind: 'pinch'
+      readonly ids: readonly [number, number]
+      last: Pinch
+      readonly undo: () => void
+    }
 
 /** The pixel of a value, or undefined when the scale cannot have it. */
 function pixelOf(binding: ScaleBinding, value: ScaleValue) {
@@ -53,6 +62,17 @@ function pixelOf(binding: ScaleBinding, value: ScaleValue) {
       ? domain.get().includes(value)
       : typeof value === 'number' && (kind !== 'log' || value > 0)
   return possible ? binding.project(value) + binding.bandwidth / 2 : undefined
+}
+
+const warned = new WeakSet<TouchGesturesHandle>()
+
+function warnSharedHandle(handle: TouchGesturesHandle) {
+  if (warned.has(handle)) return
+  warned.add(handle)
+  console.warn(
+    'touchGestures: plots with a shared pointer but different scales cannot share one handle, so ' +
+      'its reading line is removed. Create one touchGestures() per plot.',
+  )
 }
 
 function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext) {
@@ -120,22 +140,31 @@ function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext)
     return value === undefined ? undefined : { value, across: 0.5 }
   }
 
+  /** Whether the line that replaces this one is the same one, on the scale of another plot. */
+  function isReplacedByItself() {
+    const linked = linkedPointer()?.state.get()
+    const value = state.reading.get()?.value
+    if (!linked?.pinned || value === undefined) return false
+    const own = readingScale()?.[1].scale
+    const others = [...state.plots].map((plot) => plot.scale()).filter((scale) => scale !== own)
+    return linked.values.some((entry) => entry.value === value && others.includes(entry.scale))
+  }
+
   const movableScales = () => continuousScales(context, new Set([axis()]))
+  const otherScales = () => continuousScales(context, new Set([axis() === 'x' ? 'y' : 'x']))
 
   function startDrag({ id, start }: Extract<Gesture, { kind: 'press' }>): Gesture | undefined {
     const { axes } = context.options.get().resolved
     const onStrip = isOnAxisStrip(axis(), start, axes, context.regions.get())
-    if (onStrip && movableScales().length) return { kind: 'pan', id, last: start }
+    const scales = onStrip ? movableScales() : []
+    if (scales.length) return { kind: 'pan', id, last: start, undo: saveScales('pan', scales) }
     return start.inside ? { kind: 'read', id, before: currentReading() } : undefined
   }
 
   function pinchOf([first, second]: readonly [number, number]): Pinch {
-    const one = fingers.get(first)!
-    const other = fingers.get(second)!
-    return {
-      middle: (along(one) + along(other)) / 2,
-      distance: Math.max(minimumPinch, Math.hypot(one.svgX - other.svgX, one.svgY - other.svgY)),
-    }
+    const one = along(fingers.get(first)!)
+    const other = along(fingers.get(second)!)
+    return { middle: (one + other) / 2, distance: Math.max(minimumPinch, Math.abs(one - other)) }
   }
 
   /** Zooms from one place of the fingers to the next; returns the place to go on from. */
@@ -148,7 +177,7 @@ function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext)
       return domain ? [{ binding, domain }] : []
     })
     if (!changes.length) return to
-    zoomScales(changes, continuousScales(context, new Set([axis() === 'x' ? 'y' : 'x'])))
+    zoomScales(changes, otherScales(), { exact: true })
     notifyPinch(element)
     return to
   }
@@ -167,18 +196,20 @@ function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext)
   }
 
   function press(event: PointerEvent, position: PlotPosition) {
-    const { pointerId: id, isPrimary } = event
-    // The first finger of a touch; an earlier one that did not end properly is gone.
-    if (isPrimary) fingers.clear()
+    const { pointerId: id } = event
+    // Then no other finger is down, also not one that did not end properly.
+    if (event.isPrimary) fingers.clear()
+    const isFirst = !fingers.size
     fingers.set(id, position)
     // Moving the chart replaces the tick labels, and a finger may be on one.
     if (event.isTrusted) element.setPointerCapture(id)
     event.preventDefault()
-    if (isPrimary) {
+    if (isFirst) {
       gesture = { kind: 'press', id, start: position }
     } else if (gesture && gesture.kind !== 'pinch') {
       const ids = [gesture.id, id] as const
-      gesture = { kind: 'pinch', ids, last: pinchOf(ids) }
+      const undo = saveScales('zoom', movableScales(), otherScales())
+      gesture = { kind: 'pinch', ids, last: pinchOf(ids), undo }
     }
   }
 
@@ -219,22 +250,22 @@ function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext)
     else handle.setValue(undefined)
   }
 
-  /** Ends the gesture; the fingers that are still down do nothing until they lift. */
+  /**
+   * Ends the gesture; the fingers that are still down do nothing until they lift. A cancelled one,
+   * e.g. because the page scrolls instead, leaves everything as it was.
+   */
   function lift(id: number, cancelled: boolean) {
-    if (stopPinchFrame()) applyPinch()
+    if (stopPinchFrame() && !cancelled) applyPinch()
     const position = fingers.get(id)
     fingers.delete(id)
     const current = gesture
     if (!current || !position) return
-    if (current.kind === 'pinch') {
-      if (current.ids.includes(id)) gesture = undefined
-      return
-    }
-    if (current.id !== id) return
+    if (current.kind === 'pinch' ? !current.ids.includes(id) : current.id !== id) return
     gesture = undefined
-    if (current.kind === 'press' && !cancelled) tap(current.start, position)
-    // The page scrolls instead.
-    if (current.kind === 'read' && cancelled) state.setReading(current.before)
+    if (!cancelled) {
+      if (current.kind === 'press') tap(current.start, position)
+    } else if (current.kind === 'read') state.setReading(current.before)
+    else if (current.kind !== 'press') current.undo()
   }
 
   /** The handles of a brush and of a selected value have a gesture of their own. */
@@ -260,7 +291,10 @@ function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext)
       else if (event.type === 'pointerup') lift(event.pointerId, false)
       else if (event.type === 'pointercancel') lift(event.pointerId, true)
     },
-    unpinned: () => state.setReading(undefined),
+    unpinned() {
+      if (reactive.untracked(isReplacedByItself)) warnSharedHandle(handle)
+      state.setReading(undefined)
+    },
   })
 
   // Holding a finger still would open a menu, which ends the gesture.
@@ -269,9 +303,12 @@ function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext)
   }
   element.addEventListener('contextmenu', preventMenu)
 
-  const stopClear = state.onClear(() => {
-    const shared = linkedPointer()
-    if (shared) clearSharedPin(shared)
+  const disconnect = state.connect({
+    clear() {
+      const shared = linkedPointer()
+      if (shared) clearSharedPin(shared)
+    },
+    scale: () => readingScale()?.[1].scale,
   })
 
   context.scope.run(() => {
@@ -285,7 +322,7 @@ function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext)
       for (const id of fingers.keys()) {
         if (element.hasPointerCapture(id)) element.releasePointerCapture(id)
       }
-      stopClear()
+      disconnect()
       element.removeEventListener('contextmenu', preventMenu)
       touchAction.release()
     },

@@ -129,6 +129,11 @@ interface ScaleStatus {
   setExact(domain: readonly ScaleValue[]): void
   /** Shows a zoomed domain again that a reset had left. */
   restoreZoom(domain: readonly ScaleValue[]): void
+  /**
+   * Remembers the domain with who set it and what it follows. The returned function puts that back
+   * after a gesture, unless the application or a reset has set the domain since.
+   */
+  save(): () => void
   /** Holds the domain, until none of `causes` is zoomed any more when they are given. */
   hold(causes: readonly ScaleHandle[]): void
   /** Lets a held domain follow the data again, also the live window that the hold paused. */
@@ -712,6 +717,32 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
     if (current.pausedFollow && !followingState.get()) handle.resumeFollow()
     else hold.set(undefined)
   }
+  function save() {
+    const domainOption = options.get().explicit.domain
+    const before = {
+      exact: exactDomain.get(),
+      held: hold.get(),
+      following: followingState.get(),
+      paused: pausedDomain.get(),
+      override: followOverride.get(),
+      zoomed: zoomed.get(),
+      configured: configured.get(),
+    }
+    return () => {
+      if (!zoomed.get()) return
+      state.update({ domain: domainOption })
+      exactDomain.set(before.exact)
+      hold.set(before.held)
+      followingState.set(before.following)
+      pausedDomain.set(before.paused)
+      followOverride.set(before.override)
+      zoomed.set(before.zoomed)
+      configured.set(before.configured)
+      optionState.publish()
+      recordScaleSource(handle, domain.version)
+      releaseDependents()
+    }
+  }
   statuses.set(handle, {
     zoomed,
     zoomedInPlot: () => zoomed.get() && sources.size > 0,
@@ -725,6 +756,7 @@ function createScale(kind: ScaleKind, initial: OptionPatch<ScaleOptions>) {
       if (causes.length && !causes.some((scale) => scaleStatus(scale).zoomedInPlot())) release()
     },
     setExact,
+    save,
     addDependent: (scale) => dependents.add(scale),
     hold(causes) {
       if (options.get().resolved.domain !== undefined && !followingState.get()) return

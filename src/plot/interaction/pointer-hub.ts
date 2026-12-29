@@ -107,6 +107,8 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
   let pressed = false
   let disposed = false
   let touchOwner: TouchOwner | undefined
+  /** The fingers that are down on this plot; `isPrimary` counts those on the whole page. */
+  const touches = new Set<number>()
   /** Whether the owner of touch handles the fingers that are down now. */
   let ownsTouch = false
   let lastPressType: string | undefined
@@ -198,6 +200,20 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
     pointercancel: (event: PointerEvent) => release(event, false),
   }
 
+  /** The first finger on this plot decides who handles it and those that join it. */
+  function countTouch(event: PointerEvent, owner: TouchOwner) {
+    if (event.type === 'pointerup' || event.type === 'pointercancel') {
+      touches.delete(event.pointerId)
+    } else if (event.type === 'pointerdown') {
+      // Then no other finger is down, also not one that did not end properly.
+      if (event.isPrimary) touches.clear()
+      if (!touches.size) ownsTouch = owner.accepts(event)
+      touches.add(event.pointerId)
+      // A mouse that lies still would keep its values while the finger moves the scales.
+      if (ownsTouch && pointer.get().inside && !pinned()) send(outside)
+    }
+  }
+
   /** Registered before all gestures, so it decides first who handles a touch. */
   function receive(event: PointerEvent) {
     const type = event.type as keyof typeof pointerListeners
@@ -206,7 +222,7 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
       pointerListeners[type](event)
       return
     }
-    if (type === 'pointerdown' && event.isPrimary) ownsTouch = touchOwner.accepts(event)
+    countTouch(event, touchOwner)
     if (!ownsTouch) return
     pending = undefined
     touchOwner.handle(event)
@@ -264,6 +280,7 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
     claimTouch(owner) {
       touchOwner = owner
       ownsTouch = false
+      touches.clear()
       return () => {
         if (touchOwner !== owner) return
         touchOwner = undefined

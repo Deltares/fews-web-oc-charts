@@ -429,6 +429,31 @@ describe('two fingers', () => {
     expect(navigation.state.get().zoomed).toBe(false)
   })
 
+  test('that spread across the axis zoom nothing, and slanting keep their values', async () => {
+    const { plot, t } = await timeChart()
+    // Above each other, with the few pixels of noise that fingers have.
+    await pinch(
+      [at(plot, 0.5, 0.45, -3), at(plot, 0.5, 0.55, 3)],
+      [at(plot, 0.5, 0.1, -9), at(plot, 0.5, 0.9, 9)],
+      20,
+    )
+    await touch('touchEnd')
+    await frames()
+    expect(days(t)).toEqual([expect.closeTo(0, 5), expect.closeTo(10, 5)])
+    await pinch(
+      [at(plot, 0.4, 0.45), at(plot, 0.6, 0.55)],
+      [at(plot, 0.3, 0.1), at(plot, 0.8, 0.9)],
+      20,
+    )
+    await touch('touchEnd')
+    await frames()
+    // The 4th and the 6th day are still under the fingers.
+    const { project } = plot.scales.t
+    const { x, width } = plot.regions.get().plot
+    expect((project(4 * day) - x) / width).toBeCloseTo(0.3, 2)
+    expect((project(6 * day) - x) / width).toBeCloseTo(0.8, 2)
+  })
+
   test('end reading without a jump, and the last finger does nothing', async () => {
     const { plot, t, gestures } = await timeChart()
     gestures.setValue(9 * day)
@@ -538,6 +563,167 @@ describe('two fingers', () => {
   })
 })
 
+describe('many small steps on a rounded or padded scale', () => {
+  async function chart(scale: ScaleHandle, side: 'x' | 'y' = 'x') {
+    const navigation = zoom({ mode: 'auto', reset: 'initial' })
+    const plot = await mount({
+      scales: { s: scale },
+      directions: { s: side },
+      axes: [axis('s', { position: side === 'x' ? 'bottom' : 'left' })],
+      plugins: [touchGestures({ axis: side }), navigation],
+    })
+    return { plot, navigation }
+  }
+  const near = (domain: readonly number[]) => domain.map((value) => expect.closeTo(value, 0))
+
+  test.each([
+    // Name, options, the full domain, after two fingers, after a drag of a fifth.
+    ['nice', { domain: [10, 90], nice: true }, [10, 90], [30, 70], [38, 78]],
+    ['nice that rounds', { domain: [3, 97], nice: true }, [0, 100], [25, 75], [35, 85]],
+    ['padding', { domain: [0, 100], padding: 0.05 }, [-5, 105], [22.5, 77.5], [33.5, 88.5]],
+    ['includeZero', { domain: [40, 100], includeZero: true }, [0, 100], [25, 75], [35, 85]],
+  ] as const)('%s', async (_name, { domain, ...options }, full, zoomed, moved) => {
+    const scale = linearScale({ domain, ...options })
+    const { plot, navigation } = await chart(scale)
+    const [middle, wide] = [
+      [at(plot, 0.4, 0.5), at(plot, 0.6, 0.5)],
+      [at(plot, 0.3, 0.5), at(plot, 0.7, 0.5)],
+    ] as [[Finger, Finger], [Finger, Finger]]
+    expect(scale.domain.get()).toEqual(near(full))
+    await pinch(middle, wide, 30)
+    await touch('touchEnd')
+    await frames()
+    expect(scale.domain.get()).toEqual(near(zoomed))
+    const from = at(plot, 0.6, 1, 0, 10)
+    await touch('touchStart', from)
+    await slide(from, at(plot, 0.4, 1, 0, 10), 30)
+    await touch('touchEnd')
+    await frames()
+    expect(scale.domain.get()).toEqual(near(moved))
+    navigation.reset()
+    expect(scale.domain.get()).toEqual(near(full))
+    expect(navigation.state.get().zoomed).toBe(false)
+    // Out and back in.
+    await pinch(wide, middle, 30)
+    await touch('touchEnd')
+    await pinch(middle, wide, 30)
+    await touch('touchEnd')
+    await frames()
+    expect(scale.domain.get()).toEqual(near(full))
+  })
+
+  test('a time axis and a depth axis with nice', async () => {
+    const time = timeScale({ domain: [0, 10 * day], nice: true })
+    const { plot } = await chart(time)
+    const from = at(plot, 0.6, 1, 0, 10)
+    await touch('touchStart', from)
+    await slide(from, at(plot, 0.4, 1, 0, 10), 30)
+    await touch('touchEnd')
+    await frames()
+    expect(days(time)).toEqual([expect.closeTo(2, 4), expect.closeTo(12, 4)])
+
+    const depth = linearScale({ domain: [-40, 0], nice: true })
+    const { plot: profile } = await chart(depth, 'y')
+    await pinch(
+      [at(profile, 0.5, 0.4), at(profile, 0.5, 0.6)],
+      [at(profile, 0.5, 0.3), at(profile, 0.5, 0.7)],
+      30,
+    )
+    await touch('touchEnd')
+    await frames()
+    expect(depth.domain.get()).toEqual(near([-30, -10]))
+    const label = at(profile, 0, 0.3, -8)
+    await touch('touchStart', label)
+    await slide(label, at(profile, 0, 0.6, -8), 30)
+    await touch('touchEnd')
+    await frames()
+    expect(depth.domain.get()).toEqual(near([-24, -4]))
+  })
+})
+
+describe('a gesture that the browser cancels', () => {
+  async function liveChart(extra: PlotConfig['plugins'] = []) {
+    const t = timeScale({ follow: { window: 5 * day }, nice: true })
+    const q = linearScale({ autoscale: 'visible' })
+    const navigation = zoom({ mode: 'auto' })
+    const plot = await mount({
+      scales: { t, q },
+      axes: axes(),
+      marks: [flow()],
+      plugins: [touchGestures(), navigation, ...extra],
+    })
+    return { plot, t, q, navigation }
+  }
+
+  test('scrolls the page from the axis without a pan', async () => {
+    const { plot, t, navigation } = await liveChart()
+    document.body.style.height = '4000px'
+    const seen = sources(plot)
+    const domain = t.domain.get()
+    const canceled = vi.fn()
+    plot.element.addEventListener('pointercancel', canceled)
+    // First a little sideways, which pans, and then up.
+    const from = at(plot, 0.5, 1, 0, -5)
+    const aside = { x: from.x + 7, y: from.y - 3 }
+    await touch('touchStart', from)
+    await touch('touchMove', aside)
+    await touch('touchMove', { x: aside.x + 1, y: aside.y - 2 })
+    await slide(aside, { x: aside.x, y: aside.y - 150 })
+    await touch('touchEnd')
+    await frames()
+    await vi.waitFor(() => expect(window.scrollY).toBeGreaterThan(50))
+    expect(canceled).toHaveBeenCalled()
+    expect(seen('t')).toEqual(['pan'])
+    expect(t.domain.get()).toEqual(domain)
+    expect(t.following.get()).toBe(true)
+    expect(t.options.get().explicit.domain).toBeUndefined()
+    expect(navigation.state.get().zoomed).toBe(false)
+  })
+
+  test('goes back to an earlier zoom, but not over a domain of the application', async () => {
+    const { plot, t, navigation } = await liveChart()
+    const from = at(plot, 0.5, 1, 0, 10)
+    const drags = async () => {
+      await touch('touchStart', from)
+      await slide(from, at(plot, 0.7, 1, 0, 10))
+      await frames()
+    }
+    await drags()
+    await touch('touchEnd')
+    const panned = t.domain.get()
+    await drags()
+    expect(t.domain.get()).not.toEqual(panned)
+    await touch('touchCancel')
+    await frames()
+    expect(t.domain.get()).toEqual(panned)
+    expect(t.following.get()).toBe(false)
+    expect(navigation.state.get().zoomed).toBe(true)
+
+    await drags()
+    t.update({ follow: undefined, domain: [2 * day, 4 * day] })
+    await touch('touchCancel')
+    await frames()
+    expect(days(t)).toEqual([2, 4])
+  })
+
+  test('undoes two fingers, also what they held', async () => {
+    const { plot, t, q, navigation } = await liveChart()
+    const before = [t.domain.get(), q.domain.get()]
+    await pinch([at(plot, 0.6, 0.5), at(plot, 0.8, 0.5)], [at(plot, 0.5, 0.5), at(plot, 0.9, 0.5)])
+    await frames()
+    expect(navigation.state.get().zoomed).toBe(true)
+    await touch('touchCancel')
+    await frames()
+    expect([t.domain.get(), q.domain.get()]).toEqual(before)
+    expect(t.following.get()).toBe(true)
+    expect(navigation.state.get()).toMatchObject({ zoomed: false })
+    // The value axis follows the data in view again.
+    t.update({ follow: undefined, domain: [0, 2 * day] })
+    await frames()
+    expect(q.domain.get()).not.toEqual(before[1])
+  })
+})
+
 describe('a vertical profile', () => {
   async function profile() {
     const q = linearScale({ domain: [0, 10] })
@@ -580,6 +766,48 @@ describe('a vertical profile', () => {
   })
 })
 
+describe('a finger that rests elsewhere on the page', () => {
+  test('does not keep the chart from reading, moving and zooming', async () => {
+    const { plot, t, gestures } = await timeChart()
+    const page = document.createElement('div')
+    page.style.cssText = 'width:300px;height:100px;touch-action:none'
+    document.body.append(page)
+    hosts.push(page)
+    const box = page.getBoundingClientRect()
+    const thumb = { x: box.x + 50, y: box.y + 50, id: 5 }
+    const primary = vi.fn()
+    plot.element.addEventListener('pointerdown', (event) => primary(event.isPrimary))
+    await touch('touchStart', thumb)
+
+    await touch('touchStart', thumb, { ...at(plot, 0.4, 0.5), id: 1 })
+    await touch('touchEnd', { ...at(plot, 0.4, 0.5), id: 1 })
+    await frames()
+    expect(primary).toHaveBeenLastCalledWith(false)
+    expect(Number(gestures.value.get()) / day).toBeCloseTo(4, 1)
+
+    await touch('touchStart', thumb, { ...at(plot, 0.4, 1, 0, 10), id: 2 })
+    for (const part of [0.45, 0.5]) {
+      await touch('touchMove', thumb, { ...at(plot, part, 1, 0, 10), id: 2 })
+    }
+    await touch('touchEnd', { ...at(plot, 0.5, 1, 0, 10), id: 2 })
+    await frames()
+    expect(days(t)).toEqual([expect.closeTo(-1, 4), expect.closeTo(9, 4)])
+
+    const pair = (first: number, second: number) => [
+      thumb,
+      { ...at(plot, first, 0.5), id: 3 },
+      { ...at(plot, second, 0.5), id: 4 },
+    ]
+    await touch('touchStart', ...pair(0.4, 0.6).slice(0, 2))
+    await touch('touchStart', ...pair(0.4, 0.6))
+    await touch('touchMove', ...pair(0.3, 0.7))
+    await frames()
+    await touch('touchEnd')
+    await frames()
+    expect(days(t)[1] - days(t)[0]).toBeCloseTo(5, 1)
+  })
+})
+
 describe('mouse and touch on the same chart', () => {
   test('the mouse takes over from a line, and touch from the mouse', async () => {
     const { plot, t, gestures } = await timeChart({ plugins: [crosshair({ mode: 'x' })] })
@@ -600,6 +828,20 @@ describe('mouse and touch on the same chart', () => {
     expect(plot.pointer.get()).toMatchObject({ inside: false, pinned: false })
     expect(hasGuide(plot)).toBe(false)
     expect(days(t)).toEqual([0, 10])
+  })
+
+  test('a mouse that lies still shows no old value after a finger moved the chart', async () => {
+    const { plot, t } = await timeChart({ plugins: [crosshair({ mode: 'x' })] })
+    await mouse('mouseMoved', at(plot, 0.5, 0.5))
+    await frames()
+    expect(plot.pointer.get()).toMatchObject({ inside: true, pinned: false })
+    await drag(at(plot, 0.6, 1, 0, 10), at(plot, 0.4, 1, 0, 10))
+    expect(days(t)[0]).toBeCloseTo(2, 5)
+    expect(plot.pointer.get()).toMatchObject({ inside: false, pinned: false })
+    expect(hasGuide(plot)).toBe(false)
+    await mouse('mouseMoved', at(plot, 0.52, 0.5))
+    await frames()
+    expect(Number(plot.pointer.get().x.get('t')) / day).toBeCloseTo(7.2, 1)
   })
 
   test('the mouse still zooms with a box, pans and resets', async () => {
@@ -741,6 +983,44 @@ describe('linked charts', () => {
     await frames()
     expect(gestures.value.get()).toBeDefined()
     expect(first.pointer.get().pinned && second.pointer.get().pinned).toBe(true)
+  })
+})
+
+describe('one handle on charts with their own time scales', () => {
+  async function charts(gestures: ReturnType<typeof touchGestures>, linked: boolean) {
+    const pointer = linked ? sharedPointer() : undefined
+    const create = () =>
+      mount(
+        {
+          scales: { t: timeScale({ domain: [0, 10 * day] }) },
+          directions: { t: 'x' },
+          plugins: [gestures, crosshair({ mode: 'x', pointer })],
+        },
+        { height: 180 },
+      )
+    return [await create(), await create()]
+  }
+
+  test('says once why a shared pointer leaves no line', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const gestures = touchGestures()
+    const [first] = await charts(gestures, true)
+    await tap(at(first, 0.5, 0.5))
+    await tap(at(first, 0.6, 0.5))
+    expect(gestures.value.get()).toBeUndefined()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.lastCall?.[0]).toMatch(/one touchGestures\(\) per plot/)
+    warn.mockRestore()
+  })
+
+  test('works without a shared pointer', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const gestures = touchGestures()
+    const [first, second] = await charts(gestures, false)
+    await tap(at(first, 0.5, 0.5))
+    expect(first.pointer.get().pinned && second.pointer.get().pinned).toBe(true)
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
   })
 })
 
