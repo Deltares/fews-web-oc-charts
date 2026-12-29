@@ -145,9 +145,9 @@ function installTouchGestures(handle: TouchGesturesHandle, context: PlotContext)
     const linked = linkedPointer()?.state.get()
     const value = state.reading.get()?.value
     if (!linked?.pinned || value === undefined) return false
-    const own = readingScale()?.[1].scale
-    const others = [...state.plots].map((plot) => plot.scale()).filter((scale) => scale !== own)
-    return linked.values.some((entry) => entry.value === value && others.includes(entry.scale))
+    const others = new Set([...state.plots].map((plot) => plot.scale()))
+    others.delete(readingScale()?.[1].scale)
+    return linked.values.some((entry) => entry.value === value && others.has(entry.scale))
   }
 
   const movableScales = () => continuousScales(context, new Set([axis()]))
