@@ -1,7 +1,6 @@
 import { registerPlugin } from '../plugins.js'
 import type { OptionPatch } from '../../../core/options.js'
-import type { ScaleBinding } from '../../../scales/scale.js'
-import { reactive, withSource } from '../../../core/runtime.js'
+import { reactive } from '../../../core/runtime.js'
 import { matchesModifierKey } from '../../../Utils/modifierKey.js'
 import { isBrushHandle } from '../brush/brush.js'
 import type { PlotContext, PluginDefinition } from '../plugin-definition.js'
@@ -12,15 +11,12 @@ import {
   pan as createPanHandle,
   type PanOptions,
 } from './pan.js'
-import { isValidScaleDomain } from '../../scales/scale-domain.js'
 import { touchActionFor } from '../../interaction/gesture-modes.js'
-
-type Axis = 'x' | 'y'
+import { continuousScales, panScale } from '../../interaction/scale-gestures.js'
+import { claimTouchAction } from '../../interaction/touch-action.js'
 
 function installPan(handle: PanHandle, context: PlotContext) {
-  const originalTouchAction = context.element.style.getPropertyValue('touch-action')
-  const originalTouchActionPriority = context.element.style.getPropertyPriority('touch-action')
-  let appliedTouchAction = ''
+  const touchAction = claimTouchAction(context.element, 'pan')
   let active:
     | {
         pointerId: number
@@ -32,8 +28,7 @@ function installPan(handle: PanHandle, context: PlotContext) {
 
   function updateTouchAction(mode: PanMode) {
     if (context.suspended.get()) return
-    appliedTouchAction = touchActionFor(mode)
-    context.element.style.setProperty('touch-action', appliedTouchAction)
+    touchAction.set(touchActionFor(mode))
   }
 
   updateTouchAction(handle.options.get().resolved.mode)
@@ -41,19 +36,7 @@ function installPan(handle: PanHandle, context: PlotContext) {
     reactive.effect(() => updateTouchAction(handle.options.get().resolved.mode)),
   )
 
-  function selectedScales(mode: PanMode) {
-    return Object.entries(context.scales).flatMap(([name, binding]) => {
-      const orientation = context.direction(name)
-      if (
-        (orientation !== 'x' && orientation !== 'y') ||
-        !mode.includes(orientation) ||
-        binding.scale.kind === 'band'
-      ) {
-        return []
-      }
-      return [{ binding, orientation }]
-    })
-  }
+  const selectedScales = (mode: PanMode) => continuousScales(context, new Set(mode))
 
   function finish(event?: PointerEvent) {
     if (!active || (event && event.pointerId !== active.pointerId)) return
@@ -104,7 +87,8 @@ function installPan(handle: PanHandle, context: PlotContext) {
     active = { ...previous, x: position.svgX, y: position.svgY }
     const config = handle.options.get().resolved
     for (const { binding, orientation } of selectedScales(config.mode)) {
-      panScale(binding, orientation, previous, position.svgX, position.svgY)
+      if (orientation === 'x') panScale(binding, previous.x, position.svgX)
+      else panScale(binding, previous.y, position.svgY)
     }
     event.preventDefault()
   })
@@ -115,38 +99,9 @@ function installPan(handle: PanHandle, context: PlotContext) {
   return {
     destroy() {
       finish()
-      if (context.element.style.getPropertyValue('touch-action') !== appliedTouchAction) return
-      if (originalTouchAction) {
-        context.element.style.setProperty(
-          'touch-action',
-          originalTouchAction,
-          originalTouchActionPriority,
-        )
-      } else {
-        context.element.style.removeProperty('touch-action')
-      }
+      touchAction.release()
     },
   }
-}
-
-function panScale(
-  binding: ScaleBinding,
-  orientation: Axis,
-  previous: { x: number; y: number },
-  nextX: number,
-  nextY: number,
-) {
-  const pixel = orientation === 'x' ? 'x' : 'y'
-  const previousPixel = previous[pixel]
-  const nextPixel = orientation === 'x' ? nextX : nextY
-  const before = binding.invert(previousPixel)
-  const after = binding.invert(nextPixel)
-  const domain = binding.scale.domain.get()
-  const shiftDomain = (value: number) =>
-    binding.scale.kind === 'log' ? value * (before / after) : value + before - after
-  const nextDomain = domain.map((value) => shiftDomain(Number(value)))
-  if (!isValidScaleDomain(binding.scale.kind, nextDomain)) return
-  withSource('pan', () => binding.scale.update({ domain: nextDomain }))
 }
 
 export const panDefinition: PluginDefinition<PanHandle> = {

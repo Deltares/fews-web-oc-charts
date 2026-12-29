@@ -12,6 +12,7 @@ import type { LegendHandle } from './legend/legend-plugin.js'
 import type { CrossSectionSelectHandle } from './cross-section-select/cross-section-select.js'
 import type { CurrentTimeHandle } from './current-time/current-time.js'
 import type { TimeMarkersHandle } from './time-markers/time-markers.js'
+import type { TouchGesturesHandle } from './touch-gestures/touch-gestures.js'
 
 export type PlotPlugin =
   | ZoomHandle
@@ -24,6 +25,7 @@ export type PlotPlugin =
   | CrossSectionSelectHandle
   | CurrentTimeHandle
   | TimeMarkersHandle
+  | TouchGesturesHandle
 
 const pluginNames = [
   'zoom',
@@ -36,6 +38,7 @@ const pluginNames = [
   'crossSectionSelect',
   'currentTime',
   'timeMarkers',
+  'touchGestures',
 ]
 
 const names = pluginNames.map((name) => `${name}()`)
@@ -174,6 +177,14 @@ export function createPluginHost(
   function install(plugin: PlotPlugin): MountedPlugin {
     const scope = parentScope.createScope()
     const releases = new Set<() => void>()
+    /** Stops with the plugin, unless the plugin does so earlier. */
+    const owned = (stop: () => void) => {
+      const release = () => {
+        if (releases.delete(release)) stop()
+      }
+      releases.add(release)
+      return release
+    }
     const context: PlotContext = {
       owner: shared.owner,
       element: shared.element,
@@ -182,14 +193,7 @@ export function createPluginHost(
       size: shared.size,
       regions: shared.regions,
       pointer: shared.pointer,
-      onPointer(listener) {
-        const stop = shared.onPointer(listener)
-        const release = () => {
-          if (releases.delete(release)) stop()
-        }
-        releases.add(release)
-        return release
-      },
+      onPointer: (listener) => owned(shared.onPointer(listener)),
       legend: shared.legend,
       theme: shared.theme,
       suspended: shared.suspended,
@@ -210,14 +214,11 @@ export function createPluginHost(
       },
       direction: (name) => shared.direction(name),
       locate: (event) => shared.locate(event),
-      on(type, handler) {
-        const stop = shared.on(type, handler)
-        const release = () => {
-          if (releases.delete(release)) stop()
-        }
-        releases.add(release)
-        return release
-      },
+      on: (type, handler) => owned(shared.on(type, handler)),
+      valuesAt: (svgX, svgY) => shared.valuesAt(svgX, svgY),
+      claimTouch: (owner) => owned(shared.claimTouch(owner)),
+      pin: (pin) => shared.pin(pin),
+      unpin: () => shared.unpin(),
     }
     const before = new Set(shared.element.children)
     try {

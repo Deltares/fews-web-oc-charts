@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>v5: touch gestures</title>
+    <link rel="stylesheet" href="./v5-touch.css" />
+  </head>
+  <body>
+    <nav aria-label="Examples">
+      <a href="/">All examples</a>
+      <a href="../v5-zoom/">Interactive zoom</a>
+      <a href="../v5-crosshair/">Crosshair</a>
+    </nav>
+    <h1>v5: touch gestures</h1>
+    <p>
+      Tap or drag sideways in a plot to read its values, drag along the axis to move, and use two
+      fingers to zoom. Up and down scrolls the page. A mouse works as in the other examples: hover
+      to read, drag a box to zoom, double-click to reset.
+    </p>
+    <div class="readout">
+      <output id="readout"></output>
+      <button id="clear" type="button" hidden>Remove line</button>
+      <button id="reset" type="button" hidden>Reset zoom</button>
+    </div>
+    <figure>
+      <div id="discharge" class="plot-host touch-host"></div>
+      <div id="level" class="plot-host touch-host"></div>
+      <figcaption>Two linked charts have one reading line and one time axis.</figcaption>
+    </figure>
+    <label for="touch-tooltip">
+      <input id="touch-tooltip" type="checkbox" />
+      Show the tooltip for touch too
+    </label>
+    <figure>
+      <div id="profile" class="plot-host"></div>
+      <figcaption>
+        A vertical profile: up and down reads, the left axis moves, sideways scrolls the page.
+      </figcaption>
+    </figure>
+    <output id="profile-readout"></output>
+    <h2>Public API</h2>
+    <pre><code>const gestures = touchGestures({ axis: 'x' })
+const plot = createPlot(host, { scales, axes, marks,
+  plugins: [zoom({ mode: 'auto' }), crosshair({ mode: 'x' }), gestures] })
+plot.subscribe(plot.pointer, ({ x, inside, pinned }) =&gt; showValues(x.get('t')))
+gestures.setValue(Date.UTC(2026, 0, 2)) // undefined removes the line</code></pre>
+    <script type="module" src="./v5-touch.ts"></script>
+  </body>
+</html>

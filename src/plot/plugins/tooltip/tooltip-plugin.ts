@@ -229,16 +229,34 @@ function installTooltip(handle: TooltipHandle, context: PlotContext) {
     check(handle.options.get().resolved),
   )
 
+  // The tooltip has a place in the window, so it would come loose from a line that stays.
+  const hideOnScroll = ({ target }: Event) => {
+    if (!context.pointer.get().pinned) return
+    if (!(target instanceof Node) || !target.contains(context.element)) return
+    element.style.visibility = 'hidden'
+    element.setAttribute('aria-hidden', 'true')
+  }
+  window.addEventListener('scroll', hideOnScroll, { capture: true, passive: true })
+
+  function remove() {
+    stopValidation()
+    window.removeEventListener('scroll', hideOnScroll, { capture: true })
+    element.remove()
+    removeTooltipDescription(context.element, element.id)
+  }
+
   try {
     context.scope.run(() =>
       reactive.effect(() => {
         if (context.suspended.get()) return
+        const options = handle.options.get().resolved
+        const pointer = context.pointer.get()
         const model = computeTooltipModel(
-          handle.options.get().resolved,
+          options,
           context,
           {
             marks: context.options.get().resolved.marks,
-            pointer: context.pointer.get(),
+            pointer: pointer.pinned && !options.pinned ? { ...pointer, inside: false } : pointer,
             region: context.regions.get().plot,
           },
           () => (pathContext ??= document.createElement('canvas').getContext('2d') ?? undefined),
@@ -247,18 +265,12 @@ function installTooltip(handle: TooltipHandle, context: PlotContext) {
       }),
     )
   } catch (error) {
-    stopValidation()
-    element.remove()
-    removeTooltipDescription(context.element, element.id)
+    remove()
     throw error
   }
 
   return {
-    destroy() {
-      stopValidation()
-      element.remove()
-      removeTooltipDescription(context.element, element.id)
-    },
+    destroy: remove,
   }
 }
 

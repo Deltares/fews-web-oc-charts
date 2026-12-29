@@ -1,7 +1,7 @@
 import type { OptionStateSnapshot } from '../../core/options.js'
 import type { ReactiveScope, ReadonlySignal } from '../../core/reactive.js'
 import type { PlotLayout, Size } from '../../layout/layout.js'
-import type { ScaleBinding, ScaleHandle } from '../../scales/scale.js'
+import type { ScaleBinding, ScaleHandle, ScaleValue } from '../../scales/scale.js'
 import type { PlotOptions } from '../create-plot.js'
 import type { CoordinateSystem, Orientation } from '../marks/mark-definition.js'
 import type {
@@ -9,6 +9,8 @@ import type {
   GestureType,
   PlotPointer,
   PlotPosition,
+  PointerPin,
+  TouchOwner,
 } from '../interaction/pointer-hub.js'
 import type { LegendModel } from './legend/legend.js'
 import type { CrosshairHandle } from './crosshair/crosshair.js'
@@ -40,6 +42,14 @@ export interface PlotContext {
   locate(event: { readonly clientX: number; readonly clientY: number }): PlotPosition | undefined
   /** Registers a gesture handler that is released automatically with the plugin. */
   on<K extends GestureType>(type: K, handler: GestureHandler<K>): () => void
+  /** The values of all scales at an SVG position. */
+  valuesAt(svgX: number, svgY: number): ReadonlyMap<string, ScaleValue>
+  /** Handles touch in place of the other plugins; released automatically with the plugin. */
+  claimTouch(owner: TouchOwner): () => void
+  /** Keeps a place inspected, as if the pointer were there. */
+  pin(pin: PointerPin | undefined): void
+  /** Reports that something else took the place of the pin. */
+  unpin(): void
 }
 
 export interface PluginValidationContext {

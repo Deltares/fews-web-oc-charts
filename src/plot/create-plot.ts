@@ -503,6 +503,10 @@ function createPlotInternal(
       direction(options.get().resolved, name, undefined, undefined, coordinateSystem),
     locate: (event) => pointerHub.locate(event),
     on: (type, handler) => pointerHub.on(type, handler),
+    valuesAt: (svgX, svgY) => pointerHub.valuesAt(svgX, svgY),
+    claimTouch: (owner) => pointerHub.claimTouch(owner),
+    pin: (pin) => pointerHub.pin(pin),
+    unpin: () => pointerHub.unpin(),
   })
   const plotListeners = new Map<keyof PlotEventMap, Set<(detail: unknown) => void>>()
   let previousLegendEntries = reactive.untracked(() => legend.entries.get())

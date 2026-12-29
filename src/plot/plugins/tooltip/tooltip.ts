@@ -253,6 +253,11 @@ export interface TooltipOptions {
    * details in a grid, so tabular figures line up. Default: 'inline'.
    */
   layout: TooltipLayout
+  /**
+   * Whether to show it at a pinned line of `touchGestures()` too, where a finger can cover it.
+   * Default: true.
+   */
+  pinned: boolean
   /** Follows this installed crosshair and omits coordinates already shown by its callouts. */
   crosshair?: CrosshairHandle
 }
@@ -286,6 +291,7 @@ const optionKeys = [
   'maxRows',
   'formatMore',
   'layout',
+  'pinned',
 ]
 
 function validateMarks(marks: readonly TooltipMark[] | undefined) {
@@ -379,6 +385,7 @@ function validateFormatting(options: Readonly<TooltipOptions>) {
   if (typeof options.coordinateLabels !== 'boolean') {
     throw new TypeError('tooltip.coordinateLabels must be boolean.')
   }
+  if (typeof options.pinned !== 'boolean') throw new TypeError('tooltip.pinned must be boolean.')
   validateLayout(options)
   validateRows(options)
   if (options.bounds !== undefined && !['always', 'stacked', 'never'].includes(options.bounds)) {
@@ -427,6 +434,7 @@ export function tooltip(initial: OptionPatch<TooltipOptions> = {}): TooltipHandl
       maxRows: undefined,
       formatMore: undefined,
       layout: 'inline',
+      pinned: true,
     }),
     validate(options) {
       validateFormatting(options)

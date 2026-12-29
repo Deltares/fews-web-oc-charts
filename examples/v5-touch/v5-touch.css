@@ -1,0 +1,11 @@
+.touch-host {
+  height: 220px;
+}
+
+.readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  min-height: 48px;
+}

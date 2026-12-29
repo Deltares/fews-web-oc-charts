@@ -98,6 +98,12 @@ export type {
   CurrentTimeOptions,
 } from './plot/plugins/current-time/current-time.js'
 export type { TimeMarkStyle } from './plot/plugins/plain-time-label.js'
+export { touchGestures } from './plot/plugins/touch-gestures/touch-gestures-plugin.js'
+export type {
+  TouchGesturesAxis,
+  TouchGesturesHandle,
+  TouchGesturesOptions,
+} from './plot/plugins/touch-gestures/touch-gestures.js'
 export { timeMarkers } from './plot/plugins/time-markers/time-markers-plugin.js'
 export type {
   TimeMarker,

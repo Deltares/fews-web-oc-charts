@@ -1,7 +1,6 @@
 import { registerPlugin } from '../plugins.js'
 import type { OptionPatch } from '../../../core/options.js'
 import {
-  pauseScaleAutoscale,
   scaleStatus,
   type ScaleBinding,
   type ScaleHandle,
@@ -23,6 +22,8 @@ import { isBrushHandle } from '../brush/brush.js'
 import { clamp, orderedBounds } from '../brush/brush-selection.js'
 import { isPanHandle } from '../pan/pan.js'
 import { dragMode, touchActionFor } from '../../interaction/gesture-modes.js'
+import { continuousScales, onPinch, zoomScales } from '../../interaction/scale-gestures.js'
+import { claimTouchAction } from '../../interaction/touch-action.js'
 
 const autoModeThreshold = 25
 type ZoomSelectionMode = Exclude<ZoomOptions['mode'], 'auto'>
@@ -74,9 +75,7 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
       }
     | undefined
   let captured = false
-  const originalTouchAction = context.element.style.getPropertyValue('touch-action')
-  const originalTouchPriority = context.element.style.getPropertyPriority('touch-action')
-  let appliedTouchAction: string | undefined
+  const touchAction = claimTouchAction(context.element, 'zoom')
 
   function hideSelection() {
     selection.setAttribute('display', 'none')
@@ -99,27 +98,17 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
       const config = handle.options.get().resolved
       const suspended = context.suspended.get()
       context.regions.get()
-      const plugins = context.options.get().resolved.plugins
+      context.options.get()
       if (active) finish()
-      if (suspended || plugins.some(isPanHandle)) return
-      appliedTouchAction = touchActionFor(config.mode)
-      context.element.style.setProperty('touch-action', appliedTouchAction)
+      if (!suspended) touchAction.set(touchActionFor(config.mode))
     }),
   )
 
-  function zoomableScales(axes: ReadonlySet<'x' | 'y'>) {
-    return Object.entries(context.scales).flatMap(([name, binding]) => {
-      const orientation = context.direction(name)
-      if (
-        (orientation !== 'x' && orientation !== 'y') ||
-        !axes.has(orientation) ||
-        binding.scale.kind === 'band'
-      ) {
-        return []
-      }
-      return [{ name, binding, orientation }]
-    })
-  }
+  const zoomableScales = (axes: ReadonlySet<'x' | 'y'>) => continuousScales(context, axes)
+
+  const stopPinches = onPinch(context.element, () => {
+    toggled = false
+  })
 
   function dragBounds(event: PointerEvent) {
     hideSelection()
@@ -245,19 +234,10 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
       const domain = [Math.min(first, second), Math.max(first, second)]
       return isValidScaleDomain(binding.scale.kind, domain) ? [{ binding, domain }] : []
     })
-    withSource('zoom', () => {
-      if (changes.length) {
-        const inactiveAxes = new Set<'x' | 'y'>()
-        if (!axes.has('x')) inactiveAxes.add('x')
-        if (!axes.has('y')) inactiveAxes.add('y')
-        const causes = changes.map(({ binding }) => binding.scale)
-        const others = zoomableScales(inactiveAxes).map(({ binding }) => binding.scale)
-        for (const scale of others) pauseScaleAutoscale(scale, causes)
-        for (const { binding, domain } of changes) binding.scale.update({ domain })
-        // A box over the whole range zooms nothing.
-        for (const scale of others) scaleStatus(scale).releaseAfterZoom()
-      }
-    })
+    const inactiveAxes = new Set<'x' | 'y'>()
+    if (!axes.has('x')) inactiveAxes.add('x')
+    if (!axes.has('y')) inactiveAxes.add('y')
+    zoomScales(changes, zoomableScales(inactiveAxes))
     if (changes.length) toggled = false
     event.preventDefault()
   })
@@ -382,21 +362,9 @@ function installZoom(handle: ZoomHandle, context: PlotContext) {
     destroy() {
       finish()
       disconnect()
+      stopPinches()
       layer.remove()
-      if (
-        appliedTouchAction === undefined ||
-        context.element.style.getPropertyValue('touch-action') !== appliedTouchAction
-      )
-        return
-      if (originalTouchAction) {
-        context.element.style.setProperty(
-          'touch-action',
-          originalTouchAction,
-          originalTouchPriority,
-        )
-      } else {
-        context.element.style.removeProperty('touch-action')
-      }
+      touchAction.release()
     },
   }
 }

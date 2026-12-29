@@ -43,7 +43,12 @@ describe('shared domain pointer state and projection', () => {
     publishSharedPointer(pointer, first, [])
     expect(pointer.state.get()).toBe(state)
     releaseSharedPointer(pointer, second)
-    expect(pointer.state.get()).toEqual({ active: false, source: undefined, values: [] })
+    expect(pointer.state.get()).toEqual({
+      active: false,
+      pinned: false,
+      source: undefined,
+      values: [],
+    })
     const version = pointer.state.version
     releaseSharedPointer(pointer, second)
     expect(pointer.state.version).toBe(version)
