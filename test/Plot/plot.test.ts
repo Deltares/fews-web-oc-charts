@@ -1114,7 +1114,7 @@ describe('createPlot named scales', () => {
     const interaction = zoom()
     const current = plot(host(), { scales: { x: linearScale({ domain: [0, 1] }) } })
     expect(() => current.update({ plugins: [{} as never] })).toThrow(
-      'plot.plugins accepts zoom(), pan(), brush(), crosshair(), tooltip(), highlight(), legend(), crossSectionSelect(), currentTime() or timeMarkers() plugins only.',
+      'plot.plugins accepts zoom(), pan(), brush(), crosshair(), tooltip(), highlight(), legend(), crossSectionSelect(), currentTime(), timeMarkers() or touchGestures() plugins only.',
     )
     expect(() => current.update({ plugins: [interaction, interaction] })).toThrow(
       'Duplicate plugin handle in plot.plugins.',

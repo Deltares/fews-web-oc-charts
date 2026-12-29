@@ -652,7 +652,7 @@ function selectItems(
 
 interface TooltipState {
   readonly marks: readonly object[]
-  readonly pointer: PlotPointer
+  readonly pointer: Omit<PlotPointer, 'pinned'>
   readonly region: Readonly<Region>
 }
 

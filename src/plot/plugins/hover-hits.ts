@@ -72,7 +72,7 @@ export interface HoverOptions {
 
 export interface HoverState {
   readonly marks: readonly object[]
-  readonly pointer: PlotPointer
+  readonly pointer: Omit<PlotPointer, 'pinned'>
   readonly region: Readonly<Region>
 }
 

@@ -11,7 +11,31 @@ export interface PlotPointer {
   readonly px: number
   readonly py: number
   readonly x: ReadonlyMap<string, ScaleValue>
+  /** Whether there is something to inspect: the pointer, or a pinned line that is in view. */
   readonly inside: boolean
+  /**
+   * Whether this is the reading line of `touchGestures()`, instead of a hovering mouse or pen. It
+   * stays at its value while the scales change, with `inside: false` while it is out of view.
+   */
+  readonly pinned: boolean
+}
+
+/** A place in the plot, with the exact value of one of its scales, that stays inspected. */
+export interface PointerPin {
+  readonly svgX: number
+  readonly svgY: number
+  readonly scale: string
+  readonly value: ScaleValue
+  readonly inside: boolean
+}
+
+/** Handles the touch events of a plot in place of its other gestures and its hover feedback. */
+export interface TouchOwner {
+  /** Whether it handles a new touch, or leaves it to e.g. the handle of another plugin. */
+  accepts(event: PointerEvent): boolean
+  handle(event: PointerEvent): void
+  /** Called when a mouse, a pen or a linked plot takes the place of the pin. */
+  unpinned(): void
 }
 
 /** A client position mapped into SVG and plot-region coordinates. */
@@ -53,10 +77,24 @@ export interface PointerHub {
   locate(event: { readonly clientX: number; readonly clientY: number }): PlotPosition | undefined
   /** Registers a gesture handler; the element listener exists only while handlers do. */
   on<K extends GestureType>(type: K, handler: GestureHandler<K>): () => void
+  /** The values of all scales at an SVG position. */
+  valuesAt(svgX: number, svgY: number): Map<string, ScaleValue>
+  /** Sends all touch events to one owner, except for touches that it doesn't accept. */
+  claimTouch(owner: TouchOwner): () => void
+  /** Keeps a place inspected until it is replaced or, with undefined, removed. */
+  pin(pin: PointerPin | undefined): void
+  /** Lets the owner of touch know that its pin was replaced. */
+  unpin(): void
   dispose(): void
 }
 
-const outside: PlotPointer = Object.freeze({ px: 0, py: 0, x: new Map(), inside: false })
+const outside: PlotPointer = Object.freeze({
+  px: 0,
+  py: 0,
+  x: new Map(),
+  inside: false,
+  pinned: false,
+})
 
 export function createPointerHub(context: PointerHubContext): PointerHub {
   const { element, coordinateSystem, size, regions, scales, options } = context
@@ -68,6 +106,12 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
   let pending: { clientX: number; clientY: number; entered: boolean } | undefined
   let pressed = false
   let disposed = false
+  let touchOwner: TouchOwner | undefined
+  /** Whether the owner of touch handles the fingers that are down now. */
+  let ownsTouch = false
+  let lastPressType: string | undefined
+
+  const pinned = () => reactive.untracked(() => pointer.get().pinned)
 
   function locate(event: { readonly clientX: number; readonly clientY: number }) {
     const rect = element.getBoundingClientRect()
@@ -84,37 +128,44 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
     return Object.freeze({ svgX, svgY, plotX, plotY, inside })
   }
 
+  function valuesAt(svgX: number, svgY: number) {
+    const current = options()
+    const region = regions.get().plot
+    return coordinateAdapter(coordinateSystem).invertPointer({
+      svgX,
+      svgY,
+      plotX: svgX - region.x,
+      plotY: svgY - region.y,
+      region,
+      scales: scales(),
+      skew: current.skewT?.skew,
+      direction: (name) => direction(current, name, undefined, undefined, coordinateSystem),
+    })
+  }
+
+  function send(next: PlotPointer) {
+    pointer.set(next)
+    for (const listener of pointerConsumers) listener(next)
+  }
+
   function publish() {
     frame = undefined
     const next = pending
     pending = undefined
     if (!next || disposed) return
     const position = locate(next)
+    const inside = !!position && next.entered && position.inside && !pressed
+    const replacesPin = pinned()
+    // A pinned line stays until something else is inspected.
+    if (replacesPin && !inside) return
     if (!position) {
-      pointer.set(outside)
-      for (const listener of pointerConsumers) listener(outside)
+      send(outside)
       return
     }
-    const current = options()
-    const values = coordinateAdapter(coordinateSystem).invertPointer({
-      svgX: position.svgX,
-      svgY: position.svgY,
-      plotX: position.plotX,
-      plotY: position.plotY,
-      region: regions.get().plot,
-      scales: scales(),
-      skew: current.skewT?.skew,
-      direction: (name) => direction(current, name, undefined, undefined, coordinateSystem),
-    })
-    pointer.set(
-      Object.freeze({
-        px: position.plotX,
-        py: position.plotY,
-        x: values,
-        inside: next.entered && position.inside && !pressed,
-      }),
-    )
-    for (const listener of pointerConsumers) listener(pointer.get())
+    const { svgX, svgY, plotX, plotY } = position
+    const x = valuesAt(svgX, svgY)
+    send(Object.freeze({ px: plotX, py: plotY, x, inside, pinned: false }))
+    if (replacesPin) touchOwner?.unpinned()
   }
 
   function queue(event: PointerEvent, entered: boolean) {
@@ -132,7 +183,10 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
   }
 
   const pointerListeners = {
-    pointerenter: (event: PointerEvent) => queue(event, true),
+    // Scrolling the page can move the plot under a mouse that lies still.
+    pointerenter: (event: PointerEvent) => {
+      if (!pinned()) queue(event, true)
+    },
     pointermove: (event: PointerEvent) => queue(event, true),
     pointerdown: (event: PointerEvent) => {
       if (event.isPrimary) pressed = true
@@ -143,8 +197,29 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
     pointerleave: (event: PointerEvent) => release(event, false),
     pointercancel: (event: PointerEvent) => release(event, false),
   }
-  for (const [type, listener] of Object.entries(pointerListeners)) {
-    element.addEventListener(type as keyof typeof pointerListeners, listener)
+
+  /** Registered before all gestures, so it decides first who handles a touch. */
+  function receive(event: PointerEvent) {
+    const type = event.type as keyof typeof pointerListeners
+    if (type === 'pointerdown') lastPressType = event.pointerType
+    if (!touchOwner || event.pointerType !== 'touch') {
+      pointerListeners[type](event)
+      return
+    }
+    if (type === 'pointerdown' && event.isPrimary) ownsTouch = touchOwner.accepts(event)
+    if (!ownsTouch) return
+    pending = undefined
+    touchOwner.handle(event)
+  }
+  const pointerTypes = Object.keys(pointerListeners) as (keyof typeof pointerListeners)[]
+  for (const type of pointerTypes) element.addEventListener(type, receive)
+
+  /** Whether an event belongs to the owner of touch, and not to the other gestures. */
+  function isOwnTouch(event: Event) {
+    if (!touchOwner) return false
+    // Two quick taps read two values; this event has no pointer type itself.
+    if (event.type === 'dblclick') return lastPressType === 'touch'
+    return ownsTouch && event instanceof PointerEvent && event.pointerType === 'touch'
   }
 
   function detachGesture(type: GestureType) {
@@ -169,6 +244,7 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
       if (!handlers) {
         const registered = new Set<(event: Event) => void>()
         const listener = (event: Event) => {
+          if (isOwnTouch(event)) return
           const handlers = [...registered]
           for (const registeredHandler of handlers) registeredHandler(event)
         }
@@ -184,12 +260,39 @@ export function createPointerHub(context: PointerHubContext): PointerHub {
         detachGesture(type)
       }
     },
+    valuesAt,
+    claimTouch(owner) {
+      touchOwner = owner
+      ownsTouch = false
+      return () => {
+        if (touchOwner !== owner) return
+        touchOwner = undefined
+        if (pinned()) send(outside)
+      }
+    },
+    pin(pin) {
+      if (disposed) return
+      if (!pin) {
+        if (pinned()) reactive.untracked(() => send(outside))
+        return
+      }
+      const region = regions.get().plot
+      const next = Object.freeze({
+        px: pin.svgX - region.x,
+        py: pin.svgY - region.y,
+        x: valuesAt(pin.svgX, pin.svgY).set(pin.scale, pin.value),
+        inside: pin.inside,
+        pinned: true,
+      })
+      reactive.untracked(() => send(next))
+    },
+    unpin() {
+      if (pinned()) touchOwner?.unpinned()
+    },
     dispose() {
       if (disposed) return
       disposed = true
-      for (const [type, listener] of Object.entries(pointerListeners)) {
-        element.removeEventListener(type as keyof typeof pointerListeners, listener)
-      }
+      for (const type of pointerTypes) element.removeEventListener(type, receive)
       const types = [...gestures.keys()]
       for (const type of types) detachGesture(type)
       if (frame !== undefined) cancelAnimationFrame(frame)

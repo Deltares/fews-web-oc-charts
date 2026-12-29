@@ -19,6 +19,8 @@ function getBrowserInstances(mode: string): BrowserInstanceConfig[] {
 
 export default defineConfig((configEnv) => {
   return {
+    // Found only while a test loads, it would reload the page in the middle of the run.
+    optimizeDeps: { include: ['vite-plus/test/browser'] },
     test: {
       api: 5174,
       browser: {

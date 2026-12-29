@@ -904,6 +904,77 @@ nothing. With `reset: 'initial'` it returns to the `domain` that the application
 double click differs there: it returns to the `domain` that the scale had when the plugin was
 installed, so it also undoes later domains from the application.
 
+## Reading, moving and zooming with a finger
+
+`touchGestures()` gives a finger its own gestures. It is a plugin, so a plot without it handles
+touch as before. Only touch changes, decided per event: on a laptop with a touch screen, the mouse
+and the pen keep `zoom()`, `pan()` and the hover of `crosshair()` and `tooltip()`.
+
+```ts
+const gestures = touchGestures({ axis: 'x' }) // 'y' for e.g. a vertical profile
+const plot = createPlot(element, {
+  scales: { time, level },
+  axes,
+  marks,
+  plugins: [zoom({ mode: 'auto' }), crosshair({ mode: 'x' }), gestures],
+})
+```
+
+| Gesture                              | What it does                                                                      |
+| ------------------------------------ | --------------------------------------------------------------------------------- |
+| Tap or sideways drag in a plot       | Places the reading line, which stays after lifting                                |
+| Tap in the chart but not in the plot | Removes the reading line                                                          |
+| Drag along the axis                  | Pans the scales along `axis`                                                      |
+| Two fingers                          | Zoom the scales along `axis` around their middle, and pan when they move together |
+| Up and down                          | Scrolls the page                                                                  |
+
+- The axis can be dragged from 16 px inside the plot to the end of its labels, over 44 px or more
+  when the chart has that room. An axis with `crossAt` does not count.
+- The reading line appears when the finger moves sideways or lifts, so scrolling the page does not
+  touch it. When the browser takes over a drag to scroll, the line goes back to where it was.
+- A second finger ends what the first one did. After one of two fingers lifts, the other does
+  nothing until it lifts too.
+- Two quick taps do not reset the zoom like a double click; use `reset()` of the zoom handle for a
+  button.
+- Changes have the sources `pan` and `zoom`. They count as zoomed, pause a live window and are
+  undone by a reset, like those of the mouse. Two fingers hold the range of the other axis like a
+  box zoom does. The options of `zoom()` and `pan()` do not matter for touch, nor do the plugins
+  have to be installed.
+- The handles of `brush()` and of a draggable `crossSectionSelect()` keep their own drag.
+- The plugin sets the CSS `touch-action` of the plot to `pan-y`, or to `pan-x` with `axis: 'y'`.
+
+### The reading line
+
+The line is the pointer of the plot, so `crosshair()`, `highlight()`, `tooltip()` and
+`plot.pointer` follow it like a mouse. `pinned` tells it apart from a mouse:
+
+```ts
+plot.subscribe(plot.pointer, ({ x, inside, pinned }) => {
+  showValues(inside ? x.get('time') : undefined, { keepOpen: pinned })
+})
+```
+
+It stays at its value when the scales move. While it is out of view, `inside` is false and `pinned`
+stays true. `value` of the handle has the value on the first scale along `axis`, and `setValue()`
+places the line or, with `undefined`, removes it:
+
+```ts
+plot.subscribe(gestures.value, (time) => {
+  closeButton.hidden = time === undefined
+})
+closeButton.addEventListener('click', () => gestures.setValue(undefined))
+gestures.setValue(Date.UTC(2026, 0, 2))
+```
+
+There is one line at a time: a mouse or pen that moves over the plot takes its place, and `value` is
+then undefined. Plots that are linked with `sharedPointer()` have one line together. Each plot has
+its own handle, whose `value` is only set in the plot where the line was placed; `state` of the
+shared pointer has the line for all of them, with `pinned` too. `setValue(undefined)` and a tap next
+to a plot remove it from any of them.
+
+A finger can cover the tooltip. `tooltip({ pinned: false })` shows it for a mouse or pen only, for an
+application that shows the values elsewhere. By default it is shown, until the page scrolls.
+
 ## Overview brushes bound to detail scales
 
 Use an explicit `targets` map to connect overview scale names to independent detail

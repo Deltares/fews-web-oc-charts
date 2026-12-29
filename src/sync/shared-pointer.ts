@@ -18,6 +18,8 @@ export interface SharedPointerValue {
 export interface SharedPointerState {
   readonly source: symbol | undefined
   readonly active: boolean
+  /** Whether the values are of a reading line of `touchGestures()`, not of a hovering mouse. */
+  readonly pinned: boolean
   readonly values: readonly SharedPointerValue[]
 }
 
@@ -29,6 +31,7 @@ export interface SharedPointer {
 const inactive: SharedPointerState = Object.freeze({
   source: undefined,
   active: false,
+  pinned: false,
   values: Object.freeze([]),
 })
 const states = new WeakMap<object, Signal<SharedPointerState>>()
@@ -62,6 +65,7 @@ export function publishSharedPointer(
   pointer: SharedPointer,
   source: symbol,
   values: readonly SharedPointerValue[],
+  pinned = false,
 ) {
   const state = states.get(pointer)!
   const previous = reactive.untracked(() => state.get())
@@ -71,10 +75,8 @@ export function publishSharedPointer(
   }
   if (
     previous.source === source &&
-    previous.values.length === values.length &&
-    previous.values.every(
-      (entry, index) => entry.scale === values[index].scale && entry.value === values[index].value,
-    )
+    previous.pinned === pinned &&
+    sameSharedValues(previous.values, values)
   ) {
     return
   }
@@ -82,6 +84,7 @@ export function publishSharedPointer(
     Object.freeze({
       source,
       active: true,
+      pinned,
       values: Object.freeze(values.map((entry) => Object.freeze({ ...entry }))),
     }),
   )
@@ -90,6 +93,24 @@ export function publishSharedPointer(
 export function releaseSharedPointer(pointer: SharedPointer, source: symbol) {
   const state = states.get(pointer)!
   if (reactive.untracked(() => state.get().source) === source) state.set(inactive)
+}
+
+export function sameSharedValues(
+  left: readonly SharedPointerValue[],
+  right: readonly SharedPointerValue[],
+) {
+  return (
+    left.length === right.length &&
+    left.every(
+      (entry, index) => entry.scale === right[index].scale && entry.value === right[index].value,
+    )
+  )
+}
+
+/** Removes a pinned line, whichever plot has set it. */
+export function clearSharedPin(pointer: SharedPointer) {
+  const state = states.get(pointer)!
+  if (reactive.untracked(() => state.get().pinned)) state.set(inactive)
 }
 
 /** The pixel for a shared value, if it is in the scale's domain and inside the region. */

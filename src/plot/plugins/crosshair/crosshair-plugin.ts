@@ -13,6 +13,7 @@ import {
 } from './crosshair.js'
 import type { ScaleHandle } from '../../../scales/scale.js'
 import type { Orientation } from '../../marks/mark-definition.js'
+import type { PlotPointer } from '../../interaction/pointer-hub.js'
 import { displayInspectionValue } from '../../interaction/inspection.js'
 import { svgElement } from '../../rendering/svg.js'
 import { barLayers, isBarMark } from '../../marks/bar/bar.js'
@@ -21,7 +22,9 @@ import { histogramBar, isHistogramMark } from '../../marks/histogram/histogram.j
 import {
   publishSharedPointer,
   releaseSharedPointer,
+  sameSharedValues,
   type SharedPointer,
+  type SharedPointerValue,
 } from '../../../sync/shared-pointer.js'
 import { applyFont } from '../../../theme/theme.js'
 import { plotLabelBoxes, type LabelBox } from '../label-boxes.js'
@@ -157,6 +160,8 @@ function installCrosshair(handle: CrosshairHandle, context: PlotContext) {
 
   const source = Symbol('crosshair pointer source')
   let shared: SharedPointer | undefined
+  /** The values of the pinned line of this plot, as it shares them. */
+  let pinnedValues: readonly SharedPointerValue[] = []
   let bindings: { name: string; scale: ScaleHandle; direction: string }[] = []
   let disconnect = () => {}
   context.scope.run(() => {
@@ -188,26 +193,40 @@ function installCrosshair(handle: CrosshairHandle, context: PlotContext) {
         disconnect = () => {}
         return
       }
-      const stop = context.onPointer((pointer) => {
+      const publish = (pointer: PlotPointer) => {
         if (handle.options.get().resolved.pointer !== next) return
         const currentScales = context.options.get().resolved.scales
-        const values = pointer.inside
-          ? entries.flatMap(({ name, scale, direction }) => {
-              const value = pointer.x.get(name)
-              return currentScales[name] === scale &&
-                context.direction(name) === direction &&
-                next.by.includes(direction) &&
-                value !== undefined
-                ? [{ scale, value }]
-                : []
-            })
-          : []
-        publishSharedPointer(next, source, values)
-      })
+        // A pinned line keeps its place while it is out of view.
+        const values =
+          pointer.inside || pointer.pinned
+            ? entries.flatMap(({ name, scale, direction }) => {
+                const value = pointer.x.get(name)
+                return currentScales[name] === scale &&
+                  context.direction(name) === direction &&
+                  next.by.includes(direction) &&
+                  value !== undefined
+                  ? [{ scale, value }]
+                  : []
+              })
+            : []
+        pinnedValues = pointer.pinned ? values : []
+        publishSharedPointer(next, source, values, pointer.pinned)
+      }
+      const stop = context.onPointer(publish)
+      const current = reactive.untracked(() => context.pointer.get())
+      if (current.pinned) reactive.untracked(() => publish(current))
       disconnect = () => {
         stop()
         releaseSharedPointer(next, source)
       }
+    })
+    // Linked plots have one line together: another pointer, or its removal, ends the pin here.
+    reactive.effect(() => {
+      const state = handle.options.get().resolved.pointer?.state.get()
+      if (!state || state.source === source || !pinnedValues.length) return
+      if (state.pinned && sameSharedValues(state.values, pinnedValues)) return
+      pinnedValues = []
+      context.unpin()
     })
   })
 
