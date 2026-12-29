@@ -232,7 +232,7 @@ export type {
   TableOptions,
 } from './data-store/table.js'
 export { bar } from './plot/marks/bar/bar-mark.js'
-export type { BarMark, BarOptions, BarLayer } from './plot/marks/bar/bar.js'
+export type { BarMark, BarOptions, BarLayer, BarSymbol } from './plot/marks/bar/bar.js'
 export { histogram } from './plot/marks/histogram/histogram-mark.js'
 export type {
   HistogramMark,

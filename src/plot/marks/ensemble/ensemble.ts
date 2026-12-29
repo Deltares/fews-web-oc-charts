@@ -34,6 +34,8 @@ export interface EnsembleMembersOptions extends EnsemblePartVisibility {
   width?: number
   /** Stroke opacity of each member line. */
   opacity?: number
+  /** Dash pattern of each member line, such as `'4 3'`, like `line.strokeDasharray`. */
+  strokeDasharray?: string
   /** Draws only the first `max` members. */
   max?: number
 }
@@ -176,7 +178,8 @@ function validateOptions(options: Readonly<EnsembleOptions>, data: EnsembleStore
   if (!ensembleCurves.includes(options.curve))
     throw new Error('ensemble.curve must be linear, step-before, step-after or step.')
   const lineKeys = ['stroke', 'width', 'strokeDasharray', 'halo']
-  if (validatePart(options.members, 'members', ['stroke', 'width', 'opacity', 'max'])) {
+  const memberKeys = ['stroke', 'width', 'opacity', 'strokeDasharray', 'max']
+  if (validatePart(options.members, 'members', memberKeys)) {
     const max = (options.members as EnsembleMembersOptions).max
     if (max !== undefined && (!Number.isSafeInteger(max) || max < 0))
       throw new RangeError('ensemble.members.max must be a nonnegative integer.')

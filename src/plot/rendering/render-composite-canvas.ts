@@ -67,12 +67,21 @@ export function styleCompositeCanvas(
   try {
     const styles = new Map<
       string,
-      { fill: string; stroke: string; opacity: number; width: number; strokeOpacity: number }
+      {
+        fill: string
+        stroke: string
+        opacity: number
+        width: number
+        strokeOpacity: number
+        dash: number[]
+      }
     >()
     for (const [id, layer] of layers) {
       const style = resolveCompositeStyle(layer, options, tokens)
       probe.setAttribute('fill', style.fill)
       probe.setAttribute('stroke', style.stroke)
+      const dasharray = layer.strokeDasharray ?? options.strokeDasharray
+      probe.setAttribute('stroke-dasharray', dasharray ?? 'none')
       const computed = getComputedStyle(probe)
       styles.set(id, {
         fill: computed.fill,
@@ -80,12 +89,13 @@ export function styleCompositeCanvas(
         opacity: style.opacity,
         width: style.strokeWidth,
         strokeOpacity: layer.strokeOpacity ?? options.strokeOpacity ?? 1,
+        dash: dasharray ? dashSegments(computed.strokeDasharray) : [],
       })
     }
     for (const shape of surface.shapes) {
       const style = styles.get(shape.layerId)
       if (!style) throw new Error('Missing composite layer for canvas geometry.')
-      const { fill, stroke, opacity, width, strokeOpacity } = style
+      const { fill, stroke, opacity, width, strokeOpacity, dash } = style
       if (fill !== 'none') {
         context.globalAlpha = opacity
         context.fillStyle = fill
@@ -95,6 +105,7 @@ export function styleCompositeCanvas(
         context.globalAlpha = strokeOpacity
         context.strokeStyle = stroke
         context.lineWidth = width
+        context.setLineDash(dash)
         context.stroke(shape.path)
       }
     }
@@ -102,6 +113,13 @@ export function styleCompositeCanvas(
     probe.remove()
   }
   return true
+}
+
+/** The pixel lengths of a computed `stroke-dasharray` such as `4px, 3px`. */
+function dashSegments(computed: string): number[] {
+  return computed === 'none'
+    ? []
+    : computed.split(/[\s,]+/).map((length) => Number.parseFloat(length))
 }
 
 export function watchCanvasPixelRatio(changed: () => void): () => void {

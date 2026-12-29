@@ -27,6 +27,7 @@ const rendererOption = required<HTMLSelectElement>('#renderer')
 const curveOption = required<HTMLSelectElement>('#curve')
 const maxMembersOption = required<HTMLInputElement>('#max-members')
 const controlOption = required<HTMLInputElement>('#control')
+const dashedOption = required<HTMLInputElement>('#dashed')
 const thresholdOption = required<HTMLInputElement>('#threshold')
 
 // The file stores one row per time step; the store takes one column per member.
@@ -208,6 +209,11 @@ rendererOption.addEventListener(
     }
     forecast.update({ renderer: rendererOption.value })
   },
+  events,
+)
+dashedOption.addEventListener(
+  'change',
+  () => forecast.update({ members: { strokeDasharray: dashedOption.checked ? '4 3' : undefined } }),
   events,
 )
 maxMembersOption.addEventListener(
