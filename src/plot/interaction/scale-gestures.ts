@@ -1,4 +1,4 @@
-import { withSource } from '../../core/runtime.js'
+import { withSource, type DomainChangeSource } from '../../core/runtime.js'
 import { pauseScaleAutoscale, scaleStatus, type ScaleBinding } from '../../scales/scale.js'
 import type { PlotContext } from '../plugins/plugin-definition.js'
 import { isValidScaleDomain } from '../scales/scale-domain.js'
@@ -64,16 +64,44 @@ export function pinchedDomain(binding: ScaleBinding, from: Pinch, to: Pinch) {
 }
 
 /**
- * Zooms scales as one gesture. The scales in `held` keep their domain for as long as that lasts,
- * instead of following the data that is left in view.
+ * Remembers scales before a gesture. The returned function undoes the gesture: `moved` get their
+ * domain back, and `held` are released if the gesture held them.
  */
-export function zoomScales(changes: readonly DomainChange[], held: readonly ContinuousScale[]) {
+export function saveScales(
+  source: DomainChangeSource,
+  moved: readonly ContinuousScale[],
+  held: readonly ContinuousScale[] = [],
+): () => void {
+  const restores = moved.map(({ binding }) => scaleStatus(binding.scale).save())
+  const free = held
+    .map(({ binding }) => scaleStatus(binding.scale))
+    .filter((status) => !status.held.get())
+  return () =>
+    withSource(source, () => {
+      for (const restore of restores) restore()
+      for (const status of free) status.release()
+    })
+}
+
+/**
+ * Zooms scales as one gesture. The scales in `held` keep their domain for as long as that lasts,
+ * instead of following the data that is left in view. With `exact`, for a gesture of many steps,
+ * the domains are not rounded or padded.
+ */
+export function zoomScales(
+  changes: readonly DomainChange[],
+  held: readonly ContinuousScale[],
+  { exact = false } = {},
+) {
   if (!changes.length) return
   withSource('zoom', () => {
     const causes = changes.map(({ binding }) => binding.scale)
     const others = held.map(({ binding }) => binding.scale)
     for (const scale of others) pauseScaleAutoscale(scale, causes)
-    for (const { binding, domain } of changes) binding.scale.update({ domain })
+    for (const { binding, domain } of changes) {
+      if (exact) scaleStatus(binding.scale).setExact(domain)
+      else binding.scale.update({ domain })
+    }
     // A zoom to the whole range zooms nothing.
     for (const scale of others) scaleStatus(scale).releaseAfterZoom()
   })

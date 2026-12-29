@@ -6,7 +6,7 @@ import {
 import type { ReadonlySignal } from '../../../core/reactive.js'
 import { optionSignal, reactive } from '../../../core/runtime.js'
 import { validateKeys } from '../../../core/validation.js'
-import type { ScaleValue } from '../../../scales/scale.js'
+import type { ScaleHandle, ScaleValue } from '../../../scales/scale.js'
 
 export type TouchGesturesAxis = 'x' | 'y'
 
@@ -36,12 +36,20 @@ export interface Reading {
   readonly across: number
 }
 
+/** A plot that uses a handle. */
+export interface TouchGesturesPlot {
+  /** Removes the line of a linked plot. */
+  clear(): void
+  /** The scale that the line is on. */
+  scale(): ScaleHandle | undefined
+}
+
 /** The side of a handle that the installed plugin uses. */
 export interface TouchGesturesState {
   readonly reading: ReadonlySignal<Reading | undefined>
   setReading(reading: Reading | undefined): void
-  /** Registers how a plot removes the line of a linked plot. */
-  onClear(clear: () => void): () => void
+  readonly plots: ReadonlySet<TouchGesturesPlot>
+  connect(plot: TouchGesturesPlot): () => void
 }
 
 const states = new WeakMap<object, TouchGesturesState>()
@@ -77,7 +85,7 @@ export function touchGestures(
     undefined,
     (left, right) => left?.value === right?.value && left?.across === right?.across,
   )
-  const clears = new Set<() => void>()
+  const plots = new Set<TouchGesturesPlot>()
   const handle: TouchGesturesHandle = Object.freeze({
     options: optionState.snapshot,
     value: reactive.register<ScaleValue | undefined>({
@@ -89,7 +97,7 @@ export function touchGestures(
     setValue(value: ScaleValue | undefined) {
       validateValue(value)
       reading.set(value === undefined ? undefined : Object.freeze({ value, across: 0.5 }))
-      if (value === undefined) for (const clear of clears) clear()
+      if (value === undefined) for (const plot of plots) plot.clear()
     },
     update(patch: OptionPatch<TouchGesturesOptions>) {
       validateKeys(patch, optionKeys, 'touchGestures')
@@ -102,10 +110,11 @@ export function touchGestures(
   states.set(handle, {
     reading,
     setReading: (next) => reading.set(next),
-    onClear(clear) {
-      clears.add(clear)
+    plots,
+    connect(plot) {
+      plots.add(plot)
       return () => {
-        clears.delete(clear)
+        plots.delete(plot)
       }
     },
   })

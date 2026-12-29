@@ -607,8 +607,8 @@ through domain updates, autoscaling, live-follow windows and projection. Setting
 `nice: true` opts into UTC calendar-based domain rounding. Converting endpoints to
 JavaScript `Date` objects truncates fractional milliseconds.
 
-A pan sets the domain exactly: `nice`, `padding`, `includeZero` and `symmetric` do not apply to it,
-because they would count again with every step of the drag. A reset, or a domain from the
+A pan, and a zoom with two fingers, set the domain exactly: `nice`, `padding`, `includeZero` and
+`symmetric` do not apply to it, because they would count again with every step of the gesture. A reset, or a domain from the
 application, applies them again.
 
 Continuous scale constructors (`linearScale`, `logScale`, `timeScale`, `degreesScale`,
@@ -933,11 +933,16 @@ const plot = createPlot(element, {
 | Up and down                          | Scrolls the page                                                                  |
 
 - The axis can be dragged from 16 px inside the plot to the end of its labels, over 44 px or more
-  when the chart has that room. An axis with `crossAt` does not count.
+  when the chart has that room. An axis with `crossAt` does not count. A chart without an axis in the
+  direction of `axis`, e.g. the upper one of two charts above one time axis, has no strip: there one
+  finger only reads, and two fingers move and zoom.
 - The reading line appears when the finger moves sideways or lifts, so scrolling the page does not
-  touch it. When the browser takes over a drag to scroll, the line goes back to where it was.
+  touch it. When the browser takes over a gesture to scroll, the line and the scales go back to where
+  they were.
 - A second finger ends what the first one did. After one of two fingers lifts, the other does
   nothing until it lifts too.
+- The zoom follows the distance of the fingers along `axis`. Fingers that spread across it zoom
+  nothing.
 - Two quick taps do not reset the zoom like a double click; use `reset()` of the zoom handle for a
   button.
 - Changes have the sources `pan` and `zoom`. They count as zoomed, pause a live window and are
@@ -971,10 +976,34 @@ gestures.setValue(Date.UTC(2026, 0, 2))
 ```
 
 There is one line at a time: a mouse or pen that moves over the plot takes its place, and `value` is
-then undefined. Plots that are linked with `sharedPointer()` have one line together. Each plot has
-its own handle, whose `value` is only set in the plot where the line was placed; `state` of the
-shared pointer has the line for all of them, with `pinned` too. `setValue(undefined)` and a tap next
-to a plot remove it from any of them.
+then undefined.
+
+Plots that are linked with `sharedPointer()` have one line together. Create one `touchGestures()` per
+plot: plots with their own scales cannot share a handle and a pointer, and the console warns when
+they do. `value` is only set in the plot where the line was placed, so an application that shows the
+values in its own legend reads `state` of the shared pointer, for a mouse and a finger alike:
+
+```ts
+const pointer = sharedPointer()
+const time = timeScale()
+const createLinked = (element: HTMLElement, marks: PlotMark[]) => {
+  const gestures = touchGestures()
+  const plugins = [crosshair({ mode: 'x', pointer }), tooltip({ pinned: false }), gestures]
+  return {
+    gestures,
+    plot: createPlot(element, { scales: { time, level: linearScale() }, marks, plugins }),
+  }
+}
+
+subscribe(pointer.state, ({ values, pinned }) => {
+  // Undefined when nothing is inspected: the legend then shows e.g. the latest values.
+  const inspected = values.find(({ scale }) => scale === time)?.value
+  updateLegend(inspected, { closable: pinned })
+})
+```
+
+The state keeps a pinned value that is out of view; compare it with `time.domain.get()` to leave it
+out. `setValue(undefined)` of any of the handles and a tap next to any of the plots remove the line.
 
 A finger can cover the tooltip. `tooltip({ pinned: false })` shows it for a mouse or pen only, for an
 application that shows the values elsewhere. By default it is shown, until the page scrolls.
