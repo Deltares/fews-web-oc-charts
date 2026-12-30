@@ -477,6 +477,20 @@ describe('aligned plots out of view', () => {
     observer.disconnect()
   })
 
+  test('draw a plot in view once for each new width', async () => {
+    const [first] = await alignedPlots()
+    const drawn: MutationRecord[] = []
+    const observer = new MutationObserver((records) => drawn.push(...records))
+    observer.observe(first.element, { attributeFilter: ['viewBox'] })
+    for (const width of [844, 390]) {
+      drawn.length = 0
+      resizeHosts(width)
+      await settled()
+      expect(drawn).toHaveLength(1)
+    }
+    observer.disconnect()
+  })
+
   test('stay in line when a suspended plot comes into view after a new width', async () => {
     const [first, second] = await alignedPlots()
     for (const width of [844, 390]) {

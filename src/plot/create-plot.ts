@@ -1050,6 +1050,10 @@ function createPlotInternal(
   const stopSize = observeSize(host, (value) => {
     axisWidths.clear()
     measured.set(value)
+    // Before any plot of the group is laid out, so that none is drawn twice for one resize.
+    alignment?.member.resize(
+      viewportSize.get()?.width ?? options.get().resolved.width ?? value.width,
+    )
   })
   scope.run(() => {
     reactive.effect(() => {
