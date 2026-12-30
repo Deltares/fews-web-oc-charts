@@ -1067,7 +1067,8 @@ so narrower plots constrain the common plotting width. Top and bottom margins re
 independent. Each plot reports its unaligned requirements, avoiding margin feedback
 loops as axes, labels, themes or sizes change. Empty plot areas remain valid. A plot
 that is suspended because it is out of view still reports a new width, with the margins
-of its last drawing, so the plots in view use the new width at once. A plot
+of its last drawing, so the plots in view use the new width at once. The same goes for
+a plot stopped with `pause()`: it keeps its old drawing until `resume()`. A plot
 whose width becomes `0` (such as a hidden container) keeps its margins in the group so
 visible peers of the same width neither collapse nor shift sideways, but its last width
 does not hold back peers that become wider; a plot that has never had a positive width
