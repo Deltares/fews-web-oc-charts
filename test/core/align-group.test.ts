@@ -59,3 +59,62 @@ test('keeps the last positive-width bounds on width 0, ignores members without a
     second.dispose()
   }
 })
+
+test('a new width moves the right boundary with the last reported margins', () => {
+  const group = alignGroup()
+  const first = connectAlignGroup(group)
+  const second = connectAlignGroup(group)
+  // Without margins there is nothing to align yet.
+  first.resize(390)
+  expect(group.bounds.get()).toBeUndefined()
+
+  first.report(390, 40, 20)
+  second.report(390, 80, 30)
+  first.resize(844)
+  second.resize(844)
+  expect(group.bounds.get()).toEqual({ left: 80, right: 814 })
+  const version = group.bounds.version
+  second.report(844, 80, 30)
+  expect(group.bounds.version).toBe(version)
+
+  first.resize(390)
+  second.resize(390)
+  expect(group.bounds.get()).toEqual({ left: 80, right: 360 })
+  expect(() => second.resize(NaN)).toThrow()
+
+  second.dispose()
+  expect(group.bounds.get()).toEqual({ left: 40, right: 370 })
+  expect(() => second.resize(500)).toThrow(/disposed/)
+  first.dispose()
+})
+
+test('a member without a width keeps its margins and does not hold back wider members', () => {
+  const group = alignGroup()
+  const first = connectAlignGroup(group)
+  const second = connectAlignGroup(group)
+  first.report(390, 40, 20)
+  second.report(390, 80, 30)
+  const version = group.bounds.version
+  second.resize(0)
+  expect(group.bounds.version).toBe(version)
+
+  // The order of hiding one member and widening the other does not matter.
+  first.resize(844)
+  expect(group.bounds.get()).toEqual({ left: 80, right: 814 })
+  second.resize(390)
+  expect(group.bounds.get()).toEqual({ left: 80, right: 360 })
+  second.resize(0)
+  expect(group.bounds.get()).toEqual({ left: 80, right: 814 })
+
+  // A hidden member that was wider never makes the others smaller.
+  second.resize(844)
+  first.resize(400)
+  expect(group.bounds.get()).toEqual({ left: 80, right: 380 })
+  second.resize(0)
+  expect(group.bounds.get()).toEqual({ left: 80, right: 380 })
+
+  first.resize(0)
+  expect(group.bounds.get()).toEqual({ left: 80, right: 380 })
+  first.dispose()
+  second.dispose()
+})

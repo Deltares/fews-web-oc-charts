@@ -1056,13 +1056,13 @@ function createPlotInternal(
       const current = options.get().resolved
       const measuredSize = viewportSize.get() ?? measured.get()
       reconcile()
+      const width = viewportSize.get()?.width ?? current.width ?? measuredSize.width
+      // Also while suspended: the plots in view must not be held to the old width of this one.
+      alignment?.member.resize(width)
       const scaleDependencies = scaleBindings.trackDependencies()
       const nextDependencies: PlotDependencySnapshot = {
         layout: {
-          size: [
-            viewportSize.get()?.width ?? current.width ?? measuredSize.width,
-            viewportSize.get()?.height ?? current.height ?? measuredSize.height,
-          ],
+          size: [width, viewportSize.get()?.height ?? current.height ?? measuredSize.height],
           options: [
             current.title,
             current.axisLayout,

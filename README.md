@@ -1066,9 +1066,12 @@ The group uses the largest natural left inset and smallest natural right boundar
 so narrower plots constrain the common plotting width. Top and bottom margins remain
 independent. Each plot reports its unaligned requirements, avoiding margin feedback
 loops as axes, labels, themes or sizes change. Empty plot areas remain valid. A plot
-whose width becomes `0` (such as a hidden container) keeps its last positive-width
-layout in the group so visible peers neither collapse nor shift sideways; a plot that
-has never had a positive width does not take part until it gets one.
+that is suspended because it is out of view still reports a new width, with the margins
+of its last drawing, so the plots in view use the new width at once. A plot
+whose width becomes `0` (such as a hidden container) keeps its margins in the group so
+visible peers of the same width neither collapse nor shift sideways, but its last width
+does not hold back peers that become wider; a plot that has never had a positive width
+does not take part until it gets one.
 
 `alignment.bounds` exposes the coordinated `{ left, right }` coordinates as a signal,
 or `undefined` until a member reports a positive width. Removing `align` (including via
