@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test'
 import {
+  alignGroup,
   axis,
   angularScale,
   brush,
@@ -394,5 +395,154 @@ describe('plot visibility suspension', () => {
     await expect
       .poll(() => [...immediate.element.querySelectorAll('text')].map((node) => node.textContent))
       .toContain('now')
+  })
+})
+
+describe('aligned plots out of view', () => {
+  const inView = '0px'
+  const outOfView = '20000px'
+
+  async function settled() {
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame)
+  }
+
+  /** Plots of 390 px with other axis widths; all are drawn once, then only the first is in view. */
+  async function alignedPlots() {
+    vi.unstubAllGlobals()
+    const align = alignGroup()
+    const margins = [
+      { left: 40, right: 20 },
+      { left: 80, right: 30 },
+      { left: 60, right: 10 },
+    ]
+    const current = margins.map((margin) => {
+      const element = host()
+      element.style.width = '390px'
+      element.style.top = inView
+      const plot = createPlot(element, {
+        align,
+        margins: { ...margin, top: 10, bottom: 20 },
+        directions: { x: 'x', y: 'y' },
+        scales: { x: linearScale({ domain: [0, 2] }), y: linearScale({ domain: [0, 1] }) },
+        marks: [series(createSeries({ x: [0, 1, 2], y: [0, 1, 0] }), { x: 'x', y: 'y' })],
+      })
+      plots.push(plot)
+      return plot
+    })
+    await settled()
+    for (const element of hosts.slice(1)) element.style.top = outOfView
+    await expect.poll(() => current.map((plot) => plot.paused)).toEqual([false, true, true])
+    await settled()
+    expect(plotEdges(current[0])).toEqual([80, 360])
+    return current
+  }
+
+  function plotEdges(current: Plot) {
+    const { x, width } = current.regions.get().plot
+    return [x, x + width]
+  }
+
+  /** The edges of each layout that is drawn from now on. */
+  function drawnEdges(current: Plot) {
+    const edges: number[][] = []
+    current.on('layoutchange', ({ regions: { plot } }) => edges.push([plot.x, plot.x + plot.width]))
+    return edges
+  }
+
+  function resizeHosts(width: number) {
+    for (const element of hosts) element.style.width = `${width}px`
+  }
+
+  test('use a new width at once, without drawing the suspended plots', async () => {
+    const [first, second, third] = await alignedPlots()
+    const edges = drawnEdges(first)
+    const writes: MutationRecord[] = []
+    const observer = new MutationObserver((records) => writes.push(...records))
+    for (const { element } of [second, third]) {
+      observer.observe(element, { attributes: true, childList: true, subtree: true })
+    }
+
+    // Turned to landscape, back to portrait, and a side panel that is dragged.
+    for (const width of [844, 390, 500, 510, 520]) {
+      edges.length = 0
+      resizeHosts(width)
+      await settled()
+      expect(edges).toEqual([[80, width - 30]])
+    }
+    expect([second.paused, third.paused]).toEqual([true, true])
+    expect(writes).toHaveLength(0)
+    // The observer does see a drawing.
+    hosts[1].style.top = inView
+    await expect.poll(() => writes.length).toBeGreaterThan(0)
+    observer.disconnect()
+  })
+
+  test('stay in line when a suspended plot comes into view after a new width', async () => {
+    const [first, second] = await alignedPlots()
+    for (const width of [844, 390]) {
+      resizeHosts(width)
+      await settled()
+      const edges = drawnEdges(first)
+      hosts[1].style.top = inView
+      await expect.poll(() => second.paused).toBe(false)
+      await settled()
+      expect(plotEdges(second)).toEqual([80, width - 30])
+      expect(edges).toEqual([])
+      hosts[1].style.top = outOfView
+      await expect.poll(() => second.paused).toBe(true)
+    }
+  })
+
+  test('stay in line with measured axes when a suspended plot comes into view', async () => {
+    const [first, second] = await alignedPlots()
+    hosts[1].style.top = inView
+    second.update({
+      axisLayout: 'inset',
+      autoMargins: true,
+      axes: [axis('y', { position: 'left', style: 'classic', format: () => 'a long axis label' })],
+    })
+    await expect.poll(() => second.paused).toBe(false)
+    await settled()
+    const [left] = plotEdges(first)
+    expect(left).toBeGreaterThan(80)
+    hosts[1].style.top = outOfView
+    await expect.poll(() => second.paused).toBe(true)
+
+    resizeHosts(844)
+    await settled()
+    expect(plotEdges(first)).toEqual([left, 814])
+    const edges = drawnEdges(first)
+    hosts[1].style.top = inView
+    await expect.poll(() => second.paused).toBe(false)
+    await settled()
+    expect(plotEdges(second)).toEqual([left, 814])
+    expect(edges).toEqual([])
+  })
+
+  test('release a plot that is destroyed while suspended', async () => {
+    const [first, second] = await alignedPlots()
+    resizeHosts(844)
+    await settled()
+    second.destroy()
+    await settled()
+    expect(plotEdges(first)).toEqual([60, 824])
+  })
+
+  test('use the full width when a plot is hidden while suspended', async () => {
+    const [first, second] = await alignedPlots()
+    hosts[1].style.display = 'none'
+    await settled()
+    expect(plotEdges(first)).toEqual([80, 360])
+
+    resizeHosts(844)
+    await settled()
+    expect(plotEdges(first)).toEqual([80, 814])
+
+    hosts[1].style.display = ''
+    hosts[1].style.top = inView
+    await expect.poll(() => second.paused).toBe(false)
+    await settled()
+    expect(plotEdges(first)).toEqual([80, 814])
+    expect(plotEdges(second)).toEqual([80, 814])
   })
 })
