@@ -145,6 +145,11 @@ export default defineConfig({
         rules: { 'typescript/unbound-method': 'off' },
       },
       {
+        // Two private fields are written and never read.
+        files: ['src/Visitors/dataField.ts'],
+        rules: { 'no-unused-private-class-members': 'off' },
+      },
+      {
         files: ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'],
         rules: {
           'constructor-super': 'off',

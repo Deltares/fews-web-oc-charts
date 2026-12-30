@@ -60,14 +60,14 @@
   "devDependencies": {
     "@types/luxon": "^3.7.6",
     "@types/node": "^24.19.2",
-    "@vitest/browser-playwright": "5.1.0",
+    "@vitest/browser-playwright": "5.1.2",
     "playwright": "^1.64.1",
     "sass-embedded": "^1.106.1",
     "tslib": "^2.8.1",
     "typescript": "^6.0.3",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8000",
-    "vite-plus": "1.7.0",
-    "vitest": "5.1.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vite-plus": "1.12.0",
+    "vitest": "5.1.2"
   },
   "dependencies": {
     "d3": "^7.9.0",
@@ -103,7 +103,7 @@
     "tag": "alpha"
   },
   "overrides": {
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   },
   "types": "./dist/index.d.ts",
   "sideEffects": false
